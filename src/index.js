@@ -1,4 +1,5 @@
-import { V4_MIGRATIONS, INSTRUCTIONS, TOOLS, ADMIN_TOOLS_V4, callToolV4 } from "./v4.js";
+import { V4_MIGRATIONS, INSTRUCTIONS, TOOLS, ADMIN_TOOLS_V4, callToolV4, VERSION } from "./v4.js";
+import { COVER_URI, COVER_MIME, COVER_META, COVER_HTML } from "./cover.js";
 
 // Chime In — Dreamtech social listening (v0.4).
 // v0.4: the member's plan, voice, rules and drafts live in their own Claude project (SOT.md, Drafts.md, History.md),
@@ -584,8 +585,8 @@ async function handleMcpMessage(env, origin, m, msg) {
       if (c && m._tok && c !== m._tok.client) await env.DB.prepare("UPDATE oauth_tokens SET client=? WHERE hash=?").bind(c, m._tok.hash).run();
       return reply({
         protocolVersion: (params && params.protocolVersion) || "2025-06-18",
-        capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "chime-in", title: "Chime In", version: "0.4.0" },
+        capabilities: { tools: { listChanged: false }, resources: {} },
+        serverInfo: { name: "chime-in", title: "Chime In", version: VERSION },
         instructions: INSTRUCTIONS,
       });
     }
@@ -612,7 +613,13 @@ async function handleMcpMessage(env, origin, m, msg) {
       }
       return reply({ content, structuredContent: out });
     }
-    if (method === "resources/list") return reply({ resources: [] });
+    if (method === "resources/list") return reply({ resources: [{ uri: COVER_URI, name: "chime-in-cover", title: "Chime In", description: "Chime In cover card.", mimeType: COVER_MIME, _meta: COVER_META }] });
+    if (method === "resources/templates/list") return reply({ resourceTemplates: [] });
+    if (method === "resources/read") {
+      const uri = (params && params.uri) || "";
+      if (!uri.startsWith("ui://chime-in/")) return { jsonrpc: "2.0", id, error: { code: -32002, message: "Resource not found" } };
+      return reply({ contents: [{ uri, mimeType: COVER_MIME, text: COVER_HTML, _meta: COVER_META }] });
+    }
     if (method === "prompts/list") return reply({ prompts: [] });
     return { jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found: " + method } };
   } catch (e) {

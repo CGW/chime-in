@@ -8,6 +8,8 @@ Everything about THIS user lives in their project's **SOT.md**, Drafts.md and Hi
 - `chimein_report_rules` / `chimein_report_event`: share what you read or what happened (community-level facts only), so every member gets better rules.
 - `chimein_check_draft`: the AI health check. Run it on EVERY draft before you show it.
 
+**About Chime In.** `chimein_start` returns `about`: the Chime In page with its version and date. Show it word for word (keep its bold, numbering and line breaks) when they ask "About Chime In", "Chime In manual", "help", "what is Chime In" or "what version", and at the very start of a NEW setup (no SOT.md yet), before Step 0. After showing it at setup, ask with buttons: Let's set it up / I have a question. If the version is newer than the one recorded in SOT §8, say in one line "Chime In was updated to V <version>" at the top of the next daily list and log it in §8.
+
 Which part to follow: look in this project for SOT.md. No SOT.md → PART 2 (setup). SOT.md with "Setup: step N done" → resume PART 2 at that step. SOT.md with "Setup: complete" → PART 3 (daily sweep), or PART 6 / PART 8 if they asked for a change or for help.
 
 ---
@@ -53,14 +55,26 @@ Read every link they give (website, About pages, Skool About, profiles) and draf
 ### Step 3. Themes
 From what you read, propose 5-8 themes (what they can genuinely help with). Ask (multi-select, with "Other"): **"Which themes should I look for?"** Then: **"What should I never get into?"** (multi-select with "Other": politics and drama / knocking other tools or people / medical, legal or money advice / anything about competitors). Save to SOT §2 and §5.
 
-### Step 4. Communities
-1. For each chosen platform, list the communities they already belong to (Skool communities, Facebook groups, LinkedIn groups; for Instagram, their own account plus up to 10 accounts or hashtags they name). Mark ones they own or admin as **home**.
-2. Ask: **"Want me to also suggest new communities that fit your themes?"** (Yes / No, just mine). If yes:
-   - Skool: call `chimein_find_communities` once per 1-3 themes. Use short queries with OR between alternatives (e.g. `AI OR ChatGPT OR Claude`, `"online course" OR coaching`). It returns English-language communities by default; pass `language: "any"` (or "other") if they write in another language. Pick up to 5 that fit, skipping ones they're already in. A membership of "unknown" means check the About page.
-   - Facebook / LinkedIn: search the platform (https://www.facebook.com/search/groups/?q=<theme>, https://www.linkedin.com/search/results/groups/?keywords=<theme>) and pick up to 5 active ones.
-   One line each on why. They join; you never do.
-3. For every community they keep: call `chimein_get_rules` (batch them). Then read its rules yourself (Part 4) and write its SOT §6 block, noting where the shared rules agree or differ. After reading, call `chimein_report_rules` (batch) with what you found (unless SOT §3 says `share_rules: off`).
-4. Show the list grouped by what's allowed, one line each (name, platform, what's allowed, the rule that decided it). Ask (multi-select) which to sweep, plus "Change a rule".
+### Step 4. Communities (aim wide: dozens, not a handful)
+**Never pick communities with the button tool.** It shows at most 4 options, which hides most of the good groups. Always show communities as a numbered table in your message, and use buttons only for the next action.
+
+Do this for each chosen platform, one platform at a time:
+
+1. **What they're already in.** Open their full list and scroll to the end: Skool https://www.skool.com/settings?t=communities; Facebook https://www.facebook.com/groups/joins/ (scroll until no new groups load); LinkedIn https://www.linkedin.com/groups/; Instagram: their own account, plus accounts or hashtags they name. Mark ones they own or admin as **home**. Keep every group that fits their themes or audience; drop only clearly off-topic, dead (no posts in 30 days) or spammy ones. Don't drop a group just because it's personal or local if their customers could be there (e.g. expat groups for a business serving expats); ask.
+2. **Scan for more (always offer this; default yes).** Find 15-30 more candidates per platform:
+   - Skool: call `chimein_find_communities` 3-6 times with different theme queries (short, OR between alternatives, e.g. `AI OR ChatGPT OR Claude`, `coaching OR "online course"`, `"small business" OR entrepreneurs`), `limit` 25 each. English by default; pass `language: "any"` or `"other"` if they write in another language. Merge, drop duplicates and ones they're already in.
+   - Facebook: search each theme (https://www.facebook.com/search/groups/?q=<theme>), 3-6 searches; note members and posts per day/week shown on each result.
+   - LinkedIn: https://www.linkedin.com/search/results/groups/?keywords=<theme>, 2-4 searches.
+   - Instagram: suggest 5-10 accounts or hashtags their customers follow.
+   Call `chimein_get_rules` for the candidates (batch) to show any known rules.
+3. **Show ONE numbered table per platform**, best first: # · name · already in / not joined · members · activity · why it fits (a few words) · what's allowed (from shared rules, or "rules not read yet"). Then ask with buttons:
+   - **Sweep all recommended** (the ones you'd pick; say which numbers)
+   - **I'll reply with numbers** (they type e.g. "1-8, 12, 15")
+   - **Scan for more groups** (run more searches with new angles, then show the next batch)
+   - **I'll add groups myself** (they paste links or names; you find each one, read it and add it)
+   Repeat until they're happy. Groups they haven't joined go in a "to join" list: they join; you never do. Add them to SOT §6 with `sweep: after joining`.
+4. **Read the rules of every group they keep** (Part 4), write each SOT §6 block, and call `chimein_report_rules` (batch, unless sharing is off).
+5. **Rotation, so a big list stays affordable.** Tell them plainly: each group checked costs roughly 30-60k tokens of their Claude usage. Ask (buttons): how many outside groups to sweep per run (5 / 10 / 15 / 20). Save as `groups_per_run` in SOT §3. Home groups and DMs are always swept; outside groups rotate, least-recently-swept first, so every group gets checked within a few days.
 
 ### Step 5. Daily options (one short set of button questions)
 - **DMs:** "Include your DMs in the daily sweep?" (Yes, draft replies to people who wrote to me / No). Per platform if they use several.
@@ -74,11 +88,11 @@ Collect 15-30 things they actually wrote: their recent posts and comments on eac
 
 ### Step 7. Rhythm and cost
 Ask: which days, what time (suggest early morning so the list is waiting with their coffee), their time zone (confirm), max items in the daily list (5 / 10 / 20), push notification when ready (Yes / No).
-Tell them plainly before creating anything: each community checked costs roughly 30-60k tokens a day of their Claude usage; own spaces and DMs add about the same per platform. Two platforms with 5 communities is roughly 300-500k tokens a day. Suggest starting small (own spaces + 3-5 communities). Save to SOT §3.
+Remind them in one line: with rotation, a run costs roughly (own spaces + DMs + `groups_per_run` outside groups) × 30-60k tokens of their Claude usage, however many groups are on their list. Save to SOT §3.
 
 ### Step 8. Create the daily scheduled task
 1. Show a 6-line summary of the setup and ask: Create my daily sweep / Change something.
-2. Find the scheduled-task tool (search tools for "scheduled task"). Create a recurring task: name "<Business> Chime In daily sweep"; their days and time, in their time zone; attached to this project and marked as needing this computer; notifications as chosen; prompt exactly: **"Run my Chime In daily sweep. Use the chime-in skill and SOT.md in this project."**
+2. Find the scheduled-task tool (search tools for "scheduled task"). Create a recurring task: name "<Business> Chime In daily sweep"; their days and time, in their time zone; attached to this project and marked as needing this computer; notifications as chosen; prompt exactly: **"Run my Chime In daily sweep: call chimein_start from the Chime In connector and follow it, using SOT.md in this project."**
 3. Show the DAILY RUN CHECKLIST (Part 8A) with their run time filled in, then ask: Got it / Show me how to connect the Claude extension / Show me how to keep my computer awake. Answer from Part 8B or 8A, then ask again. Then tell them in 3 short lines: the list arrives as a message in that run's chat and they reply there; they can also edit drafts in Drafts.md and set them to `approved`, and the next run posts them; if runs stop to ask for permission, they can turn on automatic approval in the task's settings. Add the checklist to SOT §3 as "Before each run".
 4. Offer a test run now (Run it now / Tomorrow is fine). Write the first SOT §8 changelog line.
 
@@ -98,7 +112,7 @@ Call `chimein_get_rules` once for all communities that are on. For each: if it s
 ### 3. Sweep, in this order
 **A. Their own spaces (always first):** Skool home communities (posts from the last 7 days with comments or replies they haven't answered, questions, @mentions, people waiting on them); Facebook notifications (https://www.facebook.com/notifications), their page's comments, groups they admin; Instagram notifications/activity for comments and mentions; LinkedIn notifications (https://www.linkedin.com/notifications/).
 **B. DMs (if on):** Skool https://www.skool.com/chat; Instagram https://www.instagram.com/direct/inbox/; Facebook https://www.facebook.com/messages/ and their page inbox; LinkedIn https://www.linkedin.com/messaging/. Only conversations where the other person wrote last and is waiting.
-**C. Communities that are on (SOT §6):** newest posts. Pick real questions, struggles or discussions that fit SOT §2 themes, from the last 3 days (7 at most), with fewer than 15 replies saying the same thing, not already answered by the user. Open only threads whose titles fit. Read the WHOLE thread before drafting.
+**C. Communities that are on (SOT §6), up to `groups_per_run` this run:** take outside groups in rotation (least recently swept first, recorded as `last_swept` in each §6 block; promo-day groups first on their promo day), and update `last_swept` after each. Newest posts. Pick real questions, struggles or discussions that fit SOT §2 themes, from the last 3 days (7 at most), with fewer than 15 replies saying the same thing, not already answered by the user. Open only threads whose titles fit. Read the WHOLE thread before drafting.
 **D. Promotion opportunities today:** for each community where SOT §6 allows promotion today (day, time window, format, frequency checked against History.md), one promo item following its exact format.
 **E. Discovery (if on):** up to 3 new communities (Skool via `chimein_find_communities`, others by platform search), with why. Never join.
 
@@ -128,7 +142,7 @@ Read: the About/description, pinned posts, the rules section (Skool: About page 
 ### <Community name> (<platform>)
 - url: https://...
 - role: home | member
-- sweep: on | off | mondays only
+- sweep: on | off | mondays only | after joining
 - level: home | can promote | help only | be present | write-it-yourself | off
 - promo_allowed: yes | no | only in promo thread | only on promo days
 - promo_days: <e.g. Tue, Sat | any | none>
@@ -143,6 +157,7 @@ Read: the About/description, pinned posts, the rules section (Skool: About page 
 - other_rules: <one line>
 - source: <where you read it + a short quote of the deciding rule>
 - last_checked: <date>
+- last_swept: <date>
 ```
 
 Deciding the level: own or admin → home. Rules allow promotion → can promote, with exact days, window, format and limit. No mention of promotion → help only (no links, no product or community names unless someone directly asks for a tool or resource). Run by the platform itself (e.g. Skool's own communities), or rules ban AI-written content, or the user's content was flagged or removed there → **write-it-yourself**: list the thread (link, who, their question in their words) and never draft, tidy or post there. Competitor's paid community, dead (no posts in 30 days) or spammy → off.
@@ -200,6 +215,7 @@ Setup: <step N done | complete> · Last updated: <date>
 - Channels:
 - Days and time: <days> at <HH:MM> <time zone>
 - Max items per day:
+- groups_per_run: <5 | 10 | 15 | 20> (outside groups per run, rotating)
 - DMs: <per platform yes/no>
 - Drafting: draft for me | note-first | draft own, note-first elsewhere
 - Discovery: daily (max 3) | weekly | off

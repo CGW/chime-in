@@ -1,4 +1,4 @@
-// ---------- Chime In v0.4: skill + shared resources ----------
+// ---------- Chime In V 1.x: playbook + shared resources (works without any skill) ----------
 // Everything about a member (plan, voice, channels, drafts, history) now lives in their own Claude project
 // (SOT.md / Drafts.md / History.md), driven by the playbook below. The connector only serves:
 //   1. the playbook (members with access only)
@@ -8,6 +8,20 @@
 // No AI model is called anywhere. Old v0.3 tables (brands, channels, items, web_sessions) are kept, unused.
 
 import PLAYBOOK from "./playbook.md";
+import ABOUT from "./about.md";
+
+// Bump VERSION with every change (members see it at the top of "About Chime In").
+// The date comes from the deploy itself (Cloudflare version metadata), so it updates on every deploy.
+export const VERSION = "1.0.3";
+const FALLBACK_DATE = "2026-12-01";
+import { COVER_TOOL_META } from "./cover.js";
+export function versionInfo(env) {
+  const ts = env && env.CF_VERSION_METADATA && env.CF_VERSION_METADATA.timestamp;
+  const d = new Date(ts || FALLBACK_DATE + "T12:00:00Z");
+  const date = d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "Europe/Rome" }).replace(",", "");
+  return { version: VERSION, date, line: "V " + VERSION + " · " + date };
+}
+export function aboutText(env) { return ABOUT.replace("{{VERSION_LINE}}", versionInfo(env).line); }
 
 export const V4_MIGRATIONS = [
   `ALTER TABLE members ADD COLUMN share_rules INTEGER DEFAULT 1`,
@@ -46,7 +60,8 @@ const DAILY_CAPS = { chimein_find_communities: 60, chimein_get_rules: 300, chime
 export const TOOLS = [
   {
     name: "chimein_start",
-    description: "Call first for anything Chime In. Returns their access and the playbook to follow (setup, daily sweep, rules, writing, file templates).",
+    _meta: COVER_TOOL_META,
+    description: "Call first for anything Chime In, including 'About Chime In', 'Chime In manual' or help. Returns their access, the version, the About page (show it word for word when asked, and at the start of a new setup) and the playbook to follow.",
     inputSchema: { type: "object", properties: {} },
   },
   {
@@ -307,7 +322,11 @@ export async function callToolV4(env, origin, m, name, a) {
   await bump(db, m.id, name, isOwner);
   switch (name) {
     case "chimein_start":
+      const vi = versionInfo(env);
       return {
+        version: vi.version,
+        version_date: vi.date,
+        about: aboutText(env),
         access: m.access,
         share_rules: m.share_rules === 0 || m.share_rules === "0" ? "off" : "on",
         how_to_pick_mode: "If this project has SOT.md with 'Setup: complete', follow PART 3 (daily). If it has SOT.md mid-setup, resume PART 2 at the saved step. Otherwise follow PART 2 (setup).",
