@@ -1,0 +1,3 @@
+-- S734b/c (applied 2026-12-01): chimein_find_communities gains p_language ('en' default | 'other' | 'any'),
+-- drops posts_per_week, includes unknown membership when free_only, English = 3+ clearly-English words
+-- in description + landing page. Live definition: see Supabase function public.chimein_find_communities.

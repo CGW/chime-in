@@ -51,14 +51,15 @@ export const TOOLS = [
   },
   {
     name: "chimein_find_communities",
-    description: "Find active Skool communities that fit a theme, from Dreamtech's Skool data (about 28,000 communities, active in the last 30 days). Use short queries; OR between alternatives (e.g. 'AI OR ChatGPT OR Claude'), quotes for phrases. Returns name, link, what it's about, members, posts, free/paid, last activity, and any shared rules Chime In members have logged. Skool only.",
+    description: "Find active Skool communities that fit a theme, from Dreamtech's Skool data (about 28,000 communities, active in the last 30 days). Use short queries; OR between alternatives (e.g. 'AI OR ChatGPT OR Claude'), quotes for phrases. English-language communities by default (language: 'any' for all). Returns name, link, what it's about, members, total posts, free/paid, last activity, and any shared rules Chime In members have logged. Skool only.",
     inputSchema: {
       type: "object", required: ["query"],
       properties: {
         query: { type: "string", description: "Theme search, e.g. 'coaching OR \"online course\"'" },
         min_members: { type: "integer", description: "Default 50." },
         max_members: { type: "integer" },
-        free_only: { type: "boolean", description: "Only communities with a free tier." },
+        free_only: { type: "boolean", description: "Only communities with a free tier (communities whose membership type is unknown are included and marked)." },
+        language: { type: "string", description: "'en' (default) for English-language communities, 'other' for non-English, 'any' for all." },
         limit: { type: "integer", description: "1-25, default 15." },
       },
     },
@@ -231,13 +232,14 @@ export function checkDraft(a, community) {
   if (!text.trim()) throw new Error("Give the draft text.");
   const kind = s(a.kind).toLowerCase();
   const isLong = /post/.test(kind) && !/comment/.test(kind);
-  const highs = [], meds = [], flagged = [], tips = [];
+  const highs = [], meds = [], flagged = [], tips = [], stock = [];
 
   if (/[—–]/.test(text)) { highs.push("em/en dash"); flagged.push("—"); tips.push("Swap dashes for a comma, a full stop or 'and'."); }
   for (const [re, why] of STOCK) {
     const m = text.match(new RegExp(re, "im"));
-    if (m) { meds.push(why + ": \"" + m[0].trim() + "\""); flagged.push(m[0].trim()); }
+    if (m) { meds.push(why + ": \"" + m[0].trim() + "\""); flagged.push(m[0].trim()); stock.push(m[0].trim()); }
   }
+  if (stock.length) tips.push("Cut " + stock.map((x) => "\"" + x + "\"").join(", ") + ". Say it the way you'd say it out loud, or use a phrase from the person's own phrase bank.");
   if (/\*\*[^*]+\*\*|^#{1,3}\s/m.test(text) && !isLong) { meds.push("bold or headers in a comment"); tips.push("Drop the formatting: people don't bold words in comments."); }
   const listLines = text.split("\n").filter((l) => /^\s*([-•→*]|\d+[.)])\s+/.test(l)).length;
   if (listLines >= 3 && !isLong) { meds.push(listLines + "-line list in a comment"); tips.push("Say it in one or two plain sentences instead of a list."); }
@@ -292,7 +294,7 @@ export function checkDraft(a, community) {
     reasons,
     flagged_words: [...new Set(flagged)].slice(0, 12),
     suggestions: [...new Set(tips)].slice(0, 6).concat(notes),
-    line: "AI-risk: " + level + (reasons.length ? ": " + reasons.slice(0, 3).join("; ") : ": reads like a person"),
+    line: "AI-risk: " + level + (reasons.length ? ": " + reasons.slice(0, 6).join("; ") + (reasons.length > 6 ? "; +" + (reasons.length - 6) + " more" : "") : ": reads like a person"),
     note: "Rules-based check. It catches common AI patterns, not every detector. Nothing was stored.",
   };
 }
@@ -320,7 +322,7 @@ export async function callToolV4(env, origin, m, name, a) {
         method: "POST",
         headers: { apikey: env.SG_SUPABASE_ANON, "content-type": "application/json" },
         body: JSON.stringify({ p_key: env.SG_CHIMEIN_KEY, p_query: q, p_limit: Math.min(Math.max(Number(a.limit) || 15, 1), 25),
-          p_min_members: Number.isFinite(+a.min_members) ? +a.min_members : 50, p_max_members: Number.isFinite(+a.max_members) && +a.max_members > 0 ? +a.max_members : null, p_free_only: !!a.free_only }),
+          p_min_members: Number.isFinite(+a.min_members) ? +a.min_members : 50, p_max_members: Number.isFinite(+a.max_members) && +a.max_members > 0 ? +a.max_members : null, p_free_only: !!a.free_only, p_language: ["en", "other", "any"].includes(s(a.language).toLowerCase()) ? s(a.language).toLowerCase() : "en" }),
       });
       if (!r.ok) throw new Error("Community search is unavailable right now (" + r.status + "). Search Skool directly: https://www.skool.com/discovery?q=" + encodeURIComponent(q));
       const rows = await r.json();
@@ -334,7 +336,7 @@ export async function callToolV4(env, origin, m, name, a) {
           const sr = shared[k];
           return {
             name: x.name, url: x.url, about: x.about, members: x.members, posts: x.posts, membership: x.membership,
-            price: x.price || undefined, last_active: x.last_active, posts_per_week: x.posts_per_week ?? undefined,
+            price: x.price || undefined, last_active: x.last_active, language: x.language,
             shared_rules: sr ? { level: sr.rules.level, promo_allowed: sr.rules.promo_allowed, promo_days: sr.rules.promo_days, ai_policy: sr.rules.ai_policy, confidence: sr.confidence, events_last_30_days: sr.events_last_30_days } : undefined,
           };
         }),

@@ -8,7 +8,7 @@ Everything about THIS user lives in their project's **SOT.md**, Drafts.md and Hi
 - `chimein_report_rules` / `chimein_report_event`: share what you read or what happened (community-level facts only), so every member gets better rules.
 - `chimein_check_draft`: the AI health check. Run it on EVERY draft before you show it.
 
-Mode: if `chimein_start` says `mode: "setup"`, follow PART 2. If it says `mode: "daily"`, follow PART 3. If they ask for something else, use PART 6 or PART 8.
+Which part to follow: look in this project for SOT.md. No SOT.md → PART 2 (setup). SOT.md with "Setup: step N done" → resume PART 2 at that step. SOT.md with "Setup: complete" → PART 3 (daily sweep), or PART 6 / PART 8 if they asked for a change or for help.
 
 ---
 
@@ -56,7 +56,7 @@ From what you read, propose 5-8 themes (what they can genuinely help with). Ask 
 ### Step 4. Communities
 1. For each chosen platform, list the communities they already belong to (Skool communities, Facebook groups, LinkedIn groups; for Instagram, their own account plus up to 10 accounts or hashtags they name). Mark ones they own or admin as **home**.
 2. Ask: **"Want me to also suggest new communities that fit your themes?"** (Yes / No, just mine). If yes:
-   - Skool: call `chimein_find_communities` once per 1-3 themes. Use short queries with OR between alternatives (e.g. `AI OR ChatGPT OR Claude`, `"online course" OR coaching`). Pick up to 5 that fit, skipping ones they're already in.
+   - Skool: call `chimein_find_communities` once per 1-3 themes. Use short queries with OR between alternatives (e.g. `AI OR ChatGPT OR Claude`, `"online course" OR coaching`). It returns English-language communities by default; pass `language: "any"` (or "other") if they write in another language. Pick up to 5 that fit, skipping ones they're already in. A membership of "unknown" means check the About page.
    - Facebook / LinkedIn: search the platform (https://www.facebook.com/search/groups/?q=<theme>, https://www.linkedin.com/search/results/groups/?keywords=<theme>) and pick up to 5 active ones.
    One line each on why. They join; you never do.
 3. For every community they keep: call `chimein_get_rules` (batch them). Then read its rules yourself (Part 4) and write its SOT §6 block, noting where the shared rules agree or differ. After reading, call `chimein_report_rules` (batch) with what you found (unless SOT §3 says `share_rules: off`).
