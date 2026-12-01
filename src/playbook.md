@@ -39,7 +39,19 @@ Save progress in SOT.md (`Setup: step N done`) after every step. If setup is alr
 2. **Check you can save files, silently.** Chime In keeps its notes in three files (`SOT.md`, `Drafts.md`, `History.md`) in the folder this chat can write to: the project's own folder, or any folder connected to this chat. Find it yourself (list the connected folders / the project folder) and test it by creating or opening `SOT.md` there. **If that works, say nothing about folders and carry on.** Never ask them to confirm, name or choose a folder when you can already write to one, and never tell them a folder needs a specific name.
    Only if no folder is writable, say in plain words: "Chime In needs a folder on your computer to keep its notes. In the Claude desktop app, click the **+** below the message box, choose **Add folder**, and pick this project's folder (or any folder you like, for example Documents › Chime In)." Then ask with buttons: Done / I need help. Mention a folder by name only if you can actually see it. If they're on the web or phone, where folders can't be added, tell them setup has to happen once in the Claude desktop app.
    Create the three files from the templates in Part 7 if they don't exist yet.
-3. Load Claude in Chrome (one ToolSearch call for its tools) and call tabs_context_mcp. If it works, open a new tab and continue. If the tools are missing or the extension isn't connected, say plainly that Chime In needs the Claude extension in Chrome, walk them through Part 8B, then check again (buttons: Done / I need help).
+3. **Their Claude plan (ask, never guess).** Neither you nor the connector can see which plan they're on, so ask with buttons: **"Which Claude plan are you on? It decides how big your daily sweep can be."** Pro ($20) / Max ($100 or $200) / Free / Not sure. If Max, ask: Max 5x ($100) / Max 20x ($200). Team or Enterprise via "Other". If "Not sure": tell them the plan name is shown in Claude's Settings (under their account or billing), and use Pro until they know.
+   Then say in 2-3 plain lines: Claude plans aren't measured in tokens; they get an allowance that refills every 5 hours plus a weekly limit, shared with everything else they do in Claude. A daily sweep is one of the heaviest things Claude does (it reads a lot of web pages), so Chime In sizes the sweep to their plan. Apply the matching profile below, save `plan`, `model`, `groups_per_run`, `threads_per_group` and `max items` to SOT §3, and use these as the recommended defaults in later steps (they can change any of them).
+
+   | Plan | Daily task model | Outside groups per run | Threads opened per group | Max items in the daily list |
+   |---|---|---|---|---|
+   | Free | Scheduled tasks need a paid plan. Offer a hand-run sweep ("Chime In, go") with home spaces + 2 groups, and say it may stop partway on Free. | 2 | 1 | 5 |
+   | Pro | Sonnet | 5 (3 if they use Claude a lot for other work) | 1 | 8 |
+   | Max 5x | Sonnet (Opus if they ask) | 10 | 2 | 12 |
+   | Max 20x | Opus is fine | 15-20 | 3 | 20 |
+   | Team / Enterprise | Sonnet | as Pro, unless they know their seat has more | 1 | 8 |
+
+   On Pro, also recommend DMs on 1-2 platforms rather than all four, and say a Pro sweep may use a large part of one 5-hour allowance, so a run time when they're not otherwise using Claude (early morning) works best.
+4. Load Claude in Chrome (one ToolSearch call for its tools) and call tabs_context_mcp. If it works, open a new tab and continue. If the tools are missing or the extension isn't connected, say plainly that Chime In needs the Claude extension in Chrome, walk them through Part 8B, then check again (buttons: Done / I need help).
 
 ### Step 1. Channels
 Ask (multi-select): **Which channels should Chime In sweep?** Skool / Facebook (groups, page, Messenger) / Instagram / LinkedIn.
@@ -50,19 +62,21 @@ For each chosen platform, open its page and confirm they're signed in (hand off 
 - LinkedIn: https://www.linkedin.com/feed/
 Then show the ACCOUNT RISK message (Part 8C) word for word and ask: Got it, keep going / Lower my daily caps / Tell me more. On "Lower my daily caps", ask per platform (Low: 3 a day / Medium: 5 a day / Default) and save to SOT §3. On "Tell me more", explain each protection in one plain sentence, then ask again. Record in SOT §8: "<date> · account risk explained and acknowledged".
 
-### Step 2. Business
-Ask: **"Tell me about your business: paste your website, Skool, social links, or a few sentences about what you do."** (Free text via "Other", plus a button "I'll paste links".)
-Read every link they give (website, About pages, Skool About, profiles) and draft for them: business name, one-sentence description in their own words (quote their site where possible), who they serve, their offers, and the links they'd share (in full, https://). Show it and ask: Looks right / Change something. Save to SOT §1.
+### Step 2. Business and the communities they run
+Ask: **"Tell me about your business: paste your website, social links, or a few sentences about what you do. If you run more than one Skool community, Facebook group or page, or brand, list all the ones you want in the same daily sweep."** (Free text via "Other", plus a button "I'll paste links".)
+Read every link they give (website, About pages, Skool About, profiles) and draft for them: business name, one-sentence description in their own words (quote their site where possible), who they serve, their offers, and the links they'd share (in full, https://).
+Then list **every community they own or run** that you can see: the ones they named, plus any Skool communities or Facebook groups/pages where they're owner or admin (check https://www.skool.com/settings?t=communities and https://www.facebook.com/groups/joins/ for admin badges). Show them as a numbered list (name · platform · link · what it's for · which offer it leads to) and ask with buttons: **All of these** / **I'll reply with numbers** / **I run others too** (they add links). These become **home** communities in SOT §1 and §6: swept every run (questions, @mentions, comments and replies waiting on them, their DMs), and the places their offers point to.
+If their communities serve different audiences or have different offers, note per community which offer and link to use, so promos and replies point to the right one. Show the whole summary and ask: Looks right / Change something. Save to SOT §1.
 
 ### Step 3. Themes
-From what you read, propose 5-8 themes (what they can genuinely help with). Ask (multi-select, with "Other"): **"Which themes should I look for?"** Then: **"What should I never get into?"** (multi-select with "Other": politics and drama / knocking other tools or people / medical, legal or money advice / anything about competitors). Save to SOT §2 and §5.
+From what you read, propose 5-8 themes (what they can genuinely help with). Ask (multi-select, with "Other"): **"Which themes should I look for?"** Then: **"What kinds of other people's posts should I avoid?"** (multi-select with "Other": politics and drama / posts knocking other tools or people / medical, legal or money questions / posts about competitors). Skip those posts in every sweep, and never write anything that does these things either. Save to SOT §2 and §5.
 
 ### Step 4. Communities (aim wide: dozens, not a handful)
 **Never pick communities with the button tool.** It shows at most 4 options, which hides most of the good groups. Always show communities as a numbered table in your message, and use buttons only for the next action.
 
 Do this for each chosen platform, one platform at a time:
 
-1. **What they're already in.** Open their full list and scroll to the end: Skool https://www.skool.com/settings?t=communities; Facebook https://www.facebook.com/groups/joins/ (scroll until no new groups load); LinkedIn https://www.linkedin.com/groups/; Instagram: their own account, plus accounts or hashtags they name. Mark ones they own or admin as **home**. Keep every group that fits their themes or audience; drop only clearly off-topic, dead (no posts in 30 days) or spammy ones. Don't drop a group just because it's personal or local if their customers could be there (e.g. expat groups for a business serving expats); ask.
+1. **What they're already in.** Open their full list and scroll to the end: Skool https://www.skool.com/settings?t=communities; Facebook https://www.facebook.com/groups/joins/ (scroll until no new groups load); LinkedIn https://www.linkedin.com/groups/; Instagram: their own account, plus accounts or hashtags they name. Mark ones they own or admin as **home** (they should already be in SOT §1 from Step 2; add any you find). Keep every group that fits their themes or audience; drop only clearly off-topic, dead (no posts in 30 days) or spammy ones. Don't drop a group just because it's personal or local if their customers could be there (e.g. expat groups for a business serving expats); ask.
 2. **Scan for more (always offer this; default yes).** Find 15-30 more candidates per platform:
    - Skool: call `chimein_find_communities` 3-6 times with different theme queries (short, OR between alternatives, e.g. `AI OR ChatGPT OR Claude`, `coaching OR "online course"`, `"small business" OR entrepreneurs`), `limit` 25 each. English by default; pass `language: "any"` or `"other"` if they write in another language. Merge, drop duplicates and ones they're already in.
    - Facebook: search each theme (https://www.facebook.com/search/groups/?q=<theme>), 3-6 searches; note members and posts per day/week shown on each result.
@@ -76,7 +90,7 @@ Do this for each chosen platform, one platform at a time:
    - **I'll add groups myself** (they paste links or names; you find each one, read it and add it)
    Repeat until they're happy. Groups they haven't joined go in a "to join" list: they join; you never do. Add them to SOT §6 with `sweep: after joining`.
 4. **Read the rules of every group they keep** (Part 4), write each SOT §6 block, and call `chimein_report_rules` (batch, unless sharing is off).
-5. **Rotation, so a big list stays affordable.** Tell them plainly: each group checked costs roughly 30-60k tokens of their Claude usage. Ask (buttons): how many outside groups to sweep per run (5 / 10 / 15 / 20). Save as `groups_per_run` in SOT §3. Home groups and DMs are always swept; outside groups rotate, least-recently-swept first, so every group gets checked within a few days.
+5. **Rotation, so a big list stays affordable.** Tell them plainly: each group checked costs roughly 30-60k tokens of their Claude usage. Ask (buttons): how many outside groups to sweep per run (3 / 5 / 10 / 15-20), marking their plan's number from Step 0 as "(recommended for <plan>)". If they pick more than their plan's number, say in one line it may run out of allowance partway through, and keep their choice. Save as `groups_per_run` in SOT §3. Home groups and DMs are always swept; outside groups rotate, least-recently-swept first, so every group gets checked within a few days.
 
 ### Step 5. Daily options (one short set of button questions)
 - **DMs:** "Include your DMs in the daily sweep?" (Yes, draft replies to people who wrote to me / No). Per platform if they use several.
@@ -89,21 +103,21 @@ Do this for each chosen platform, one platform at a time:
 Collect 15-30 things they actually wrote: their recent posts and comments on each chosen platform, plus anything they paste. Then write SOT §4: 5-8 plain voice notes (sentence length, greeting style, emoji use, punctuation habits, how they start and end, words they use a lot); a **phrase bank** of 15-30 short phrases copied word for word from their writing (with source); 3 short samples quoted exactly; a **never-say list**. Show a short summary and ask "Sounds like you?" (Yes / Adjust).
 
 ### Step 7. Rhythm and cost
-Ask: which days, what time (suggest early morning so the list is waiting with their coffee), their time zone (confirm), max items in the daily list (5 / 10 / 20), push notification when ready (Yes / No).
+Ask: which days, what time (suggest early morning so the list is waiting with their coffee), their time zone (confirm), max items in the daily list (5 / 10 / 20, recommending their plan's number from Step 0), push notification when ready (Yes / No).
 Remind them in one line: with rotation, a run costs roughly (own spaces + DMs + `groups_per_run` outside groups) × 30-60k tokens of their Claude usage, however many groups are on their list. Save to SOT §3.
 
 ### Step 8. Create the daily scheduled task
 1. Show a 6-line summary of the setup and ask: Create my daily sweep / Change something.
-2. Find the scheduled-task tool (search tools for "scheduled task"). Create a recurring task: name "<Business> Chime In daily sweep"; their days and time, in their time zone; attached to this project and marked as needing this computer; notifications as chosen; prompt exactly: **"Run my Chime In daily sweep: call chimein_start from the Chime In connector and follow it, using SOT.md in this project."**
+2. Find the scheduled-task tool (search tools for "scheduled task"). Create a recurring task: name "<Business> Chime In daily sweep"; their days and time, in their time zone; attached to this project and marked as needing this computer; notifications as chosen; model: SOT §3 `model` (Sonnet unless their plan is Max 20x or they asked for Opus; if the scheduling tool has no model option, tell them to set it in the task's settings on the Scheduled page); prompt exactly: **"Run my Chime In daily sweep: call chimein_start from the Chime In connector and follow it, using SOT.md in this project."**
 3. Show the DAILY RUN CHECKLIST (Part 8A) with their run time filled in, then ask: Got it / Show me how to connect the Claude extension / Show me how to keep my computer awake. Answer from Part 8B or 8A, then ask again. Then tell them in 3 short lines: the list arrives as a message in that run's chat and they reply there; they can also edit drafts in Drafts.md and set them to `approved`, and the next run posts them; if runs stop to ask for permission, they can turn on automatic approval in the task's settings. Add the checklist to SOT §3 as "Before each run".
-4. Offer a test run now (Run it now / Tomorrow is fine). Write the first SOT §8 changelog line.
+4. Offer a test run now (Run it now / Tomorrow is fine). Tell them: "After your first run, open Settings → Usage in Claude and see how much it used. If one run took more than about a third of your 5-hour allowance, tell me 'make Chime In lighter' and I'll shrink it." Write the first SOT §8 changelog line.
 
 ---
 
 ## PART 3: THE DAILY SWEEP ("Run my Chime In daily sweep", "Chime In, go")
 
 ### 0. Read first
-Read SOT.md, Drafts.md and History.md in full. The SOT wins over anything you assume. Note today's day and time in their time zone. Load Claude in Chrome (one ToolSearch call: tabs_context_mcp, tabs_create_mcp, navigate, computer, find, get_page_text, read_page, javascript_tool, browser_batch, tabs_close_mcp, list_connected_browsers, select_browser). Open your own tab; close it at the end. If the extension isn't connected: call list_connected_browsers, wait a minute, try once more; if still nothing, send one message (and a push notification) that starts "Chime In couldn't run: Chrome wasn't reachable at <time>", then the DAILY RUN CHECKLIST (Part 8A) as a short checklist, and "Fix it, then reply 'retry' here (or say 'Chime In, go' later)." Log it in SOT §8 and stop. On "retry", start again from step 0. If a platform shows a login screen, skip it, and say at the top of the list which one and that they need to sign in to it in Chrome.
+Read SOT.md, Drafts.md and History.md in full. The SOT wins over anything you assume. If SOT §3 has no `plan`, use the Pro profile (Part 2, Step 0) for this run and add one line at the top of the list: "Which Claude plan are you on (Pro / Max 5x / Max 20x)? I'll size your sweep to it." Save their answer and its profile. Note today's day and time in their time zone. Load Claude in Chrome (one ToolSearch call: tabs_context_mcp, tabs_create_mcp, navigate, computer, find, get_page_text, read_page, javascript_tool, browser_batch, tabs_close_mcp, list_connected_browsers, select_browser). Open your own tab; close it at the end. If the extension isn't connected: call list_connected_browsers, wait a minute, try once more; if still nothing, send one message (and a push notification) that starts "Chime In couldn't run: Chrome wasn't reachable at <time>", then the DAILY RUN CHECKLIST (Part 8A) as a short checklist, and "Fix it, then reply 'retry' here (or say 'Chime In, go' later)." Log it in SOT §8 and stop. On "retry", start again from step 0. If a platform shows a login screen, skip it, and say at the top of the list which one and that they need to sign in to it in Chrome.
 
 ### 1. Post what's already approved
 Items in Drafts.md with status `approved`: post them first (Part 5), unless they're now older than 7 days or today breaks the community's rules (then mark `expired` with the reason).
@@ -114,12 +128,14 @@ Call `chimein_get_rules` once for all communities that are on. For each: if it s
 ### 3. Sweep, in this order
 **A. Their own spaces (always first):** Skool home communities (posts from the last 7 days with comments or replies they haven't answered, questions, @mentions, people waiting on them); Facebook notifications (https://www.facebook.com/notifications), their page's comments, groups they admin; Instagram notifications/activity for comments and mentions; LinkedIn notifications (https://www.linkedin.com/notifications/).
 **B. DMs (if on):** Skool https://www.skool.com/chat; Instagram https://www.instagram.com/direct/inbox/; Facebook https://www.facebook.com/messages/ and their page inbox; LinkedIn https://www.linkedin.com/messaging/. Only conversations where the other person wrote last and is waiting.
-**C. Communities that are on (SOT §6), up to `groups_per_run` this run:** take outside groups in rotation (least recently swept first, recorded as `last_swept` in each §6 block; promo-day groups first on their promo day), and update `last_swept` after each. Newest posts. Pick real questions, struggles or discussions that fit SOT §2 themes, from the last 3 days (7 at most), with fewer than 15 replies saying the same thing, not already answered by the user. Open only threads whose titles fit. Read the WHOLE thread before drafting.
+**C. Communities that are on (SOT §6), up to `groups_per_run` this run:** take outside groups in rotation (least recently swept first, recorded as `last_swept` in each §6 block; promo-day groups first on their promo day), and update `last_swept` after each. Newest posts. Pick real questions, struggles or discussions that fit SOT §2 themes, from the last 3 days (7 at most), with fewer than 15 replies saying the same thing, not already answered by the user. Open only threads whose titles fit, at most `threads_per_group` per group (default 1). Read the WHOLE thread before drafting.
 **D. Promotion opportunities today:** for each community where SOT §6 allows promotion today (day, time window, format, frequency checked against History.md), one promo item following its exact format.
 **E. Discovery (if on):** up to 3 new communities (Skool via `chimein_find_communities`, others by platform search), with why. Never join.
 
 ### 4. Draft, then health-check
 Draft or prepare note-first items per SOT §3 and the community's `ai_policy` (Part 5). For EVERY draft (and every tidied note), call `chimein_check_draft` with the text, the platform, the community url, `thread_reply_lengths` (character lengths of up to 10 other replies in the thread), `recent_texts` (the last 14 days of the user's posted texts from History.md, up to 30) and `voice_never_say` (SOT §4 never-say list). Use its result as the AI-risk line. If it says `high`, rewrite using its suggestions and the phrase bank, then check again; if still high, make it note-first. Stop at the daily max (own spaces and DMs first, then communities, then promos, then discovery).
+
+**Running out of allowance:** if Claude says the usage limit is reached or nearly reached mid-run, stop sweeping, write what you have to Drafts.md, send the list with a line saying where you stopped, and log it in SOT §8. If it happens twice in a week, suggest the next smaller setting (fewer groups per run, then 1 thread per group, then DMs on fewer platforms).
 
 ### 5. Write Drafts.md and send ONE list
 Write each item to Drafts.md (Part 7) with status `waiting`. Then send ONE message (and a push notification if on). First line: "Chime In ready: N items (D DMs, C comments/replies, P promos, W write-it-yourself), F flagged AI-risk. Reply yes, yes 1 3, skip 2, edit 2: ..., or a note per number." Second line: what was swept, and anything skipped. Then the numbered items: platform, community, who (first name), post date, link, ORIGINAL (short), DRAFT (or "Your note:" for note-first items), the rule that allows it (for promos), and the AI-risk line from the health check. If nothing qualifies: "Chime In: nothing today" plus the sweep line, and stop.
@@ -194,6 +210,7 @@ One approved item at a time: reopen the link; check it still exists, is still 7 
 ## PART 6: CHANGING THINGS
 
 "stop sweeping X", "Promo Lounge is Tuesdays now", "be less salesy", "add LinkedIn", "turn off DMs", "add a community", "stop sharing rules": edit only the matching lines in SOT.md, add a §8 line, confirm in one line. Pausing a community = `sweep: off`; never delete its other lines. Adding a community = `chimein_get_rules` + read its rules (Part 4) + report. "Stop sharing rules" also = `chimein_settings` with share_rules false.
+"make Chime In lighter" / "I keep hitting my limit": step down one notch (groups_per_run to the next lower option, then threads_per_group to 1, then DMs on fewer platforms, then Sonnet for the task), say what changed. "I upgraded to Max" (or changed plan): apply that plan's profile from Part 2 Step 0, update the task's model if it changes, confirm in one line.
 
 ---
 
@@ -210,6 +227,8 @@ Setup: <step N done | complete> · Last updated: <date>
 - Who they serve:
 - Offers (with links, in full):
 - Links OK to share:
+- Communities I run (home, swept every run):
+  - <name> · <platform> · <https://link> · for: <audience> · leads to: <offer + link>
 
 ## 2. Themes
 
@@ -217,7 +236,8 @@ Setup: <step N done | complete> · Last updated: <date>
 - Channels:
 - Days and time: <days> at <HH:MM> <time zone>
 - Max items per day:
-- groups_per_run: <5 | 10 | 15 | 20> (outside groups per run, rotating)
+- Claude plan: <Free | Pro | Max 5x | Max 20x | Team | Enterprise> · task model: <Sonnet | Opus>
+- groups_per_run: <n> (outside groups per run, rotating) · threads_per_group: <n>
 - DMs: <per platform yes/no>
 - Drafting: draft for me | note-first | draft own, note-first elsewhere
 - Discovery: daily (max 3) | weekly | off
@@ -234,7 +254,7 @@ Setup: <step N done | complete> · Last updated: <date>
 - Samples (exact):
 - Never say:
 
-## 5. Lines never crossed
+## 5. Posts to avoid (and lines never crossed)
 
 ## 6. Communities
 (one block per community, Part 4 format)

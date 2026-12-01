@@ -12,7 +12,7 @@ import ABOUT from "./about.md";
 
 // Bump VERSION with every change (members see it at the top of "About Chime In").
 // The date comes from the deploy itself (Cloudflare version metadata), so it updates on every deploy.
-export const VERSION = "1.0.4";
+export const VERSION = "1.0.7";
 const FALLBACK_DATE = "2026-12-01";
 import { COVER_TOOL_META } from "./cover.js";
 export function versionInfo(env) {

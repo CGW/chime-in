@@ -13,7 +13,7 @@ Chime In is a custom MCP connector created by Dreamtech for Tech Mastery for Ent
 
 **2. How you use it**
 1. In the Claude desktop app, create a project (any name, for example "Bloom Coaching Chime In") and open a chat inside it.
-2. Say **Set up Chime In**. Claude walks you through it once: your channels, your business, your themes, your communities and their rules, your voice, and when to run.
+2. Say **Set up Chime In**. Claude walks you through it once: your channels, your business (and every Skool community, Facebook group or page you run), your themes, the communities to join in and their rules, your voice, and when to run.
 3. Claude creates a **daily scheduled task**. Each morning it sweeps your channels and sends you ONE list.
 4. Reply **yes**, **yes 1 3**, **skip 2** or **edit 2: ...**, or send a rough note and Claude tidies it. Nothing is ever posted without your yes.
 5. Anytime: **Chime In, go** (run now), **change my Chime In** (rules, communities, tone), **About Chime In** (this page).
@@ -27,6 +27,8 @@ At your run time:
 5. The Claude extension must be connected. Let me know if you need instructions on how to connect this.
 6. The Claude desktop app is open (it can sit in the background).
 If any of these is off, that day's run can't happen. Nothing is lost: say "Chime In, go" when you're back.
+
+**Your Claude plan:** the daily task needs a paid Claude plan. A sweep uses a good share of your Claude allowance, so setup asks which plan you're on and sizes the sweep to it: on Pro, about 5 outside groups a run on Sonnet; on Max, more. Check Settings → Usage after your first run, and say **make Chime In lighter** if it used too much.
 
 **4. How to install the extension**
 1. In Chrome, open the Chrome Web Store (https://chromewebstore.google.com) and search for **Claude** (by Anthropic). Click **Add to Chrome**, then **Add extension**.
