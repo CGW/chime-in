@@ -1,0 +1,23 @@
+name = "chime-in"
+main = "src/index.js"
+compatibility_date = "2025-11-01"
+# Keep the plain-text variables already set in the Cloudflare dashboard (MAIL_FROM, OWNER_EMAILS, BUY_URL,
+# RESEND_API_KEY, STRIPE_WEBHOOK_SECRET, ADMIN_KEY). Without this, a deploy would delete them.
+keep_vars = true
+# The workers.dev address stays OFF on deploy. Turn it on in the dashboard (Domains) when ready to test.
+workers_dev = false
+preview_urls = false
+
+[[rules]]
+type = "Text"
+globs = ["**/*.md"]
+fallthrough = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "chime-in"
+database_id = "a2663be8-1258-4c5a-863c-61bf03281e21"
+
+[vars]
+SG_SUPABASE_URL = "https://gnnvigetjmgbmyqadvzs.supabase.co"
+SG_SUPABASE_ANON = "sb_publishable_5zA2dvQX0S3KWwKUCFESCw_JQLu1CGk"
