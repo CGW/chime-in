@@ -12,7 +12,7 @@ Chime In is a custom MCP connector created by Dreamtech for Tech Mastery for Ent
 - **A memory that learns:** every edit you make is saved to your project's SOT, so tomorrow's drafts are closer to how you write.
 
 **2. How you use it**
-1. In Claude, create a project named after your business (for example "Bloom Coaching Chime In") and open a chat inside it.
+1. In the Claude desktop app, create a project (any name, for example "Bloom Coaching Chime In") and open a chat inside it.
 2. Say **Set up Chime In**. Claude walks you through it once: your channels, your business, your themes, your communities and their rules, your voice, and when to run.
 3. Claude creates a **daily scheduled task**. Each morning it sweeps your channels and sends you ONE list.
 4. Reply **yes**, **yes 1 3**, **skip 2** or **edit 2: ...**, or send a rough note and Claude tidies it. Nothing is ever posted without your yes.
