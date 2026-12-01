@@ -1,12 +1,18 @@
 name = "chime-in"
 main = "src/index.js"
-compatibility_date = "2025-11-01"
+compatibility_date = "2026-11-12"
 # Keep the plain-text variables already set in the Cloudflare dashboard (MAIL_FROM, OWNER_EMAILS, BUY_URL,
 # RESEND_API_KEY, STRIPE_WEBHOOK_SECRET, ADMIN_KEY). Without this, a deploy would delete them.
 keep_vars = true
-# The workers.dev address stays OFF on deploy. Turn it on in the dashboard (Domains) when ready to test.
-workers_dev = false
+# The connector lives at chime-in.christopher-ee2.workers.dev. Set to false to switch it off for everyone on the next deploy.
+workers_dev = true
 preview_urls = false
+
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
 
 [[rules]]
 type = "Text"
