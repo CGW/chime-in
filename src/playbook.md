@@ -46,8 +46,8 @@ Save progress in SOT.md (`Setup: step N done`) after every step. If setup is alr
    |---|---|---|---|---|
    | Free | Scheduled tasks need a paid plan. Offer a hand-run sweep ("Chime In, go") with home spaces + 2 groups, and say it may stop partway on Free. | 2 | 1 | 5 |
    | Pro | Sonnet | 5 (3 if they use Claude a lot for other work) | 1 | 8 |
-   | Max 5x | Sonnet (Opus if they ask) | 10 | 2 | 12 |
-   | Max 20x | Opus is fine | 15-20 | 3 | 20 |
+   | Max 5x | Sonnet | 10 | 2 | 12 |
+   | Max 20x | Sonnet | 15-20 | 3 | 20 |
    | Team / Enterprise | Sonnet | as Pro, unless they know their seat has more | 1 | 8 |
 
    On Pro, also recommend DMs on 1-2 platforms rather than all four, and say a Pro sweep may use a large part of one 5-hour allowance, so a run time when they're not otherwise using Claude (early morning) works best.
@@ -108,7 +108,8 @@ Remind them in one line: with rotation, a run costs roughly (own spaces + DMs + 
 
 ### Step 8. Create the daily scheduled task
 1. Show a 6-line summary of the setup and ask: Create my daily sweep / Change something.
-2. Find the scheduled-task tool (search tools for "scheduled task"). Create a recurring task: name "<Business> Chime In daily sweep"; their days and time, in their time zone; attached to this project and marked as needing this computer; notifications as chosen; model: SOT §3 `model` (Sonnet unless their plan is Max 20x or they asked for Opus; if the scheduling tool has no model option, tell them to set it in the task's settings on the Scheduled page); prompt exactly: **"Run my Chime In daily sweep: call chimein_start from the Chime In connector and follow it, using SOT.md in this project."**
+2. Find the scheduled-task tool (search tools for "scheduled task"). Create a recurring task: name "<Business> Chime In daily sweep"; their days and time, in their time zone; attached to this project and marked as needing this computer; notifications as chosen; model: **always Sonnet, on every plan** (Opus uses far more of their allowance on every run; only switch if they later ask for Opus by name and you've told them the cost); prompt exactly: **"Run my Chime In daily sweep: call chimein_start from the Chime In connector and follow it, using SOT.md in this project."**
+   **Check the model, every time.** After creating the task, read it back (list the scheduled tasks) and confirm its model is Sonnet. If the tool can't set a model, or it shows Opus or anything else, stop and tell them exactly: "One setting to fix: open **Scheduled** in the Claude sidebar, open **<task name>**, set **Model** to **Sonnet**, and save. Otherwise every run uses much more of your Claude allowance." Then ask with buttons: Done / I need help. Don't move on until it's Sonnet.
 3. Show the DAILY RUN CHECKLIST (Part 8A) with their run time filled in, then ask: Got it / Show me how to connect the Claude extension / Show me how to keep my computer awake. Answer from Part 8B or 8A, then ask again. Then tell them in 3 short lines: the list arrives as a message in that run's chat and they reply there; they can also edit drafts in Drafts.md and set them to `approved`, and the next run posts them; if runs stop to ask for permission, they can turn on automatic approval in the task's settings. Add the checklist to SOT §3 as "Before each run".
 4. Offer a test run now (Run it now / Tomorrow is fine). Tell them: "After your first run, open Settings → Usage in Claude and see how much it used. If one run took more than about a third of your 5-hour allowance, tell me 'make Chime In lighter' and I'll shrink it." Write the first SOT §8 changelog line.
 
@@ -210,7 +211,7 @@ One approved item at a time: reopen the link; check it still exists, is still 7 
 ## PART 6: CHANGING THINGS
 
 "stop sweeping X", "Promo Lounge is Tuesdays now", "be less salesy", "add LinkedIn", "turn off DMs", "add a community", "stop sharing rules": edit only the matching lines in SOT.md, add a §8 line, confirm in one line. Pausing a community = `sweep: off`; never delete its other lines. Adding a community = `chimein_get_rules` + read its rules (Part 4) + report. "Stop sharing rules" also = `chimein_settings` with share_rules false.
-"make Chime In lighter" / "I keep hitting my limit": step down one notch (groups_per_run to the next lower option, then threads_per_group to 1, then DMs on fewer platforms, then Sonnet for the task), say what changed. "I upgraded to Max" (or changed plan): apply that plan's profile from Part 2 Step 0, update the task's model if it changes, confirm in one line.
+"make Chime In lighter" / "I keep hitting my limit": step down one notch (groups_per_run to the next lower option, then threads_per_group to 1, then DMs on fewer platforms, and make sure the task's model is Sonnet), say what changed. "I upgraded to Max" (or changed plan): apply that plan's profile from Part 2 Step 0 (the task stays on Sonnet), confirm in one line.
 
 ---
 
@@ -236,7 +237,7 @@ Setup: <step N done | complete> · Last updated: <date>
 - Channels:
 - Days and time: <days> at <HH:MM> <time zone>
 - Max items per day:
-- Claude plan: <Free | Pro | Max 5x | Max 20x | Team | Enterprise> · task model: <Sonnet | Opus>
+- Claude plan: <Free | Pro | Max 5x | Max 20x | Team | Enterprise> · task model: Sonnet
 - groups_per_run: <n> (outside groups per run, rotating) · threads_per_group: <n>
 - DMs: <per platform yes/no>
 - Drafting: draft for me | note-first | draft own, note-first elsewhere

@@ -28,7 +28,7 @@ At your run time:
 6. The Claude desktop app is open (it can sit in the background).
 If any of these is off, that day's run can't happen. Nothing is lost: say "Chime In, go" when you're back.
 
-**Your Claude plan:** the daily task needs a paid Claude plan. A sweep uses a good share of your Claude allowance, so setup asks which plan you're on and sizes the sweep to it: on Pro, about 5 outside groups a run on Sonnet; on Max, more. Check Settings → Usage after your first run, and say **make Chime In lighter** if it used too much.
+**Your Claude plan:** the daily task needs a paid Claude plan. A sweep uses a good share of your Claude allowance, so setup asks which plan you're on and sizes the sweep to it: the daily task always runs on Sonnet; on Pro it sweeps about 5 outside groups a run, on Max more. Check Settings → Usage after your first run, and say **make Chime In lighter** if it used too much.
 
 **4. How to install the extension**
 1. In Chrome, open the Chrome Web Store (https://chromewebstore.google.com) and search for **Claude** (by Anthropic). Click **Add to Chrome**, then **Add extension**.
