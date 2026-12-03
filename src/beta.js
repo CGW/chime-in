@@ -257,7 +257,7 @@ export async function callBeta(env, origin, m, name, a) {
     case "chimein_extension": {
       if (a.action === "link") {
         const link = await makeInstallLink(env, origin, m.id, false);
-        return { install_url: link, expires_in_minutes: 30, one_use: true, show_as: "[Connect Chime In](" + link + ")", tell_them: "Click Connect Chime In on your computer, in Chrome (or Edge, Brave or Arc). It installs the Chime In extension and connects it by itself." };
+        return { install_url: link, expires_in_minutes: 30, one_use: true, show_as: "[Set up the extension and channels](" + link + ")", tell_them: "Click it on your computer, in Chrome (or Edge, Brave or Arc). The page walks you through it: add the extension, connect it, then switch on your channels." };
       }
       if (a.action === "status") return await extStatus(env, m);
       if (a.action === "groups") {
