@@ -150,8 +150,8 @@ async function extStatus(env, m) {
   const devices = (await env.DB.prepare("SELECT id,browser,version,created,last_seen FROM devices WHERE member_id=? ORDER BY last_seen DESC").bind(m.id).all()).results;
   const channels = {};
   if (devices.length) {
-    const rows = (await env.DB.prepare("SELECT channel,enabled,state,account,checked_at FROM device_channels WHERE device_id=?").bind(devices[0].id).all()).results;
-    for (const r of rows) channels[r.channel] = { enabled: !!r.enabled, state: r.state, account: r.account || "", checked_at: r.checked_at };
+    const rows = (await env.DB.prepare("SELECT channel,enabled,state,account,checked_at,home_id FROM device_channels WHERE device_id=?").bind(devices[0].id).all()).results;
+    for (const r of rows) channels[r.channel] = { enabled: !!r.enabled, state: r.state, account: r.account || "", checked_at: r.checked_at, ...(r.home_id ? { home_id: r.home_id } : {}) };
   }
   const counts = (await env.DB.prepare("SELECT channel, COUNT(*) AS n FROM member_groups WHERE member_id=? GROUP BY channel").bind(m.id).all()).results;
   for (const c of counts) (channels[c.channel] = channels[c.channel] || { enabled: false, state: "off" }).groups = c.n;
@@ -203,7 +203,16 @@ async function rulesCheck(env, m, a) {
   const promo = low(r.promo_allowed || (known ? "" : "no"));
   const mention = low(r.mention_own_community || (known ? "" : "only if someone asks"));
   const hasLink = LINK_RE.test(text);
-  const names = (Array.isArray(st.own_names) ? st.own_names : []).concat(Array.isArray(a.own_names) ? a.own_names : []).map((x) => String(x).trim()).filter((x) => x.length >= 4);
+  // Their own names: saved own_names, the names of the communities they run (from the extension's import),
+  // and the websites in their promotion setting. No need to ask for them separately.
+  const homeIds = st.home ? Object.entries(st.home).flatMap(([ch, ids]) => (Array.isArray(ids) ? ids : []).map((id) => [ch, String(id)])) : [];
+  let homeNames = [];
+  if (homeIds.length) {
+    const rows = (await env.DB.prepare(`SELECT name FROM member_groups WHERE member_id=? AND (${homeIds.map(() => "(channel=? AND group_id=?)").join(" OR ")})`).bind(m.id, ...homeIds.flat()).all()).results;
+    homeNames = rows.map((r) => r.name);
+  }
+  const sites = (String(st.promotion || "").match(/https?:\/\/[^\s)]+/g) || []).map((u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } }).filter((h) => h && !/^(skool|facebook|instagram|linkedin)\.com$/.test(h));
+  const names = (Array.isArray(st.own_names) ? st.own_names : []).concat(Array.isArray(a.own_names) ? a.own_names : [], homeNames, sites).map((x) => String(x).trim()).filter((x) => x.length >= 4);
   const named = names.find((n) => low(text).includes(low(n)));
   if (hasLink) {
     if (links === "no" || links === "none") problems.push("This community doesn't allow links. Remove the link.");

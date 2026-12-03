@@ -25,6 +25,7 @@ export const EXT_MIGRATIONS = [
   `CREATE TABLE IF NOT EXISTS device_channels (device_id TEXT NOT NULL, channel TEXT NOT NULL, enabled INTEGER DEFAULT 0, state TEXT DEFAULT 'off', checked_at TEXT, PRIMARY KEY (device_id, channel))`,
   `ALTER TABLE device_channels ADD COLUMN account TEXT DEFAULT ''`,
   `ALTER TABLE ext_links ADD COLUMN reusable INTEGER DEFAULT 0`,
+  `ALTER TABLE device_channels ADD COLUMN home_id TEXT DEFAULT ''`,
   `CREATE TABLE IF NOT EXISTS member_groups (member_id TEXT NOT NULL, channel TEXT NOT NULL, group_id TEXT NOT NULL, name TEXT DEFAULT '', url TEXT DEFAULT '', members INTEGER DEFAULT 0, imported_at TEXT, PRIMARY KEY (member_id, channel, group_id))`,
 ];
 
@@ -199,8 +200,8 @@ async function saveChannels(env, d, m, b) {
   for (const c of CHANNELS) {
     if (!ch[c]) continue;
     const state = STATES.includes(ch[c].state) ? ch[c].state : "off";
-    stmts.push(env.DB.prepare("INSERT INTO device_channels (device_id,channel,enabled,state,checked_at,account) VALUES (?,?,?,?,?,?) ON CONFLICT(device_id,channel) DO UPDATE SET enabled=excluded.enabled, state=excluded.state, checked_at=excluded.checked_at, account=excluded.account")
-      .bind(d.id, c, ch[c].enabled ? 1 : 0, state, now(), s(ch[c].account).slice(0, 120)));
+    stmts.push(env.DB.prepare("INSERT INTO device_channels (device_id,channel,enabled,state,checked_at,account,home_id) VALUES (?,?,?,?,?,?,?) ON CONFLICT(device_id,channel) DO UPDATE SET enabled=excluded.enabled, state=excluded.state, checked_at=excluded.checked_at, account=excluded.account, home_id=excluded.home_id")
+      .bind(d.id, c, ch[c].enabled ? 1 : 0, state, now(), s(ch[c].account).slice(0, 120), s(ch[c].home_id).slice(0, 120)));
   }
   const groups = (b && b.groups) || {};
   for (const c of CHANNELS) {

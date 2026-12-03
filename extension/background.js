@@ -70,7 +70,7 @@ async function channelState() {
 
 async function report(extra = {}) {
   const channels = await channelState();
-  const body = { channels: Object.fromEntries(Object.entries(channels).map(([id, c]) => [id, { enabled: c.enabled, state: c.enabled ? c.state : "off", account: c.enabled ? c.account || "" : "" }])), ...extra };
+  const body = { channels: Object.fromEntries(Object.entries(channels).map(([id, c]) => [id, { enabled: c.enabled, state: c.enabled ? c.state : "off", account: c.enabled ? c.account || "" : "", home_id: c.enabled ? c.home_id || "" : "" }])), ...extra };
   try { await call("/ext/channels", body); } catch (e) { console.warn("[Chime In] report failed", e.message); }
 }
 
@@ -82,8 +82,11 @@ async function check(id, withGroups) {
   const c = { ...channels[id], enabled: state !== "no_permission", state, checked: Date.now(), error: "", needsRecheck: false };
   let groups;
   if (state === "ready") {
-    c.account = accountLabel(ch, await whoAmI(id));
-  } else c.account = "";
+    const who = await whoAmI(id);
+    c.account = accountLabel(ch, who);
+    // Their own profile, as Chime In ids: LinkedIn "in/<slug>", Instagram "@handle".
+    c.home_id = who && who.handle ? (id === "linkedin" ? "in/" + who.handle.replace(/^@/, "") : id === "instagram" ? "@" + who.handle.replace(/^@/, "") : "") : "";
+  } else { c.account = ""; c.home_id = ""; }
   if (state === "ready" && withGroups && ch.groupWord) {
     try {
       const res = await importGroups(id);
