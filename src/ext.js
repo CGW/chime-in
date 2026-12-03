@@ -247,13 +247,15 @@ function privacyPage() {
 <p class="m">Chime In is made by Dreamtech for members of Tech Mastery for Entrepreneurs. Last updated 3 December 2026.</p>
 <h3>What the Chime In browser extension reads</h3>
 <p class="big">Only on the sites you switch on (Skool, Facebook, Instagram, LinkedIn), and only while you're signed in to them in your own browser:</p>
-<ul class="big"><li>whether you're signed in (by checking that the site's login cookie exists; the cookie's value is never copied or sent anywhere);</li>
+<ul class="big"><li>whether you're signed in (by checking that the site's login cookie exists);</li>
 <li>your account name or @handle on that site, and on Instagram your follower and following counts, so you can see which account Chime In is using;</li>
 <li>the list of communities and groups you're in (name, link, member count).</li></ul>
+<h3>How often it runs</h3>
+<p class="big">Every 6 hours it re-checks that you're still signed in to the channels you switched on. Every minute it asks Chime In whether you've requested a fresh check from Claude; that request contains only a random device token, no personal content.</p>
 <h3>What it sends, and to whom</h3>
 <p class="big">Only to Dreamtech's Chime In service (chime-in.christopher-ee2.workers.dev): which channels you switched on, whether you're signed in, the account name above, and your community and group list. It is linked to the email address you use for Chime In. It is never sold, never used for advertising, and never shared with anyone else.</p>
 <h3>What it never does</h3>
-<ul class="big"><li>It never reads or sends your passwords or login cookies.</li><li>It never posts, comments, likes, joins, follows or messages anyone without your approval of that exact item.</li><li>It doesn't track the other websites you visit.</li></ul>
+<ul class="big"><li>It never reads your passwords, and it never sends your login cookies to Dreamtech or anyone else. To read your own account details from a site you switched on, the extension uses that site's session values (for example a security token) inside your browser, in requests made only to that same site.</li><li>It never posts, comments, likes, joins, follows or messages anyone without your approval of that exact item.</li><li>It doesn't track the other websites you visit.</li></ul>
 <h3>Keeping and deleting</h3>
 <p class="big">Your channel settings and group list are kept while you use Chime In. Removing the extension stops all reading. To delete everything we hold about you, email <b>christopher@dreamtechbff.com</b> and we'll delete it within 30 days.</p>
 </div>`;

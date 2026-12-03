@@ -16,6 +16,7 @@ export const BETA_MIGRATIONS = [
   `CREATE TABLE IF NOT EXISTS member_settings (member_id TEXT PRIMARY KEY, json TEXT NOT NULL DEFAULT '{}', updated TEXT)`,
   `CREATE TABLE IF NOT EXISTS member_sweeps (member_id TEXT NOT NULL, platform TEXT NOT NULL, group_id TEXT NOT NULL, last_swept TEXT, PRIMARY KEY (member_id, platform, group_id))`,
   `CREATE TABLE IF NOT EXISTS member_notes (member_id TEXT NOT NULL, file TEXT NOT NULL, content TEXT NOT NULL DEFAULT '', updated TEXT, PRIMARY KEY (member_id, file))`,
+  `CREATE TABLE IF NOT EXISTS sweep_plans (member_id TEXT PRIMARY KEY, json TEXT NOT NULL DEFAULT '{}', updated TEXT)`,
 ];
 
 export const isBeta = (env) => env && env.BETA === "1";
@@ -129,8 +130,8 @@ export const BETA_TOOLS = [
   },
   {
     name: "chimein_today",
-    description: "Today's Chime In plan, worked out by Chime In: action 'plan' returns the date in their time zone, home communities, DM channels, the watched groups to check today (rotation already done) with their known rules, caps, max replies, drafting mode and channels to skip. action 'done' with checked: [{platform, id}] records the groups you actually checked so the rotation moves on.",
-    inputSchema: { type: "object", required: ["action"], properties: { action: { type: "string", enum: ["plan", "done"] }, checked: { type: "array", items: { type: "object", properties: { platform: { type: "string" }, id: { type: "string" } } } } } },
+    description: "Today's Chime In plan, worked out by Chime In: action 'plan' returns the date in their time zone, home communities, DM channels, the watched groups to check today (rotation already done) with their known rules, caps, max replies, drafting mode and channels to skip. action 'done' with checked: [{platform, id}] (groups you actually read), dms: [channels you covered], home: [platform or platform:id covered], skipped: [{platform, id, reason}] records them so the rotation moves on, and replies with what is still missing from today's plan.",
+    inputSchema: { type: "object", required: ["action"], properties: { action: { type: "string", enum: ["plan", "done"] }, checked: { type: "array", items: { type: "object", properties: { platform: { type: "string" }, id: { type: "string" } } } }, dms: { type: "array", items: { type: "string" } }, home: { type: "array", items: { type: "string" } }, skipped: { type: "array", items: { type: "object", properties: { platform: { type: "string" }, id: { type: "string" }, reason: { type: "string" } } } } } },
   },
   {
     name: "chimein_notes",
@@ -394,7 +395,28 @@ async function todayPlan(env, m, a) {
     const items = Array.isArray(a.checked) ? a.checked.slice(0, 200) : [];
     const t = now();
     if (items.length) await db.batch(items.map((x) => db.prepare("INSERT INTO member_sweeps (member_id,platform,group_id,last_swept) VALUES (?,?,?,?) ON CONFLICT(member_id,platform,group_id) DO UPDATE SET last_swept=excluded.last_swept").bind(m.id, String(x.platform || "").slice(0, 20), String(x.id || "").slice(0, 120), t)));
-    return { ok: true, recorded: items.length };
+    // Compare with the plan Chime In handed out, so nothing is silently dropped.
+    const row = await db.prepare("SELECT json FROM sweep_plans WHERE member_id=?").bind(m.id).first();
+    let plan = {}; try { plan = JSON.parse((row && row.json) || "{}"); } catch (e) { plan = {}; }
+    const low = (x) => String(x || "").toLowerCase();
+    const skipped = Array.isArray(a.skipped) ? a.skipped : [];
+    const skipKeys = new Set(skipped.map((x) => low(x.platform) + "|" + low(x.id || "")));
+    const done = new Set(items.map((x) => low(x.platform) + "|" + low(x.id)));
+    const dmsDone = new Set((Array.isArray(a.dms) ? a.dms : []).map(low));
+    const homeDone = new Set((Array.isArray(a.home) ? a.home : []).map(low));
+    const missing = [];
+    for (const g of plan.groups || []) if (!done.has(low(g.platform) + "|" + low(g.id)) && !skipKeys.has(low(g.platform) + "|" + low(g.id))) missing.push("group " + g.platform + " " + (g.name || g.id));
+    for (const p of plan.dms || []) if (!dmsDone.has(low(p)) && !skipKeys.has(low(p) + "|dms")) missing.push("DMs on " + p);
+    for (const h of plan.home || []) if (!homeDone.has(low(h.platform)) && !homeDone.has(low(h.platform) + ":" + low(h.id)) && !skipKeys.has(low(h.platform) + "|" + low(h.id))) missing.push("home " + h.platform + " " + (h.name || h.id));
+    const out = { ok: true, recorded: items.length, skipped: skipped.length };
+    if (missing.length) {
+      out.complete = false; out.missing = missing;
+      out.instruction = "Not finished. Still to do now: " + missing.join("; ") + ". Go and do them (if a page won't load as text, take a screenshot and read it, or reload once), then call chimein_today done again with everything you covered. Only if one truly can't be done after two tries, pass it in `skipped` with a short `reason` (for DMs use id \"dms\"). Don't send the final list yet.";
+    } else {
+      out.complete = true;
+      out.instruction = "The whole plan is covered. Now send the ONE list. In its second line say what was swept, anything skipped with the reason, and \"Rechecked: yes\" (only if you called chimein_extension recheck at the start).";
+    }
+    return out;
   }
   const { settings: st } = await getSettings(env, m.id);
   if (st.setup !== "complete") return { ready: false, note: "Setup isn't finished yet. Follow chimein_start." };
@@ -450,12 +472,18 @@ async function todayPlan(env, m, a) {
   candidates.sort((x, y) => Number(y.promo_today) - Number(x.promo_today)); // promo days first
   const check_today = candidates.slice(0, per);
 
+  const dmsList = Object.entries(st.dms || {}).filter(([p, on]) => on && active.includes(p)).map(([p]) => p);
+  try {
+    await db.prepare("INSERT INTO sweep_plans (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(m.id, JSON.stringify({ date: today, groups: check_today.map((g) => ({ platform: g.platform, id: g.id, name: g.name })), dms: dmsList, home: home.map((h) => ({ platform: h.platform, id: h.id, name: h.name })) }), now()).run();
+  } catch (e) { /* plan memory is best effort */ }
+
   return {
     ready: true,
     date: today, day, timezone: tz,
+    checklist: "Required today: " + [].concat(home.map((h) => "home " + h.platform + " " + (h.name || h.id)), dmsList.map((p) => "DMs on " + p), check_today.map((g) => "group " + g.platform + " " + (g.name || g.id))).join("; ") + ". When done call chimein_today done with checked (groups), dms (channels), home (platforms or platform:id) and skipped; it tells you what is still missing.",
     skip, channels: active,
     home,
-    dms: Object.entries(st.dms || {}).filter(([p, on]) => on && active.includes(p)).map(([p]) => p),
+    dms: dmsList,
     check_today,
     rotation: { watched: pool.length, per_run: per, every_group_within_days: Math.max(1, Math.ceil(pool.length / per)) },
     threads_per_group: Number(st.threads_per_group) || 1,
