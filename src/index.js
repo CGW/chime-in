@@ -147,8 +147,9 @@ async function memberFromRequest(request, env) {
 // Claude / ChatGPT reloads the tool list. We record the tool list each connection loaded; when it's out of date,
 // tool results carry a notice telling them how to refresh, with what's new. Playbook and behaviour changes need nothing.
 
+const betaGrant = (x) => x.name !== "chimein_admin_grant" ? x : { ...x, inputSchema: { ...x.inputSchema, properties: { ...x.inputSchema.properties, email_them: { type: "boolean", description: "Email them the setup steps from signin@dreamtechbff.com (default true)." } } } };
 const baseTools = () => (BETA_MODE ? TOOLS.concat(BETA_TOOLS) : TOOLS);
-const toolsFor = (m) => (m.access === "owner" ? baseTools().concat(ADMIN_TOOLS) : baseTools());
+const toolsFor = (m) => (m.access === "owner" ? baseTools().concat(BETA_MODE ? ADMIN_TOOLS.map(betaGrant) : ADMIN_TOOLS) : baseTools());
 const instructionsNow = () => (BETA_MODE ? BETA_INSTRUCTIONS : INSTRUCTIONS);
 const hashCache = {};
 async function toolsHash(m) {
@@ -262,7 +263,11 @@ async function handleStripe(request, env) {
   const ev = j(payload, {});
   const o = (ev.data && ev.data.object) || {};
   const db = env.DB;
-  if (ev.type === "checkout.session.completed") await memberFromCheckout(db, o);
+  if (ev.type === "checkout.session.completed") {
+    const had = await db.prepare("SELECT 1 FROM members WHERE checkout_session=?").bind(s(o.id)).first();
+    const m = await memberFromCheckout(db, o);
+    if (BETA_MODE && m && !had) { try { await sendWelcomeEmail(env, new URL(request.url).origin, m.email); } catch {} }
+  }
   if (ev.type === "customer.subscription.deleted" || ev.type === "customer.subscription.updated") {
     const on = ["active", "trialing", "past_due"].includes(o.status) ? 1 : 0;
     await db.prepare("UPDATE members SET active=?, updated=? WHERE stripe_subscription=?").bind(on, now(), s(o.id)).run();
@@ -285,13 +290,40 @@ async function handleWelcome(request, env, url) {
   return page("You're in", `<h1>You're in.</h1>${connectSteps(url.origin, m.email)}`);
 }
 
-const connectSteps = (origin, email) => `<ol>
+// The extension-based setup (beta): connector, sign in, then "Set up Chime In" in any chat.
+const setupSteps = (origin, email) => [
+  `In Claude, open Settings → Connectors and choose Add custom connector. Name: Chime In. URL: ${connectorUrl(origin)}`,
+  `Click Connect and sign in with ${email}. We'll email you a code.`,
+  `Open a new chat in Claude (Sonnet is fine) and say: Set up Chime In. Claude walks you through the rest, including a link that adds the Chime In extension to Chrome. Do this on a computer with Chrome.`,
+];
+
+const connectSteps = (origin, email) => BETA_MODE
+  ? `<ol>${setupSteps(origin, email).map((x) => `<li>${esc(x).replace(/Set up Chime In/, "<b>Set up Chime In</b>").replace(esc(connectorUrl(origin)), `<b>${esc(connectorUrl(origin))}</b>`)}</li>`).join("")}</ol><p>An email with these steps is on its way to <b>${esc(email)}</b>.</p>`
+  : `<ol>
 <li>In Claude, open <b>Settings → Connectors</b> and choose <b>Add custom connector</b>.</li>
 <li>Name: <b>Chime In</b>. URL: <b>${esc(connectorUrl(origin))}</b></li>
 <li>Click <b>Connect</b> and sign in with <b>${esc(email)}</b>. We'll email you a code.</li>
 <li>Have Claude in Chrome installed, and be signed in to your groups in Chrome.</li>
 <li>In Claude, create a project named after your business (for example "Bloom Coaching Chime In"), open a chat inside it and say: <b>Set up Chime In</b>.</li>
 </ol>`;
+
+// Welcome email with the setup steps (beta flow). Same sender as the sign-in codes.
+async function sendWelcomeEmail(env, origin, to) {
+  if (!env.RESEND_API_KEY || !to) return false;
+  const steps = setupSteps(origin, to);
+  const r = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json" },
+    body: JSON.stringify({
+      from: env.MAIL_FROM || "Chime In <onboarding@resend.dev>",
+      to: [to],
+      subject: "You're in: set up Chime In in 3 steps",
+      text: `Welcome to Chime In.\n\n${steps.map((x, i) => `${i + 1}. ${x}`).join("\n\n")}\n\nQuestions? Reply to christopher@dreamtechbff.com.\n\nChime In by Dreamtech`,
+      html: `<p>Welcome to Chime In.</p><ol>${steps.map((x) => `<li style="margin-bottom:10px">${esc(x).replace(/Set up Chime In/, "<b>Set up Chime In</b>")}</li>`).join("")}</ol><p>Questions? Write to christopher@dreamtechbff.com.</p><p style="color:#888">Chime In by Dreamtech</p>`,
+    }),
+  });
+  return r.ok;
+}
 
 // ---------- OAuth 2.1 (Claude's "Sign in now"), sign-in by emailed code ----------
 
@@ -555,6 +587,11 @@ async function callTool(env, origin, m, name, a) {
   switch (name) {
     case "chimein_admin_grant": {
       const g = await grant(db, a);
+      if (BETA_MODE) {
+        let emailed = false;
+        if (a.email_them !== false) { try { emailed = await sendWelcomeEmail(env, origin, g.email); } catch {} }
+        return { ok: true, email: g.email, access: g.access, emailed, note: emailed ? "Setup steps emailed from signin@dreamtechbff.com. Nothing else to send." : "Email not sent; send them the text below.", send_them: `You have Chime In. To set it up:\n${setupSteps(origin, g.email).map((x, i) => `${i + 1}. ${x}`).join("\n")}` };
+      }
       return { ok: true, email: g.email, access: g.access, send_them: `You have Chime In (free). To connect it:\n1. In Claude, go to Settings → Connectors → Add custom connector.\n2. Name: Chime In. URL: ${connectorUrl(origin)}\n3. Click Connect and sign in with ${g.email} (we'll email you a code).\n4. Install Claude in Chrome and sign in to your groups in Chrome.\n5. In Claude, create a project named after your business, open a chat inside it and say: Set up Chime In.` };
     }
     case "chimein_admin_revoke": {
