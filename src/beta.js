@@ -421,10 +421,16 @@ async function todayPlan(env, m, a) {
 
   const pool = [];
   for (const [p, ids] of Object.entries(st.watch || {})) if (active.includes(p)) for (const id of ids || []) if (!homeSet.has(p + "|" + id)) pool.push({ platform: p, id: String(id), last: swept.get(p + "|" + id) || "" });
-  pool.sort((x, y) => (x.last || "").localeCompare(y.last || ""));      // never checked first, then oldest
+  // Mix the channels: take turns across platforms, and within each platform never-checked first, then oldest.
+  const byP = {};
+  for (const x of pool) (byP[x.platform] = byP[x.platform] || []).push(x);
+  for (const l of Object.values(byP)) l.sort((x, y) => (x.last || "").localeCompare(y.last || ""));
+  const order = [];
+  const lists = Object.values(byP);
+  for (let i = 0; order.length < pool.length; i++) for (const l of lists) if (l[i]) order.push(l[i]);
   const per = Math.max(1, Number(st.groups_per_run) || 5);
   const candidates = [];
-  for (const x of pool.slice(0, per * 2)) candidates.push(await withRules(x.platform, x.id));
+  for (const x of order.slice(0, per * 2)) candidates.push(await withRules(x.platform, x.id));
   candidates.sort((x, y) => Number(y.promo_today) - Number(x.promo_today)); // promo days first
   const check_today = candidates.slice(0, per);
 
