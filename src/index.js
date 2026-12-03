@@ -669,7 +669,7 @@ export default {
     if (path === "/oauth/verify" && request.method === "POST") return oauthVerify(request, env);
     if (path === "/stripe" && request.method === "POST") return handleStripe(request, env);
     if (path === "/welcome") return handleWelcome(request, env, url);
-    if (path === "/install" || path.startsWith("/ext/")) { const r = await handleExt(request, env, url, path); if (r) return path === "/install" ? r : withCors(r); }
+    if (path === "/install" || path === "/privacy" || path.startsWith("/ext/")) { const r = await handleExt(request, env, url, path); if (r) return path.startsWith("/ext/") ? withCors(r) : r; }
     if (path === "/" || path === "/buy") return env.BUY_URL ? Response.redirect(env.BUY_URL, 302) : new Response("Chime In by Dreamtech", { status: 200 });
     return new Response("Not found", { status: 404 });
   },

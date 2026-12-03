@@ -32,7 +32,7 @@ export const EXT_ADMIN_TOOLS = [
   {
     name: "chimein_admin_extension",
     description: "Dreamtech only (testing the Chime In browser extension before members get it). action 'link' makes a one-time install link (30 minutes) for you or for an email; open it on the computer where the extension will run. action 'status' shows that person's connected browsers, channel states and imported groups.",
-    inputSchema: { type: "object", required: ["action"], properties: { action: { type: "string", enum: ["link", "status"] }, email: { type: "string", description: "Optional. Defaults to you." } } },
+    inputSchema: { type: "object", required: ["action"], properties: { action: { type: "string", enum: ["link", "status"] }, email: { type: "string", description: "Optional. Defaults to you." }, reusable: { type: "boolean", description: "Optional. A 30-day link that works every time (always on for owners; use for a Chrome Web Store reviewer account)." } } },
   },
 ];
 
@@ -228,7 +228,28 @@ async function meFor(env, d, m) {
   return { email: m.email, active: !!m.active, channels };
 }
 
+// Privacy policy for the extension (linked from the Chrome Web Store listing). DRAFT: Christopher to review.
+function privacyPage() {
+  const body = `${header("")}<div class="card" style="max-width:760px;margin:6vh auto">
+<h1 style="font-size:34px">Chime In: privacy</h1>
+<p class="m">Chime In is made by Dreamtech for members of Tech Mastery for Entrepreneurs. Last updated 3 December 2026.</p>
+<h3>What the Chime In browser extension reads</h3>
+<p class="big">Only on the sites you switch on (Skool, Facebook, Instagram, LinkedIn), and only while you're signed in to them in your own browser:</p>
+<ul class="big"><li>whether you're signed in (by checking that the site's login cookie exists; the cookie's value is never copied or sent anywhere);</li>
+<li>your account name or @handle on that site, and on Instagram your follower and following counts, so you can see which account Chime In is using;</li>
+<li>the list of communities and groups you're in (name, link, member count).</li></ul>
+<h3>What it sends, and to whom</h3>
+<p class="big">Only to Dreamtech's Chime In service (chime-in.christopher-ee2.workers.dev): which channels you switched on, whether you're signed in, the account name above, and your community and group list. It is linked to the email address you use for Chime In. It is never sold, never used for advertising, and never shared with anyone else.</p>
+<h3>What it never does</h3>
+<ul class="big"><li>It never reads or sends your passwords or login cookies.</li><li>It never posts, comments, likes, joins, follows or messages anyone without your approval of that exact item.</li><li>It doesn't track the other websites you visit.</li></ul>
+<h3>Keeping and deleting</h3>
+<p class="big">Your channel settings and group list are kept while you use Chime In. Removing the extension stops all reading. To delete everything we hold about you, email <b>[YOUR SUPPORT EMAIL]</b> and we'll delete it within 30 days.</p>
+</div>`;
+  return htmlResponse(installShell("Chime In privacy", body), "");
+}
+
 export async function handleExt(request, env, url, path) {
+  if (path === "/privacy" && request.method === "GET") return privacyPage();
   if (path === "/install" && request.method === "GET") return installPage(request, env, url);
   if (!path.startsWith("/ext/")) return null;
   if (path === "/ext/pair" && request.method === "POST") return pair(request, env);
@@ -258,7 +279,7 @@ export async function callExtAdmin(env, origin, m, name, a) {
   const target = email ? await env.DB.prepare("SELECT * FROM members WHERE email=? ORDER BY active DESC, created LIMIT 1").bind(email).first() : m;
   if (!target) throw new Error("No member with that email.");
   if (a.action === "link") {
-    const test = target.access === "owner";
+    const test = target.access === "owner" || a.reusable === true;
     const link = await makeInstallLink(env, origin, target.id, test);
     return { install_url: link, for: target.email, reusable: test, expires: test ? "in 30 days (test link, works every time)" : "in 30 minutes, one use", note: "Open it on the computer where the extension will run. Test build: the page shows the Load unpacked steps until EXT_STORE_URL is set." };
   }

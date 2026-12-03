@@ -144,7 +144,16 @@ function showDone() {
   window.scrollTo(0, 0);
 }
 
+// "Back to Claude": the desktop app (claude:// link, prompt prefilled for them to send), claude.ai as fallback.
+const NEXT_PROMPT = "Chime In: my browser extension is connected. Carry on with my Chime In setup.";
+function wireBackToClaude() {
+  const q = encodeURIComponent(NEXT_PROMPT);
+  $("toClaude").href = "claude://claude.ai/new?q=" + q;
+  $("toClaudeWeb").href = "https://claude.ai/new?q=" + q;
+}
+
 async function init() {
+  wireBackToClaude();
   state = await send({ type: "state" });
   if (!state.connected) { $("notConnected").hidden = false; return; }
   $("who").innerHTML = "Signed in as <b></b>";
