@@ -103,6 +103,18 @@ async function extStatus(env, m) {
   }
   const counts = (await env.DB.prepare("SELECT channel, COUNT(*) AS n FROM member_groups WHERE member_id=? GROUP BY channel").bind(m.id).all()).results;
   for (const c of counts) (channels[c.channel] = channels[c.channel] || { enabled: false, state: "off" }).groups = c.n;
+  // The same wording the extension shows, so Claude's table matches it exactly.
+  const LABEL = { skool: "Skool", facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn" };
+  const WORD = { skool: "communities", facebook: "groups" };
+  for (const [id, c] of Object.entries(channels)) {
+    const parts = String(c.account || "").split(" · ");
+    c.account_name = parts[0] || "";
+    const details = parts.slice(1);
+    if (WORD[id] && c.groups) details.unshift(`${Number(c.groups).toLocaleString("en-US")} ${WORD[id]}`);
+    c.found = details.join(" · ");
+    c.status = !c.enabled ? "Off" : c.state === "ready" ? "Ready" : c.state === "signed_out" ? "Signed out" : c.state;
+    c.row = { channel: LABEL[id] || id, account: c.account_name, status: c.status, found: c.found || "" };
+  }
   return {
     connected: devices.length > 0,
     browsers: devices.map((d) => ({ browser: d.browser, version: d.version, last_seen: d.last_seen })),

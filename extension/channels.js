@@ -312,12 +312,22 @@ async function igCounts(username) {
 
 // Followers and connections from the profile page's own text ("1,430 followers", "500+ connections"). Tested live.
 async function linkedinCounts(publicId) {
-  try {
-    const html = await (await fetch("https://www.linkedin.com/in/" + encodeURIComponent(publicId) + "/", { credentials: "include" })).text();
-    const f = html.match(/([\d.,]+[KMkm]?)\s*followers/i);
-    const c = html.match(/(\d[\d,]*\+?)\s*connections/i);
+  const url = "https://www.linkedin.com/in/" + encodeURIComponent(publicId) + "/";
+  const pick = (text) => {
+    const f = text.match(/([\d.,]+[KMkm]?)\s*followers/i);
+    const c = text.match(/(\d[\d,]*\+?)\s*connections/i);
     return [f ? f[1] + " followers" : "", c ? c[1] + " connections" : ""].filter(Boolean).join(" · ");
-  } catch { return ""; }
+  };
+  // 1) Quick: read the profile page directly.
+  try {
+    const out = pick(await (await fetch(url, { credentials: "include" })).text());
+    if (out) return out;
+  } catch (e) {}
+  // 2) Fallback: LinkedIn can answer background reads with a reduced page, so read it from a background tab.
+  try {
+    const text = await harvestInTab(url, () => document.body ? document.body.innerText : "", 30000);
+    return typeof text === "string" ? pick(text) : "";
+  } catch (e) { return ""; }
 }
 
 function findObj(obj, test, depth = 0) {
