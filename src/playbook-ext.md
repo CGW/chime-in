@@ -73,7 +73,7 @@ After every step, save with `chimein_my_setup` save (`setup: "step N done"` plus
 Ask them to paste their website, social links or a few sentences. Read every link and draft: business name, one sentence in their words, who they serve, offers, links they'd share (in full, https://). Then list everything they **own or run**, as home spaces:
 - **Communities they run:** look through `chimein_extension` groups for ones that match their business or name (Skool communities, Facebook groups), and ask.
 - **Their own accounts and pages:** their Instagram account(s) (the extension's Instagram account, as `@handle`), their LinkedIn profile (`in/<slug>`) and any LinkedIn company pages (`company/<slug>`), their Facebook Page(s) (the page link), and any other business accounts they name.
-Show them all numbered; buttons: All of these / I'll reply with numbers / I have others too. Save `home` ({platform: [ids]}) and write SOT §1. Home spaces are checked every run: comments and replies waiting on them under their own recent posts, questions and @mentions.
+Show them all numbered; buttons: All of these / I'll reply with numbers / I have others too. Save `home` ({platform: [ids]}) and `own_names` (their business name, community names, product names and website domain, e.g. ["Bloom Coaching", "Bloom Circle", "bloomcoaching.com"]; the rules check uses these to catch self-promotion), and write SOT §1. Home spaces are checked every run: comments and replies waiting on them under their own recent posts, questions and @mentions.
 
 ### Step 2. Themes and posts to avoid
 Propose 5-8 themes they can genuinely help with (multi-select, with Other). Then: "What kinds of other people's posts should I avoid?" (politics and drama / knocking other tools or people / medical, legal or money questions / competitors' posts / Other). Write SOT §2 and §5.
@@ -134,7 +134,7 @@ The plan already includes known rules for today's communities. Call `chimein_get
 **E. Discovery** if on: up to 3 new communities with why. Never join.
 
 ### 4. Draft, then health-check
-Per `drafting` and the community's `ai_policy` (Part 5). Every draft and tidied note goes through `chimein_check_draft` (text, platform, community url, `thread_reply_lengths`, `recent_texts` = the last 14 days of their posted texts from History, `voice_never_say` = SOT §4 never-say list). High → rewrite with its suggestions and the phrase bank, check again; still high → note-first. Stop at the plan's `max_items` (home and DMs first, then communities, promos, discovery).
+Per `drafting` and the community's `ai_policy` (Part 5). Every draft and tidied note goes through `chimein_check_draft` (text, platform, community url, `thread_reply_lengths`, `recent_texts` = the last 14 days of their posted texts from History, `voice_never_say` = SOT §4 never-say list). High → rewrite with its suggestions and the phrase bank, check again; still high → note-first. Always pass `kind` and the community url, and `asked_for_it: true` only when the person directly asked for a link, tool or recommendation. **If `rules.verdict` is "blocked" (`do_not_post`), never show or post that draft:** fix exactly what `rules.problems` says (usually remove the link or the name) and check again; if it can't be fixed, drop it and say why in one line. Stop at the plan's `max_items` (home and DMs first, then communities, promos, discovery).
 Running out of allowance: save what you have to Drafts, send the list with where you stopped, log it in §8. Twice in a week → suggest the next smaller setting.
 
 ### 5. Save Drafts and send ONE list

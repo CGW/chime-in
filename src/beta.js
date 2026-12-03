@@ -9,7 +9,7 @@
 // Tools (beta only): chimein_start (beta playbook), chimein_my_setup, chimein_notes, chimein_extension.
 
 import BETA_PLAYBOOK from "./playbook-ext.md";
-import { versionInfo, aboutText, communityKey } from "./v4.js";
+import { versionInfo, aboutText, communityKey, checkDraft, rulesFor } from "./v4.js";
 import { makeInstallLink } from "./ext.js";
 
 export const BETA_MIGRATIONS = [
@@ -92,6 +92,7 @@ const SETTING_KEYS = {
   promotion: "string",       // free text: what and how often
   push: "boolean",
   setup: "string",           // "step N done" | "complete"
+  own_names: "array",        // their business, community, product and website names (for the rules check)
 };
 
 function cleanSettings(input) {
@@ -174,9 +175,80 @@ async function extStatus(env, m) {
   };
 }
 
+// ---------- hard rules check (runs inside chimein_check_draft) ----------
+// The community's logged rules decide; no rules on file = "help only" (no links, no promo, no naming
+// their own community unless someone asked). Home communities (theirs) are never blocked.
+const LINK_RE = /(https?:\/\/|www\.)\S+|\b[a-z0-9-]+\.(com|net|org|io|co|ai|app|me|ly|it|uk|de|fr|es|biz|info|page|link|shop|store|site|online)(\/\S*)?\b/i;
+const low = (x) => String(x || "").toLowerCase();
+function parseDays(x) { return (low(x).match(/\b(mon|tue|wed|thu|fri|sat|sun)/g) || []); }
+function parseWindow(x) { const m = String(x || "").match(/(\d{1,2}):(\d{2})\s*[-–]\s*(\d{1,2}):(\d{2})/); return m ? [+m[1] * 60 + +m[2], +m[3] * 60 + +m[4]] : null; }
+async function rulesCheck(env, m, a) {
+  const problems = [];
+  const text = String(a.text || "");
+  const kind = low(a.kind);
+  const isPromo = /promo/.test(kind);
+  const asked = a.asked_for_it === true;
+  const { settings: st } = await getSettings(env, m.id);
+  let key = null, community = null;
+  if (a.community_url) { try { key = communityKey(a.platform, a.community_url); community = (await rulesFor(env.DB, [key.key]))[key.key] || null; } catch {} }
+  // Their own spaces: anything goes.
+  if (key && st.home) {
+    const ids = Object.values(st.home).flat().map((x) => low(x).replace(/^@/, "").replace(/\/+$/, ""));
+    const path = low(key.key.split(":").slice(1).join(":"));
+    if (ids.some((id) => id && (path === id || path.endsWith("/" + id)))) return { verdict: "ok", home: true, problems };
+  }
+  const r = (community && community.rules) || {};
+  const known = !!(community && community.known);
+  const links = low(r.links_allowed || (known ? "" : "no"));
+  const promo = low(r.promo_allowed || (known ? "" : "no"));
+  const mention = low(r.mention_own_community || (known ? "" : "only if someone asks"));
+  const hasLink = LINK_RE.test(text);
+  const names = (Array.isArray(st.own_names) ? st.own_names : []).concat(Array.isArray(a.own_names) ? a.own_names : []).map((x) => String(x).trim()).filter((x) => x.length >= 4);
+  const named = names.find((n) => low(text).includes(low(n)));
+  if (hasLink) {
+    if (links === "no" || links === "none") problems.push("This community doesn't allow links. Remove the link.");
+    else if (/only in promo/.test(links) && !isPromo) problems.push("Links are only allowed in promo posts here. Remove the link.");
+    else if (/only if someone asks/.test(links) && !asked) problems.push("Links are only allowed here when someone asks for one. Remove the link.");
+  }
+  if (named) {
+    if (mention === "no") problems.push(`This community doesn't allow mentioning your own community or business ("${named}"). Remove it.`);
+    else if (/only if someone asks/.test(mention) && !asked && !isPromo) problems.push(`Only mention "${named}" here if someone asked for it. Remove it.`);
+  }
+  if (isPromo) {
+    if (promo === "no" || promo === "none") problems.push(known ? "This community doesn't allow promotion." : "No rules on file for this community, so no promotion. Read and log its rules first (chimein_report_rules).");
+    if (/only in promo thread/.test(promo) && a.in_promo_thread !== true) problems.push(`Promotion is only allowed inside the promo thread${r.promo_thread ? " (" + r.promo_thread + ")" : ""}.`);
+    const tz = st.timezone || "Europe/Rome";
+    let day = "", mins = 0;
+    try {
+      day = low(new Date().toLocaleDateString("en-US", { timeZone: tz, weekday: "short" }));
+      const hm = new Date().toLocaleTimeString("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hour12: false }).split(":");
+      mins = +hm[0] * 60 + +hm[1];
+    } catch {}
+    const days = parseDays(r.promo_days);
+    if (days.length && day && !days.includes(day.slice(0, 3))) problems.push(`Promotion here is only on ${r.promo_days}. Today is ${day.slice(0, 1).toUpperCase() + day.slice(1, 3)}.`);
+    const w = parseWindow(r.promo_window);
+    if (w && (mins < w[0] || mins > w[1])) problems.push(`Promotion here is only between ${r.promo_window}.`);
+  }
+  return {
+    verdict: problems.length ? "blocked" : "ok",
+    problems,
+    rules_on_file: known,
+    rules_used: known ? { links_allowed: r.links_allowed || "", promo_allowed: r.promo_allowed || "", mention_own_community: r.mention_own_community || "", promo_days: r.promo_days || "", promo_window: r.promo_window || "", promo_thread: r.promo_thread || "" } : "none on file: treated as help only",
+    source_quote: community ? community.source_quote || "" : "",
+  };
+}
+
 export async function callBeta(env, origin, m, name, a) {
   const db = env.DB;
   switch (name) {
+    case "chimein_check_draft": {
+      let community = null;
+      if (a.community_url) { try { const k = communityKey(a.platform, a.community_url); community = (await rulesFor(db, [k.key]))[k.key] || null; } catch {} }
+      const out = checkDraft(a, community);
+      const rules = await rulesCheck(env, m, a);
+      if (rules.verdict === "blocked") return { ...out, level: "high", do_not_post: true, rules };
+      return { ...out, rules };
+    }
     case "chimein_start": {
       const vi = versionInfo(env);
       const { settings, updated } = await getSettings(env, m.id);

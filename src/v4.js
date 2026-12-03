@@ -193,7 +193,7 @@ function confidenceOf(r) {
   return "low";
 }
 
-async function rulesFor(db, keys) {
+export async function rulesFor(db, keys) {
   if (!keys.length) return {};
   const out = {};
   const ph = keys.map(() => "?").join(",");

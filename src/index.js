@@ -158,7 +158,13 @@ async function memberFromRequest(request, env) {
 // tool results carry a notice telling them how to refresh, with what's new. Playbook and behaviour changes need nothing.
 
 const betaGrant = (x) => x.name !== "chimein_admin_grant" ? x : { ...x, inputSchema: { ...x.inputSchema, properties: { ...x.inputSchema.properties, email_them: { type: "boolean", description: "Email them the setup steps from signin@dreamtechbff.com (default true)." } } } };
-const baseTools = () => (BETA_MODE ? TOOLS.concat(BETA_TOOLS) : TOOLS);
+const betaCheck = (x) => x.name !== "chimein_check_draft" ? x : { ...x,
+  description: x.description.replace("Nothing is stored.", "") + " Also a hard rules check against this community's logged rules: links, promotion (days, window, promo thread) and mentioning their own community or business. If rules.verdict is 'blocked' (do_not_post true), never show or post that draft: fix what rules.problems says and check again, or drop it and say why. Nothing is stored.",
+  inputSchema: { ...x.inputSchema, properties: { ...x.inputSchema.properties,
+    asked_for_it: { type: "boolean", description: "True only if the person you're replying to directly asked for a link, tool, resource or recommendation." },
+    in_promo_thread: { type: "boolean", description: "True if this goes inside the community's official promo thread." },
+    own_names: { type: "array", items: { type: "string" }, description: "Extra names of their business, community, products or website, if not already saved in settings own_names." } } } };
+const baseTools = () => (BETA_MODE ? TOOLS.map(betaCheck).concat(BETA_TOOLS) : TOOLS);
 const toolsFor = (m) => (m.access === "owner" ? baseTools().concat(BETA_MODE ? ADMIN_TOOLS.map(betaGrant) : ADMIN_TOOLS) : baseTools());
 const instructionsNow = () => (BETA_MODE ? BETA_INSTRUCTIONS : INSTRUCTIONS);
 const hashCache = {};
