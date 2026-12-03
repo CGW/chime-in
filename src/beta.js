@@ -390,46 +390,90 @@ function linkFor(platform, id) {
 
 // ---------- today's plan (rotation and rules decided here, not in the instructions) ----------
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+// Ids arrive in many spellings (a link, "@handle", "#tag", "company/x", a name) and platforms as "FB" or "Skool". Compare loosely.
+const P_ALIAS = { fb: "facebook", ig: "instagram", insta: "instagram", li: "linkedin", "linked in": "linkedin" };
+const normP = (x) => { const p = String(x || "").toLowerCase().trim(); return P_ALIAS[p] || p; };
+const normId = (x) => String(x || "").toLowerCase().trim().replace(/^https?:\/\/[^/]+\//, "").replace(/^[@#]/, "").replace(/[?#].*$/, "").replace(/^(groups|explore\/tags|feed\/hashtag)\//, "").replace(/[\/\s]+$/, "");
+const lastSeg = (x) => normId(x).split("/").pop();
+const idKeys = (platform, id, name) => { const p = normP(platform); const out = new Set(); for (const v of [normId(id), lastSeg(id), normId(name)]) if (v) out.add(p + "|" + v); return out; };
+// Only a real blocker excuses a skip. "No time", "too slow" and "covered earlier today" are not blockers.
+const WEAK_RE = /(because of|no|not enough|ran out of|out of|lack of|short on|to save|saving|for)\s+time\b|\btime\s*(limit|budget|constraint|box)|time (ran|was) (out|up)|too (slow|long)|took (too |so )?long|\bslow(ly)?\b|(covered|checked|read|swept|done) (earlier|already|before|today|this morning)|earlier (today|sweep|run)|previous (sweep|run)|already (covered|checked|read|swept|done)|keep (it|the run) short/i;
+const STRONG_RE = /sign|log(ged)?[ -]?(in|out)|account|unreachable|fail|error|load|404|gone|not found|private|removed|deleted|closed|rate|limit reached|limited|blocked|captcha|unusual|warning|rule|\bban|\bpin\b|permission|exist|allowance|usage|quota|restricted|archived|paused|no posts|timed? ?out|crash|froze/i;
+const weakReason = (r) => { const t = String(r || "").trim(); return !t || (WEAK_RE.test(t) && !STRONG_RE.test(t)); };
+const RULE_KEEP = ["level", "promo_allowed", "promo_days", "promo_window", "promo_format", "promo_thread", "promo_limit", "links_allowed", "mention_own_community", "dm_promo_allowed", "ai_policy", "other_rules"];
+const saveSettings = (db, memberId, obj) => db.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(memberId, JSON.stringify(obj), now()).run();
+
 async function todayPlan(env, m, a) {
   const db = env.DB;
   if (a.action === "done") {
-    const items = Array.isArray(a.checked) ? a.checked.slice(0, 200) : [];
     const t = now();
-    if (items.length) await db.batch(items.map((x) => db.prepare("INSERT INTO member_sweeps (member_id,platform,group_id,last_swept) VALUES (?,?,?,?) ON CONFLICT(member_id,platform,group_id) DO UPDATE SET last_swept=excluded.last_swept").bind(m.id, String(x.platform || "").slice(0, 20), String(x.id || "").slice(0, 120), t)));
     // Compare with the plan Chime In handed out, so nothing is silently dropped.
     const row = await db.prepare("SELECT json FROM sweep_plans WHERE member_id=?").bind(m.id).first();
     let plan = {}; try { plan = JSON.parse((row && row.json) || "{}"); } catch (e) { plan = {}; }
-    const low = (x) => String(x || "").toLowerCase();
-    const skipped = Array.isArray(a.skipped) ? a.skipped : [];
-    // Only real blockers excuse a skip. "Time", "slow", "covered earlier" are not blockers.
-    const weak = (x) => /time|slow|long|later|earlier|already|budget|tired|skip|quota|allowance|enough/i.test(String(x.reason || "")) || !String(x.reason || "").trim();
-    const skippedWeak = skipped.filter(weak);
-    const skipKeys = new Set(skipped.filter((x) => !weak(x)).map((x) => low(x.platform) + "|" + low(x.id || "")));
-    const done = new Set(items.map((x) => low(x.platform) + "|" + low(x.id)));
-    const dmsDone = new Set((Array.isArray(a.dms) ? a.dms : []).map(low));
-    const homeDone = new Set((Array.isArray(a.home) ? a.home : []).map(low));
+    const planGroups = Array.isArray(plan.groups) ? plan.groups : [];
+    const keyToGroup = new Map();
+    for (const g of planGroups) for (const k of idKeys(g.platform, g.id, g.name)) if (!keyToGroup.has(k)) keyToGroup.set(k, g);
+    const matchGroup = (x) => { for (const k of idKeys(x.platform, x.id, x.name)) { const g = keyToGroup.get(k); if (g) return g; } return null; };
+
+    // Record what was read under the plan's own ids, so the rotation moves on however the id was spelled.
+    const items = (Array.isArray(a.checked) ? a.checked : []).slice(0, 300).filter((x) => x && typeof x === "object" && (x.id || x.name));
+    const doneGroups = new Set(), rec = new Map();
+    for (const x of items) {
+      const g = matchGroup(x);
+      if (g) { doneGroups.add(g.platform + "|" + g.id); rec.set(g.platform + "|" + g.id, [g.platform, g.id]); }
+      else { const p = normP(x.platform).slice(0, 20), id = String(x.id || x.name || "").trim().slice(0, 120); if (p && id) rec.set(p + "|" + id, [p, id]); }
+    }
+    if (rec.size) await db.batch([...rec.values()].map(([p, id]) => db.prepare("INSERT INTO member_sweeps (member_id,platform,group_id,last_swept) VALUES (?,?,?,?) ON CONFLICT(member_id,platform,group_id) DO UPDATE SET last_swept=excluded.last_swept").bind(m.id, p, id, t)));
+
+    const skipped = (Array.isArray(a.skipped) ? a.skipped : []).filter((x) => x && typeof x === "object");
+    const strong = skipped.filter((x) => !weakReason(x.reason));
+    const weak = skipped.filter((x) => weakReason(x.reason));
+    const wholePlatform = (x) => { const id = normId(x.id); return !id || id === "all" || id === "*" || id === "everything" || id === normP(x.platform); };
+    const skipPlatforms = new Set(strong.filter(wholePlatform).map((x) => normP(x.platform)));
+    const skipKeys = new Set(); for (const x of strong) for (const k of idKeys(x.platform, x.id, x.name)) skipKeys.add(k);
+    const groupSkipped = (g) => skipPlatforms.has(normP(g.platform)) || [...idKeys(g.platform, g.id, g.name)].some((k) => skipKeys.has(k));
+    const dmSkipped = (p) => skipPlatforms.has(p) || strong.some((x) => normP(x.platform) === p && /dm|message|inbox|chat/.test(normId(x.id)));
+    const homeSkipped = (h) => skipPlatforms.has(normP(h.platform)) || strong.some((x) => normP(x.platform) === normP(h.platform) && (/home|profile|own/.test(normId(x.id)) || idKeys(h.platform, h.id, h.name).has(normP(x.platform) + "|" + normId(x.id))));
+
+    const dmsIn = (Array.isArray(a.dms) ? a.dms : []).map((x) => String(x && typeof x === "object" ? x.platform || x.channel || "" : x).toLowerCase());
+    const dmDone = (p) => dmsIn.some((x) => normP(x) === p || x.includes(p));
+    const homeIn = (Array.isArray(a.home) ? a.home : []).map((x) => String(x && typeof x === "object" ? [x.platform, x.id].filter(Boolean).join(":") : x).toLowerCase().trim());
+    const homeDone = (h) => { const p = normP(h.platform); const ks = [normId(h.id), lastSeg(h.id), normId(h.name)].filter(Boolean); return homeIn.some((x) => normP(x) === p || ks.some((k) => x === k || x.endsWith(":" + k) || x.endsWith("/" + k) || x.includes(k))); };
+
     const missing = [];
-    for (const g of plan.groups || []) if (!done.has(low(g.platform) + "|" + low(g.id)) && !skipKeys.has(low(g.platform) + "|" + low(g.id))) missing.push("group " + g.platform + " " + (g.name || g.id));
-    for (const p of plan.dms || []) if (!dmsDone.has(low(p)) && !skipKeys.has(low(p) + "|dms")) missing.push("DMs on " + p);
-    for (const h of plan.home || []) if (!homeDone.has(low(h.platform)) && !homeDone.has(low(h.platform) + ":" + low(h.id)) && !skipKeys.has(low(h.platform) + "|" + low(h.id))) missing.push("home " + h.platform + " " + (h.name || h.id));
-    const out = { ok: true, recorded: items.length, skipped: skipped.length };
+    for (const h of plan.home || []) if (!homeDone(h) && !homeSkipped(h)) missing.push("home " + h.platform + " " + (h.name || h.id));
+    for (const p of plan.dms || []) if (!dmDone(normP(p)) && !dmSkipped(normP(p))) missing.push("DMs on " + p);
+    for (const g of planGroups) if (!doneGroups.has(g.platform + "|" + g.id) && !groupSkipped(g)) missing.push("group " + g.platform + " " + (g.name || g.id));
+
+    const calls = (Number(plan.done_calls) || 0) + 1;
+    if (row) { try { await db.prepare("UPDATE sweep_plans SET json=?, updated=? WHERE member_id=?").bind(JSON.stringify({ ...plan, done_calls: calls }), t, m.id).run(); } catch (e) { /* best effort */ } }
+
     if (Array.isArray(plan.new_groups) && plan.new_groups.length) {
       try {
         const cur = (await getSettings(env, m.id)).settings;
         const kg = { ...(cur.known_groups || {}) };
         for (const g of plan.new_groups) kg[g.platform] = Array.from(new Set((kg[g.platform] || []).concat([g.id])));
-        await db.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(m.id, JSON.stringify({ ...cur, known_groups: kg }), now()).run();
+        await saveSettings(db, m.id, { ...cur, known_groups: kg });
       } catch (e) { /* best effort */ }
     }
-    if (missing.length) {
+
+    const out = { ok: true, recorded: rec.size, covered: { groups: doneGroups.size + " of " + planGroups.length, dms: (plan.dms || []).filter((p) => dmDone(normP(p))).length + " of " + (plan.dms || []).length, home: (plan.home || []).filter(homeDone).length + " of " + (plan.home || []).length } };
+    if (weak.length) out.not_accepted = weak.slice(0, 20).map((x) => `${x.platform || ""} ${x.id || ""}: "${String(x.reason || "no reason given").slice(0, 80)}" is not a reason to skip`.trim());
+    const listed = missing.slice(0, 40).join("; ") + (missing.length > 40 ? `; and ${missing.length - 40} more (see missing)` : "");
+    if (missing.length && calls < 3) {
       out.complete = false; out.missing = missing;
-      out.instruction = "Not finished. Still to do now: " + missing.join("; ") + ". Go and do them (if a page won't load as text, take a screenshot and read it, or reload once), then call chimein_today done again with everything you covered. Only if one truly can't be done (signed out or the wrong account, page unreachable after two tries, rate limit, or the community's rules ban it), pass it in `skipped` with that reason. \"Time\", \"slow\" and \"covered earlier today\" are not reasons: there is no time limit (for DMs use id \"dms\"). Don't send the final list yet.";
+      out.instruction = "Not finished. Still to do now: " + listed + ". Go and do them (if a page won't load as text, take a screenshot and read it, or reload once), then call chimein_today done again with everything you covered so far. Only if one truly can't be done (signed out or the wrong account, page unreachable after two tries, a platform warning, or the community's rules ban it), pass it in `skipped` with that reason; for DMs use id \"dms\", for a whole channel leave id empty. \"No time\", \"slow\" and \"covered earlier today\" are not reasons: there is no time limit. Don't send the final list yet.";
+    } else if (missing.length) {
+      // Third call with things still open: never loop forever. Send the list, and say plainly what wasn't covered.
+      out.complete = true; out.not_covered = missing;
+      out.instruction = "Send the ONE list now. Its second line must name each of these as NOT covered, with the real reason for each: " + listed + ".";
     } else {
       out.complete = true;
       out.instruction = "The whole plan is covered. Now send the ONE list. In its second line say what was swept, anything skipped with the reason, and \"Rechecked: yes\" (only if you called chimein_extension recheck at the start).";
     }
     return out;
   }
+
   const { settings: st } = await getSettings(env, m.id);
   if (st.setup !== "complete") return { ready: false, note: "Setup isn't finished yet. Follow chimein_start." };
   const tz = st.timezone || "Europe/Rome";
@@ -448,29 +492,47 @@ async function todayPlan(env, m, a) {
   const byKey = new Map(groups.map((g) => [g.channel + "|" + g.group_id, g]));
   const swept = new Map((await db.prepare("SELECT platform, group_id, last_swept FROM member_sweeps WHERE member_id=?").bind(m.id).all()).results.map((r) => [r.platform + "|" + r.group_id, r.last_swept]));
 
-  async function withRules(platform, id) {
+  // Every home space and watched group, with the key its rules are filed under.
+  const entry = (platform, id) => {
     const g = byKey.get(platform + "|" + id) || { name: id, url: linkFor(platform, id), members: 0 };
-    let rules = "unknown", quote = "", promoToday = false;
-    if (g.url) {
-      try {
-        const k = communityKey(platform, g.url).key;
-        const r = await db.prepare("SELECT fields, source_quote, last_verified FROM community_rules WHERE key=?").bind(k).first();
-        if (r) {
-          rules = JSON.parse(r.fields || "{}"); quote = r.source_quote || "";
-          const days = String(rules.promo_days || "").toLowerCase();
-          promoToday = days === "any" || days.includes(day.toLowerCase());
-        }
-      } catch (e) { /* unknown rules */ }
-    }
-    return { platform, id, name: g.name, url: g.url, members: g.members, last_checked_by_you: swept.get(platform + "|" + id) || null, rules, rule_quote: quote, promo_today: promoToday };
-  }
-
-  const home = [];
-  for (const [p, ids] of Object.entries(st.home || {})) if (active.includes(p)) for (const id of ids || []) home.push(await withRules(p, String(id)));
-  const homeSet = new Set(home.map((h) => h.platform + "|" + h.id));
-
+    let key = ""; try { if (g.url) key = communityKey(platform, g.url).key; } catch (e) { key = ""; }
+    return { platform, id, name: g.name || id, url: g.url || "", members: g.members || 0, key, last: swept.get(platform + "|" + id) || "" };
+  };
+  const homeE = [];
+  for (const [p, ids] of Object.entries(st.home || {})) if (active.includes(p)) for (const id of ids || []) homeE.push(entry(p, String(id)));
+  const homeSet = new Set(homeE.map((h) => h.platform + "|" + h.id));
   const pool = [];
-  for (const [p, ids] of Object.entries(st.watch || {})) if (active.includes(p)) for (const id of ids || []) if (!homeSet.has(p + "|" + id)) pool.push({ platform: p, id: String(id), last: swept.get(p + "|" + id) || "" });
+  for (const [p, ids] of Object.entries(st.watch || {})) if (active.includes(p)) for (const id of ids || []) if (!homeSet.has(p + "|" + id)) pool.push(entry(p, String(id)));
+
+  // All the rules in one or two queries (it used to be one query per group, which is slow and can hit the per-request query limit).
+  const rulesBy = new Map();
+  const keys = [...new Set(homeE.concat(pool).map((x) => x.key).filter(Boolean))];
+  for (let i = 0; i < keys.length; i += 80) {
+    const part = keys.slice(i, i + 80);
+    try {
+      const rows = (await db.prepare(`SELECT key, fields, source_quote FROM community_rules WHERE key IN (${part.map(() => "?").join(",")})`).bind(...part).all()).results;
+      for (const r of rows) rulesBy.set(r.key, r);
+    } catch (e) { /* rules stay unknown */ }
+  }
+  const withRules = (x) => {
+    const r = x.key ? rulesBy.get(x.key) : null;
+    let rules = "unknown", quote = "", promoToday = false;
+    if (r) {
+      let f = {}; try { f = JSON.parse(r.fields || "{}") || {}; } catch (e) { f = {}; }
+      rules = {};
+      for (const k of RULE_KEEP) { const v = f[k]; if (v != null && String(v).trim()) rules[k] = String(v).slice(0, 220); }
+      quote = String(r.source_quote || "").slice(0, 200);
+      // Promo today? Allowed at all, and either on a listed day or with no day restriction on file.
+      const days = String(f.promo_days || "").toLowerCase().trim();
+      const pa = String(f.promo_allowed || "").toLowerCase().trim();
+      const allowed = !!pa && !/^(no|none|unknown)\b/.test(pa);
+      const noDays = !days || /^(none|unknown|n\/a)$/.test(days);
+      promoToday = allowed && (noDays ? !/only on promo days/.test(pa) : (/\b(any|daily|every ?day)\b/.test(days) || days.includes(day.toLowerCase())));
+    }
+    return { platform: x.platform, id: x.id, name: x.name, url: x.url, members: x.members, last_checked_by_you: x.last || null, rules, rule_quote: quote, promo_today: promoToday };
+  };
+  const home = homeE.map(withRules);
+
   // Mix the channels: take turns across platforms, and within each platform never-checked first, then oldest.
   const byP = {};
   for (const x of pool) (byP[x.platform] = byP[x.platform] || []).push(x);
@@ -482,15 +544,20 @@ async function todayPlan(env, m, a) {
   // Skool is read from its own data feed (cheap, no clicking), so it gets its own, larger share instead of
   // being squeezed into the same few slots as Facebook, Instagram and LinkedIn.
   const skoolPer = Math.max(0, st.skool_per_run === 0 ? 0 : Number(st.skool_per_run) || 60);
-  const skoolOrder = order.filter((x) => x.platform === "skool");
-  const otherOrder = order.filter((x) => x.platform !== "skool");
-  const candidates = [];
-  for (const x of skoolOrder.slice(0, skoolPer * 2)) candidates.push(await withRules(x.platform, x.id));
-  const skoolPicked = candidates.slice().sort((x, y) => Number(y.promo_today) - Number(x.promo_today)).slice(0, skoolPer);
-  const otherC = [];
-  for (const x of otherOrder.slice(0, per * 2)) otherC.push(await withRules(x.platform, x.id));
-  otherC.sort((x, y) => Number(y.promo_today) - Number(x.promo_today)); // promo days first
-  const check_today = skoolPicked.concat(otherC.slice(0, per));
+  const promoFirst = (x, y) => Number(y.promo_today) - Number(x.promo_today);
+  const skoolAll = order.filter((x) => x.platform === "skool").map(withRules);
+  const skoolPicked = skoolAll.slice().sort(promoFirst).slice(0, skoolPer);
+  const otherAll = order.filter((x) => x.platform !== "skool");
+  const otherPicked = otherAll.slice(0, per * 2).map(withRules).sort(promoFirst).slice(0, per);
+  const check_today = skoolPicked.concat(otherPicked);
+
+  // Signed in as a different account than the one they chose as home (Instagram and LinkedIn switch easily).
+  const wrong_account = [];
+  for (const p of ["instagram", "linkedin"]) {
+    const accts = (((st.home || {})[p]) || []).map((x) => String(x).toLowerCase().trim()).filter((x) => /^(@|in\/)/.test(x));
+    const got = String((ext.channels[p] || {}).home_id || "").toLowerCase().trim();
+    if (active.includes(p) && got && accts.length && !accts.includes(got)) wrong_account.push({ platform: p, signed_in_as: (ext.channels[p] || {}).home_id, expected: accts[0] });
+  }
 
   // Groups they joined since last time: in their imported list, not watched, not their own, not offered before.
   // First time: everything currently joined becomes the baseline silently (nothing is offered).
@@ -501,27 +568,39 @@ async function todayPlan(env, m, a) {
   const joined = groups.filter((g) => wanted.includes(g.channel)).map((g) => ({ platform: g.channel, id: g.group_id, name: g.name, url: g.url, members: g.members }));
   if (!kgIn) {
     const base = {}; for (const g of joined) (base[g.platform] = base[g.platform] || []).push(g.id);
-    try { await db.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(m.id, JSON.stringify({ ...st, known_groups: base }), now()).run(); } catch (e) { /* best effort */ }
+    try { await saveSettings(db, m.id, { ...st, known_groups: base }); } catch (e) { /* best effort */ }
   } else {
     const known = new Set(); for (const [p, ids] of Object.entries(kgIn)) for (const id of ids || []) known.add(p + "|" + id);
-    new_groups = joined.filter((g) => !watchedSet.has(g.platform + "|" + g.id) && !known.has(g.platform + "|" + g.id)).slice(0, 15);
+    const fresh = joined.filter((g) => !watchedSet.has(g.platform + "|" + g.id) && !known.has(g.platform + "|" + g.id));
+    const perP = {}; for (const g of fresh) (perP[g.platform] = perP[g.platform] || []).push(g);
+    // Nobody joins more than 15 groups on one platform in a day: a jump like that is the first full read after a partial one.
+    // Take it as the new baseline instead of offering hundreds of "new" groups.
+    const flood = Object.entries(perP).filter(([, l]) => l.length > 15);
+    if (flood.length) {
+      const kg = { ...kgIn }; for (const [p, l] of flood) kg[p] = Array.from(new Set((kg[p] || []).concat(l.map((g) => g.id))));
+      try { await saveSettings(db, m.id, { ...st, known_groups: kg }); } catch (e) { /* best effort */ }
+    }
+    new_groups = fresh.filter((g) => perP[g.platform].length <= 15).slice(0, 15);
   }
 
   const dmsList = Object.entries(st.dms || {}).filter(([p, on]) => on && active.includes(p)).map(([p]) => p);
   try {
-    await db.prepare("INSERT INTO sweep_plans (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(m.id, JSON.stringify({ date: today, new_groups: new_groups.map((g) => ({ platform: g.platform, id: g.id })), groups: check_today.map((g) => ({ platform: g.platform, id: g.id, name: g.name })), dms: dmsList, home: home.map((h) => ({ platform: h.platform, id: h.id, name: h.name })) }), now()).run();
+    await db.prepare("INSERT INTO sweep_plans (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(m.id, JSON.stringify({ date: today, done_calls: 0, new_groups: new_groups.map((g) => ({ platform: g.platform, id: g.id })), groups: check_today.map((g) => ({ platform: g.platform, id: g.id, name: g.name })), dms: dmsList, home: home.map((h) => ({ platform: h.platform, id: h.id, name: h.name })) }), now()).run();
   } catch (e) { /* plan memory is best effort */ }
 
+  const otherPool = otherAll.length;
   return {
     ready: true,
     date: today, day, timezone: tz,
-    checklist: "Required today: " + [].concat(home.map((h) => "home " + h.platform + " " + (h.name || h.id)), dmsList.map((p) => "DMs on " + p), check_today.map((g) => "group " + g.platform + " " + (g.name || g.id))).join("; ") + ". When done call chimein_today done with checked (groups), dms (channels), home (platforms or platform:id) and skipped; it tells you what is still missing.",
+    checklist: "Required today: " + [].concat(home.map((h) => "home " + h.platform + " " + (h.name || h.id)), dmsList.map((p) => "DMs on " + p), check_today.map((g) => "group " + g.platform + " " + (g.name || g.id))).join("; ") + ". When done call chimein_today done with checked (groups), dms (channels), home (platforms or platform:id) and skipped; it tells you what is still missing." + (wrong_account.length ? " First: " + wrong_account.map((w) => `${w.platform} is signed in as ${w.signed_in_as}, not ${w.expected}`).join("; ") + " (see wrong_account)." : ""),
     skip, channels: active,
+    wrong_account,
     home,
     dms: dmsList,
+    promo_today: check_today.filter((g) => g.promo_today).map((g) => ({ platform: g.platform, id: g.id, name: g.name })),
     check_today,
     new_groups,
-    rotation: { watched: pool.length, per_run: per, every_group_within_days: Math.max(1, Math.ceil(pool.length / per)) },
+    rotation: { skool: skoolPicked.length + " of " + skoolAll.length + " watched Skool groups this run", others_per_run: per, other_groups_watched: otherPool, other_groups_all_covered_within_days: Math.max(1, Math.ceil(otherPool / per)) },
     threads_per_group: Number(st.threads_per_group) || 1,
     max_items: Number(st.max_items) || 15,
     caps: st.caps || { skool: 15, facebook: 10, linkedin: 8, instagram: 8 },

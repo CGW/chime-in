@@ -1,0 +1,176 @@
+// Server checks for the Chime In beta: the daily plan, the completeness check, newly joined groups,
+// the extension's group reports and the rules check, run against the real Worker code on a local SQLite
+// stand-in for D1. Nothing here touches Cloudflare or the live database.
+//
+// Run from the repo root (Node 22.5 or newer):
+//   node --no-warnings --import ./test/register.mjs test/test.mjs
+import { fileURLToPath } from "node:url";
+import { webcrypto } from "node:crypto";
+import assert from "node:assert/strict";
+const SRC = process.env.SRC || fileURLToPath(new URL("../src", import.meta.url));
+const { D1 } = await import("./d1.mjs");
+const worker = (await import(SRC + "/index.js")).default;
+const { callBeta } = await import(SRC + "/beta.js");
+const DB = new D1();
+const env = { DB, BETA: "1", OWNER_EMAILS: "c@example.com", BETA_EMAILS: "" };
+const origin = "https://chime-in-beta.test";
+const ok = (name, cond, extra = "") => { console.log((cond ? "PASS " : "FAIL ") + name + (extra ? "  [" + extra + "]" : "")); if (!cond) process.exitCode = 1; };
+const sha = async (x) => Array.from(new Uint8Array(await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(x))), (b) => b.toString(16).padStart(2, "0")).join("");
+
+// 1. Schema: the real Worker applies every migration on first request.
+const r0 = await worker.fetch(new Request(origin + "/privacy"), env);
+ok("worker answers /privacy", r0.status === 200, "status " + r0.status);
+const tables = (await DB.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()).results.map((r) => r.name);
+ok("sweep_plans table created by migrations", tables.includes("sweep_plans"));
+const priv = await r0.text();
+ok("privacy page has the session-values wording", /never sends your login cookies/.test(priv) && /How often it runs/.test(priv));
+
+// 2. A member with Christopher's real settings shape.
+const m = { id: "mem1", key: "k1", email: "c@example.com", access: "owner", active: 1 };
+await DB.prepare("INSERT INTO members (id,key,email,access,active,created) VALUES (?,?,?,?,1,?)").bind(m.id, m.key, m.email, m.access, new Date().toISOString()).run();
+const skool = "skoolers ai-seo-with-julian-goldie-1553 chase-ai-community cliefnotes launchfree mastermind-success-club digital-products-academy-3815 ai-driven-business-summit make-money skool-scale-camp cc-strategic-ai trainer leads-4-services-3548 magneticmemberships empowered-ai-collective leads skool-boss-academy-6504 kings lounge classifieds skoolsummitstage admins email-marketing-skool virtual-event-growth-co-5088 communityaccelerator learn-ai-6341 communityhub the-skoolyard-8137 skool-100 build-a-skool-university-3460 the-empire-room-4163 skooligans the-visionary-vibe-8324 adaptlab thepromolounge summit-backstage-mastermind clubclaude bizdom-bots-academy-8093 the-vibe-marketing-lab the-burnout-proof-community-3555 skoollaunchlab community-profits-5030 summiters mete grow-my-skool-6938 skool-homeroom-6736 skool-nexus-7848 marketing-momentum-collective-7380 skool-made-simple-6151 engage the-aligned-business-academy-3659 compasscoaching".split(" ");
+const settings = {
+  channels: ["skool", "facebook", "instagram", "linkedin"], plan: "max5x", groups_per_run: 10, threads_per_group: 2, max_items: 30, setup: "complete",
+  home: { instagram: ["@dreamtechbff"], linkedin: ["in/cgward"], skool: ["tech-mastery-for-entrepreneurs", "skoolgrades-5195"] },
+  watch: { facebook: ["claudeaicommunity", "1499731707484113", "extraordinarycoaches", "beaconfidententrepreneur", "coursecreatorincubator", "2122446471370185", "1178048806362845", "burnouttoallout", "140933585952905"],
+    instagram: ["@claudeai", "@skool", "#claudeai", "#aiforbusiness", "#womeninbusiness", "#skoolcommunity", "#onlinecoach"],
+    linkedin: ["company/anthropicresearch", "#claude", "#aiforbusiness", "#womenentrepreneurs", "#solopreneur"], skool },
+  dms: { facebook: true, instagram: true, linkedin: true, skool: true }, drafting: "mixed", discovery: "weekly", timezone: "Europe/Rome", push: true,
+};
+ok("52 Skool groups in the test watch list", skool.length === 52);
+await DB.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES (?,?,?)").bind(m.id, JSON.stringify(settings), "x").run();
+// Imported groups: every watched Skool group plus 30 more joined ones, and 364 Facebook groups.
+const ins = (ch, id, name, url) => DB.prepare("INSERT INTO member_groups (member_id,channel,group_id,name,url,members,imported_at) VALUES (?,?,?,?,?,?,?)").bind(m.id, ch, id, name, url, 100, "x").run();
+for (const id of skool.concat(settings.home.skool)) await ins("skool", id, "Name of " + id, "https://www.skool.com/" + id);
+for (let i = 0; i < 30; i++) await ins("skool", "other-" + i, "Other " + i, "https://www.skool.com/other-" + i);
+const fbAll = settings.watch.facebook.concat(Array.from({ length: 355 }, (_, i) => "fbgroup" + i));
+for (const id of fbAll) await ins("facebook", id, "FB " + id, "https://www.facebook.com/groups/" + id + "/");
+// A connected browser: all four ready, Instagram signed in as the personal account.
+const tok = "cx_" + "a".repeat(40);
+await DB.prepare("INSERT INTO devices (id,member_id,token_hash,browser,version,created,last_seen) VALUES (?,?,?,?,?,?,?)").bind("dev1", m.id, await sha(tok), "chrome", "0.4.0", "x", "x").run();
+for (const [c, acct, hid] of [["skool", "Christopher Ward", ""], ["facebook", "Christopher", ""], ["instagram", "christophergrantward · 100 followers", "@christophergrantward"], ["linkedin", "Christopher Grant Ward", "in/cgward"]])
+  await DB.prepare("INSERT INTO device_channels (device_id,channel,enabled,state,checked_at,account,home_id) VALUES (?,?,1,'ready',?,?,?)").bind("dev1", c, "x", acct, hid).run();
+// Rules on file, as the shared book has them (classifieds any day; hub and backstage written as "daily").
+const rule = (key, platform, url, fields) => DB.prepare("INSERT INTO community_rules (key,platform,url,name,fields,source_quote,first_seen,last_verified,updated) VALUES (?,?,?,?,?,?,?,?,?)").bind(key, platform, url, "n", JSON.stringify(fields), "quote", "x", "x", "x").run();
+await rule("skool:classifieds", "skool", "https://www.skool.com/classifieds", { level: "can promote", promo_allowed: "yes", promo_format: "own post", links_allowed: "only in promo", mention_own_community: "yes" }); // no promo_days on file, as production had it
+await rule("skool:lounge", "skool", "https://www.skool.com/lounge", { level: "help only", promo_allowed: "no" });
+await rule("skool:skooligans", "skool", "https://www.skool.com/skooligans", { level: "can promote", promo_allowed: "only in promo thread", links_allowed: "only in promo" });
+await rule("skool:engage", "skool", "https://www.skool.com/engage", { level: "can promote", promo_allowed: "only on promo days" });
+await rule("skool:communityhub", "skool", "https://www.skool.com/communityhub", { level: "can promote", promo_allowed: "yes", promo_days: "daily", links_allowed: "only in promo", mention_own_community: "yes" });
+await rule("skool:thepromolounge", "skool", "https://www.skool.com/thepromolounge", { level: "can promote", promo_allowed: "only on promo days", promo_days: "Tue, Sat", links_allowed: "only in promo" });
+await rule("skool:skoolers", "skool", "https://www.skool.com/skoolers", { level: "write-it-yourself", promo_allowed: "no", links_allowed: "no", ai_policy: "bans AI-written posts", other_rules: "" });
+
+// 3. The plan.
+DB.count = 0;
+const plan = await callBeta(env, origin, m, "chimein_today", { action: "plan" });
+const q = DB.count;
+ok("plan is ready", plan.ready === true);
+ok("plan uses few database queries", q <= 12, q + " queries (was about 80 with one per group)");
+const sk = plan.check_today.filter((g) => g.platform === "skool"), ot = plan.check_today.filter((g) => g.platform !== "skool");
+ok("all 52 Skool groups are in today's plan", sk.length === 52, sk.length + " Skool");
+ok("10 groups from the other three platforms", ot.length === 10, ot.map((g) => g.platform[0]).join(""));
+ok("other platforms are mixed", new Set(ot.map((g) => g.platform)).size === 3);
+const by = Object.fromEntries(plan.check_today.map((g) => [g.id, g]));
+ok("classifieds (promo allowed, no days on file) is a promo today", by.classifieds.promo_today === true);
+ok("a no-promo group is not", by.lounge.promo_today === false);
+ok("promo-thread group with no day limit is", by.skooligans.promo_today === true);
+ok("'only on promo days' with no days on file is not", by.engage.promo_today === false);
+ok("communityhub ('daily') is a promo today", by.communityhub.promo_today === true);
+const dayNow = new Date().toLocaleDateString("en-US", { timeZone: "Europe/Rome", weekday: "short" }).toLowerCase();
+ok("promo lounge only on Tue/Sat", by.thepromolounge.promo_today === ["tue", "sat"].includes(dayNow), "today " + dayNow);
+ok("skoolers is never a promo", by.skoolers.promo_today === false && by.skoolers.rules.level === "write-it-yourself");
+ok("empty rule fields are dropped", !("other_rules" in by.skoolers.rules));
+ok("groups without rules say unknown", by.cliefnotes.rules === "unknown");
+ok("promo groups sort first", plan.check_today[0].promo_today === true);
+ok("promo_today summary lists them", plan.promo_today.some((g) => g.id === "classifieds") && plan.promo_today.some((g) => g.id === "communityhub"));
+ok("home has 2 Skool + Instagram + LinkedIn", plan.home.length === 4);
+ok("DMs on all four", plan.dms.length === 4);
+ok("wrong Instagram account is flagged", plan.wrong_account.length === 1 && plan.wrong_account[0].platform === "instagram" && plan.wrong_account[0].expected === "@dreamtechbff", JSON.stringify(plan.wrong_account));
+ok("LinkedIn account is not flagged", !plan.wrong_account.some((w) => w.platform === "linkedin"));
+ok("first run offers no new groups (baseline)", plan.new_groups.length === 0);
+const size = JSON.stringify(plan).length;
+ok("plan stays a reasonable size", size < 40000, size + " characters");
+
+// 4. Done: nothing covered yet.
+let d = await callBeta(env, origin, m, "chimein_today", { action: "done", checked: [] });
+ok("done with nothing covered is not complete", d.complete === false && d.missing.length === 4 + 4 + 62, d.missing.length + " missing");
+
+// 5. Done with messy spellings, a whole-channel skip, and two skips "because of time".
+const others = ot.map((g) => g);
+const fbTwo = others.filter((g) => g.platform === "facebook").slice(0, 2);
+const checked = sk.map((g, i) => i % 3 === 0 ? { platform: "Skool", id: "https://www.skool.com/" + g.id + "?p=1" } : i % 3 === 1 ? { platform: "skool", id: g.name } : { platform: "skool", id: g.id.toUpperCase() })
+  .concat(others.filter((g) => g.platform === "linkedin").map((g) => ({ platform: "LinkedIn", id: g.id.replace(/^company\//, "") })))
+  .concat(others.filter((g) => g.platform === "facebook" && !fbTwo.includes(g)).map((g) => ({ platform: "FB", id: "https://www.facebook.com/groups/" + g.id + "/" })));
+d = await callBeta(env, origin, m, "chimein_today", { action: "done", checked, dms: ["Skool DMs", "linkedin", "Facebook"], home: ["skool", "linkedin:in/cgward"],
+  skipped: [{ platform: "instagram", id: "", reason: "signed in as @christophergrantward, Switch accounts did not list @dreamtechbff" }].concat(fbTwo.map((g) => ({ platform: "facebook", id: g.id, reason: "because of time" }))) });
+ok("loosely spelled ids all match", d.covered.groups.startsWith(String(52 + others.filter((g) => g.platform !== "instagram").length - 2) + " of"), d.covered.groups);
+ok("only the two time-skipped groups are missing", d.complete === false && d.missing.length === 2 && d.missing.every((x) => x.startsWith("group facebook")), JSON.stringify(d.missing));
+ok("'because of time' is rejected as a reason", (d.not_accepted || []).length === 2);
+ok("Instagram skip with a real reason covers its groups, DMs and home", !d.missing.some((x) => /instagram/.test(x)));
+
+// 6. Third call with the same gap: it must end, and say what wasn't covered.
+d = await callBeta(env, origin, m, "chimein_today", { action: "done", checked, dms: ["skool", "linkedin", "facebook"], home: ["skool", "linkedin"], skipped: [{ platform: "instagram", reason: "wrong account" }] });
+ok("third call never loops: list is sent with a not-covered line", d.complete === true && d.not_covered.length === 2, JSON.stringify(d.not_covered));
+
+// 7. Rotation recorded under the plan's own ids.
+const sw = (await DB.prepare("SELECT platform, group_id FROM member_sweeps WHERE member_id=?").bind(m.id).all()).results;
+ok("sweeps recorded under plan ids", sw.filter((r) => r.platform === "skool").length === 52 && sw.every((r) => !/^https?:|^Name of|[A-Z]/.test(r.group_id)), sw.length + " rows");
+const plan2 = await callBeta(env, origin, m, "chimein_today", { action: "plan" });
+const ot2 = plan2.check_today.filter((g) => g.platform !== "skool");
+ok("next plan moves on to groups not yet read", ot2.filter((g) => g.last_checked_by_you === null).length >= 9, ot2.filter((g) => g.last_checked_by_you === null).length + " never-read of 10");
+ok("Skool groups carry their last-read time", plan2.check_today.filter((g) => g.platform === "skool").every((g) => g.last_checked_by_you));
+
+// 8. Newly joined groups.
+await ins("skool", "brand-new-group", "Brand New Group", "https://www.skool.com/brand-new-group");
+let p3 = await callBeta(env, origin, m, "chimein_today", { action: "plan" });
+ok("one newly joined group is offered", p3.new_groups.length === 1 && p3.new_groups[0].id === "brand-new-group");
+await callBeta(env, origin, m, "chimein_today", { action: "done", checked: [] });
+p3 = await callBeta(env, origin, m, "chimein_today", { action: "plan" });
+ok("it is offered only once", p3.new_groups.length === 0);
+
+// 9. The extension's group reports: a partial Facebook read must not wipe the list.
+const post = (body) => worker.fetch(new Request(origin + "/ext/channels", { method: "POST", headers: { authorization: "Bearer " + tok, "content-type": "application/json" }, body: JSON.stringify(body) }), env);
+const fbCount = async () => (await DB.prepare("SELECT COUNT(*) AS n FROM member_groups WHERE member_id=? AND channel='facebook'").bind(m.id).first()).n;
+const fbList = (n, extra = []) => fbAll.slice(0, n).map((id) => ({ id, name: "FB " + id, url: "https://www.facebook.com/groups/" + id + "/", members: 5 })).concat(extra);
+let rr = await post({ channels: {}, groups: { facebook: fbList(30, [{ id: "newfb1", name: "New FB", url: "https://www.facebook.com/groups/newfb1/", members: 9 }]) } });
+ok("extension report accepted", rr.status === 200, "status " + rr.status);
+ok("partial read (31 of 364) keeps the full list and adds the new one", (await fbCount()) === 365, (await fbCount()) + " groups");
+p3 = await callBeta(env, origin, m, "chimein_today", { action: "plan" });
+ok("the one new Facebook group is offered", p3.new_groups.length === 1 && p3.new_groups[0].id === "newfb1");
+rr = await post({ channels: {}, groups: { facebook: fbList(300) } });
+ok("a near-full read (300) replaces the list", (await fbCount()) === 300, (await fbCount()) + " groups");
+// A flood: 200 unknown groups at once is a first full read, not 200 new joins.
+rr = await post({ channels: {}, groups: { facebook: fbList(300, Array.from({ length: 200 }, (_, i) => ({ id: "flood" + i, name: "Flood " + i, url: "https://www.facebook.com/groups/flood" + i + "/", members: 1 }))) } });
+p3 = await callBeta(env, origin, m, "chimein_today", { action: "plan" });
+ok("a jump of 200 groups is taken as the baseline, not offered", !p3.new_groups.some((g) => /^flood/.test(g.id)), p3.new_groups.length + " offered");
+p3 = await callBeta(env, origin, m, "chimein_today", { action: "plan" });
+ok("and stays quiet on the next plan", !p3.new_groups.some((g) => /^flood/.test(g.id)));
+
+// 10. Rules check on a promo: allowed where rules are on file, blocked where they aren't.
+const promoText = "Sharing how we cut our weekly admin in half with a simple welcome flow. Details: https://www.skool.com/tech-mastery-for-entrepreneurs";
+let c1 = await callBeta(env, origin, m, "chimein_check_draft", { text: promoText, platform: "skool", community_url: "https://www.skool.com/communityhub", kind: "promo post" });
+ok("promo in Community Hub passes the rules check when rules are on file", c1.rules && c1.rules.verdict === "ok", JSON.stringify(c1.rules && c1.rules.problems));
+let c2 = await callBeta(env, origin, m, "chimein_check_draft", { text: promoText, platform: "skool", community_url: "https://www.skool.com/summit-backstage-mastermind", kind: "promo post" });
+ok("promo in Backstage is BLOCKED while it has no rules on file", c2.rules && c2.rules.verdict === "blocked" && c2.do_not_post === true, JSON.stringify(c2.rules && c2.rules.problems));
+
+// 11. What the daily run is handed.
+const st = await callBeta(env, origin, m, "chimein_start", {});
+const text = JSON.stringify(st);
+for (const [label, re] of JSON.parse(process.env.MARKERS || '[["engagement sweep","engagement sweep"],["likes as one item","Likes: N likes across M posts"],["duplication check","supportive interjection"],["promo rules","promo_today"],["full item template","never shortened to a title"],["funnel line","why a group produced nothing"],["no time-based skips","There is no time limit"],["wrong account","wrong_account"],["new groups heading","New: You joined these since last sweep"],["account check before posting","never post as another account"]]')) ok("daily instructions include: " + label, new RegExp(re).test(text));
+console.log(process.exitCode ? "\nSOME TESTS FAILED" : "\nALL TESTS PASSED");
+
+// 12. A daily re-read of an unchanged list writes almost nothing.
+{
+  const cur = (await DB.prepare("SELECT group_id AS id, name, url, members FROM member_groups WHERE member_id=? AND channel='facebook'").bind(m.id).all()).results;
+  DB.count = 0;
+  const r = await post({ channels: {}, groups: { facebook: cur.map((g) => ({ ...g, members: g.members + 1 })) } });
+  ok("re-reading an unchanged list of " + cur.length + " groups costs a handful of statements", r.status === 200 && DB.count <= 8, DB.count + " statements (was " + (cur.length + 2) + ")");
+  ok("and the list is intact", (await fbCount()) === cur.length);
+}
+// 13. Size of what a daily run is handed at the start.
+{
+  const st2 = await callBeta(env, origin, m, "chimein_start", {});
+  const n = JSON.stringify(st2).length;
+  ok("start payload size", n < 60000, n + " characters, roughly " + Math.round(n / 4000) + "k tokens");
+}
+console.log(process.exitCode ? "\nSOME TESTS FAILED (see above)" : "\nALL TESTS PASSED (second block)");

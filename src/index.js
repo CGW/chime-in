@@ -84,7 +84,20 @@ async function ensureSchema(db) {
     if (r && r.v === stamp) { schemaReady = true; return; }
   } catch {}
   await db.batch(SCHEMA.map((q) => db.prepare(q)));
-  for (const q of MIGRATIONS.concat(V4_MIGRATIONS, EXT_MIGRATIONS, BETA_MIGRATIONS)) { try { await db.prepare(q).run(); } catch {} }
+  // CREATE ... IF NOT EXISTS statements are safe to repeat, so neighbours go to the database as one call; ALTERs run
+  // alone because they fail once the column exists. Same order as before, far fewer database calls per cold start.
+  let run = [];
+  const flush = async () => {
+    if (!run.length) return;
+    const qs = run; run = [];
+    try { await db.batch(qs.map((q) => db.prepare(q))); }
+    catch { for (const q of qs) { try { await db.prepare(q).run(); } catch {} } }
+  };
+  for (const q of MIGRATIONS.concat(V4_MIGRATIONS, EXT_MIGRATIONS, BETA_MIGRATIONS)) {
+    if (/^\s*CREATE\s+(UNIQUE\s+)?(TABLE|INDEX)\s+IF\s+NOT\s+EXISTS/i.test(q)) run.push(q);
+    else { await flush(); try { await db.prepare(q).run(); } catch {} }
+  }
+  await flush();
   await db.prepare("CREATE TABLE IF NOT EXISTS schema_meta (k TEXT PRIMARY KEY, v TEXT)").run();
   await db.prepare("INSERT INTO schema_meta (k,v) VALUES ('schema',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").bind(stamp).run();
   schemaReady = true;
