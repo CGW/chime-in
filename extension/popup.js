@@ -23,21 +23,29 @@ async function init() {
   for (const ch of CHANNELS) {
     const c = s.channels[ch.id] || {};
     if (!c.enabled) { off.push(ch.label); continue; }
-    const r = document.createElement("div");
-    r.className = "r";
     const ready = c.state === "ready";
-    r.innerHTML = `<span class="dot ${ready ? "ready" : "warn"}"></span><img width="16" height="16" alt=""><span style="font-weight:600;flex-grow:1"></span><span style="color:#6B645B;text-align:right"></span>`;
-    r.children[1].src = ch.icon;
-    r.children[1].addEventListener("error", () => { r.children[1].hidden = true; });
-    r.children[2].textContent = ch.label + (c.account ? " · " + c.account : "");
-    r.children[3].textContent = !ready ? "sign in again" : ch.groupWord ? `${c.groups || 0} ${ch.groupWord}` : "ready";
+    const parts = String(c.account || "").split(" · ");
+    const detail = !ready ? "Sign in again" : ch.groupWord ? `${(c.groups || 0).toLocaleString("en-US")} ${ch.groupWord}` : parts.slice(1).join(" · ");
+    const r = document.createElement("div");
+    r.className = "prow";
+    r.innerHTML = `<span class="mark xs"></span><div class="who2"><p class="n"></p><p class="a"></p></div><p class="cnt"></p>`;
+    const mk = r.querySelector(".mark");
+    const img = document.createElement("img");
+    img.src = ch.icon; img.alt = ""; img.width = 18; img.height = 18;
+    img.addEventListener("error", () => { mk.textContent = ch.mark; });
+    mk.appendChild(img);
+    r.querySelector(".n").textContent = ch.label;
+    r.querySelector(".a").textContent = parts[0] || "";
+    const cnt = r.querySelector(".cnt");
+    cnt.textContent = detail;
+    if (!ready) cnt.style.color = "#9A3412";
     box.appendChild(r);
   }
   if (off.length) {
-    const r = document.createElement("div");
-    r.className = "r";
-    r.innerHTML = `<span class="dot"></span><span style="flex-grow:1;color:#6B645B"></span><a href="#" style="font-weight:600">Add</a>`;
-    r.children[1].textContent = off.join(", ");
+    const r = document.createElement("p");
+    r.className = "m";
+    r.innerHTML = `Off: <span></span> · <a href="#" style="font-weight:600">Add</a>`;
+    r.querySelector("span").textContent = off.join(", ");
     r.querySelector("a").addEventListener("click", (e) => { e.preventDefault(); chrome.tabs.create({ url: chrome.runtime.getURL("welcome.html") }); });
     box.appendChild(r);
   }

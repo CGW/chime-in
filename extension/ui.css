@@ -67,3 +67,11 @@ h1{font-size:clamp(32px,4.5vw,44px);line-height:1.08}
 .who2 .n{font-weight:600}
 .who2 .a{font-size:14px;color:var(--body);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cnt{flex:0 0 auto;font-size:14px;color:var(--mute);text-align:right;white-space:nowrap}
+.pop .chs{gap:0;padding:4px 14px}
+.prow{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
+.prow:first-child{border-top:0}
+.mark.xs{flex:0 0 28px;height:28px;border-radius:7px;background:#fff;font-size:11px}
+.mark.xs img{width:18px;height:18px;border-radius:4px}
+.prow .who2 .n{font-size:14px}
+.prow .who2 .a{font-size:13px}
+.prow .cnt{font-size:12px;max-width:120px;white-space:normal;line-height:1.3}

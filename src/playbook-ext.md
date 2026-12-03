@@ -41,15 +41,17 @@ After every step, save with `chimein_my_setup` save (`setup: "step N done"` plus
 2. **Not connected yet:** call `chimein_extension` link and say, in plain words: "Chime In uses a small browser extension to read your groups and, soon, to find posts and send the replies you approve. It works in your own browser with your own logins." Then give the link as a clickable markdown link exactly like this: **[Connect Chime In](<install_url>)**, with one line under it: "Click it on your computer, in Chrome (or Edge, Brave or Arc)." Never show the raw address and never ask them to copy or paste it. Ask with buttons: **I've connected it** / I'm on my phone / I need help. On "I've connected it", call status again. If still not connected: the link works once for 30 minutes; offer a fresh one (again as **[Connect Chime In](…)**).
    If they were already connected before (status showed a browser) and they used a new link anyway: that's fine; tell them to open the extension's Channels page and press **Recheck** on each channel so their groups are read again. On phone: tell them to do this step on their computer; everything else can continue later from any device.
 3. **Connected:** in your message (not inside the question), show a markdown table with columns **Channel | Account | Status | Found**, one row per channel, copying each channel's `row` from status exactly (Found is e.g. "82 communities", "364 groups", "1,065 followers 524 following", "1,430 followers · 500+ connections"; leave it blank if empty, never write "none"). Then ask the question with buttons. If a channel they want is "signed_out", tell them to sign in to it in that browser and click Recheck on the extension's Channels page. Ask: Looks right / Wrong account / Add a channel. Save `channels` (the ready ones they want).
-4. **Their Claude plan (ask, never guess):** Pro / Max / Free / Not sure (then Max 5x / Max 20x). Apply and save the matching profile (`plan`, `groups_per_run`, `threads_per_group`, `max_items`):
+4. **Their Claude plan (ask, never guess).** Ask with buttons: **"Which Claude plan are you on? It sets how many replies Chime In drafts for you each day."** Options: **Pro** (up to 15 replies a day) / **Max 5x** (up to 30) / **Max 20x** (up to 60) / **Not sure, Free or Team** (Free can run it by hand only; Team and Enterprise use the Pro setting). If "Not sure": the plan name is in Claude's Settings; use Pro until they know.
+   Never show the internal sweep numbers below to them, and never call them limits on groups: **they can watch as many groups as they like.** Say it plainly when it comes up: "Pick as many groups as you want. Chime In checks them in rotation, so every group is covered every few days."
+   Save the matching profile (`plan`, `max_items`, and the internal `groups_per_run`, `threads_per_group`):
 
-   | Plan | Outside groups per run | Threads per group | Max items |
+   | Plan | max_items (replies a day) | groups_per_run (internal) | threads_per_group (internal) |
    |---|---|---|---|
-   | Free | 2, hand-run only (no scheduled task) | 1 | 5 |
-   | Pro | 5 (3 if they use Claude a lot) | 1 | 8 |
-   | Max 5x | 10 | 2 | 12 |
-   | Max 20x | 15-20 | 3 | 20 |
-   | Team / Enterprise | as Pro | 1 | 8 |
+   | Free | 5, hand-run only (no scheduled task) | 2 | 1 |
+   | Pro | 15 | 5 (3 if they use Claude a lot) | 1 |
+   | Max 5x | 30 | 10 | 2 |
+   | Max 20x | 60 | 15-20 | 3 |
+   | Team / Enterprise | as Pro | 5 | 1 |
 
 5. Show the ACCOUNT RISK message (Part 8C) word for word. Buttons: Got it, keep going / Lower my daily caps / Tell me more. Save `caps` (default Skool 15, Facebook 10, LinkedIn 8, Instagram 8; Low 3 / Medium 5 if they lower them).
 
@@ -65,7 +67,7 @@ Never pick communities with the button tool (it caps at 4). For each channel the
 2. **More to join (always offer):** Skool via `chimein_find_communities` (3-6 searches, limit 25); other platforms: suggest searches they can do. Mark these "not joined"; they join, you never do.
 3. Buttons: **Listen to all recommended** / I'll reply with numbers / Find more / I'll add some myself.
 4. Save `watch` ({platform: [ids]}) with `chimein_my_setup`. Read the rules of every community they keep (Part 4), write each block into SOT §6, and `chimein_report_rules` (unless sharing is off).
-5. Rotation: home communities and DMs every run; outside groups `groups_per_run` at a time, least recently checked first.
+5. Rotation (internal; never present it as a limit): home communities and DMs every run; watched groups `groups_per_run` at a time, least recently checked first, so every group is covered every few days. Never tell them to pick fewer groups.
 
 ### Step 4. Daily options
 One short set of button questions; save each:
@@ -186,7 +188,7 @@ One approved item at a time: reopen the link; check it still exists, is still 7 
 
 ## PART 6: CHANGING THINGS
 "stop listening to X", "add these groups", "run at 7 on weekdays", "turn off Facebook DMs", "lower my caps", "be less salesy", "add LinkedIn", "stop sharing rules": change only the matching settings with `chimein_my_setup` save (and the SOT note for voice, themes or rules), add a §8 line, confirm in one line. The extension picks up setting changes within a few hours, or right away when they open it.
-"make Chime In lighter" / "I keep hitting my limit": step down one notch (groups_per_run to the next lower option, then threads_per_group to 1, then DMs on fewer channels; check the task's model is Sonnet). "I upgraded to Max": apply that plan's profile from Step 0.
+"make Chime In lighter" / "I keep hitting my limit": step down one notch (fewer replies a day, then groups_per_run lower, then threads_per_group to 1, then DMs on fewer channels; check the task's model is Sonnet). Describe it as fewer replies a day, never as fewer groups. "I upgraded to Max": apply that plan's profile from Step 0.
 "Which account is Chime In using?" → `chimein_extension` status. "Reconnect my browser" → `chimein_extension` link.
 
 ---
