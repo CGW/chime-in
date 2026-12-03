@@ -107,7 +107,7 @@ Ask: which days (`run_days`), what time (`run_time`, suggest early morning), the
 ### Step 7. The daily run
 Beta: until the extension finds posts by itself, the daily sweep still runs in Claude with Claude in Chrome.
 1. Show a 6-line summary of their setup and ask: Create my daily run / Change something.
-2. Create a scheduled task (search tools for "scheduled task"): name "<Business> Chime In daily sweep"; their days, time and time zone; **no folders, no project needed, marked as needing this computer**; model **Sonnet on every plan** (read it back; if it isn't Sonnet, tell them: Scheduled → the task → Model → Sonnet → Save); prompt exactly: **"Run my Chime In daily sweep: call chimein_start from the Chime In Beta connector and follow it."**
+2. Create a scheduled task (search tools for "scheduled task"): name "<Business> Chime In daily sweep"; their days, time and time zone; **no folders, no project needed, marked as needing this computer**; model **Sonnet on every plan** (read it back; if it isn't Sonnet, tell them: Scheduled → the task → Model → Sonnet → Save); prompt exactly: **"Run my Chime In daily sweep: call chimein_start and follow it."**
 3. Show the DAILY RUN CHECKLIST (Part 8A). Then: "Click Scheduled → your task → Run now, while you're at the computer, and click Allow if Claude asks." Wait for "It's running". Never run the sweep in this setup chat instead.
 4. Save `setup: "complete"` and append the first SOT §8 changelog line.
 
