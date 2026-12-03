@@ -161,6 +161,9 @@ async function harvestInTab(url, func, maxMs = 60000, visible = false) {
   } else {
     tab = await chrome.tabs.create({ url, active: false });
   }
+  // Chrome stops drawing a window that's covered by another app, and Facebook then stops loading more.
+  // While we read, bring the small window back to the front every few seconds.
+  const keep = win ? setInterval(() => chrome.windows.update(win.id, { focused: true, state: "normal" }).catch(() => {}), 4000) : null;
   try {
     await waitForLoad(tab.id, 25000);
     const [res] = await Promise.race([
@@ -169,6 +172,7 @@ async function harvestInTab(url, func, maxMs = 60000, visible = false) {
     ]);
     return (res && res.result) || [];
   } finally {
+    if (keep) clearInterval(keep);
     if (win) chrome.windows.remove(win.id).catch(() => {});
     else chrome.tabs.remove(tab.id).catch(() => {});
   }
@@ -190,7 +194,7 @@ async function facebookGroups() {
   const res = await harvestInTab("https://www.facebook.com/groups/joins/?nav_source=tab&ordering=viewer_added", harvestFacebookGroups, 240000, true);
   const list = (res && res.groups) || [];
   if (!list.length) throw new Error("facebook: no groups found on the page");
-  return { groups: list, account: res.me ? { name: res.me, handle: "" } : null };
+  return { groups: list, target: res.target || 0, account: res.me ? { name: res.me, handle: "" } : null };
 }
 
 function waitForLoad(tabId, ms) {
@@ -209,7 +213,7 @@ async function harvestFacebookGroups() {
   const seen = new Map();
   const target = (() => { const m = document.body.innerText.match(/groups you.ve joined \((\d[\d,.]*)\)/i); return m ? parseInt(m[1].replace(/[,.]/g, ""), 10) : 0; })();
   let still = 0, last = -1;
-  for (let i = 0; i < 150 && still < 5 && !(target && seen.size >= target); i++) {
+  for (let i = 0; i < 220 && still < (target && seen.size < target ? 12 : 5) && !(target && seen.size >= target); i++) {
     // Only the main list: the notifications panel also links to groups.
     (document.querySelector('[role="main"]') || document).querySelectorAll('a[href*="/groups/"]').forEach((a) => {
       const m = a.href.match(/facebook\.com\/groups\/([^/?#]+)\/?(?:[?#].*)?$/);
@@ -233,7 +237,7 @@ async function harvestFacebookGroups() {
   const m = html.match(/"NAME":"((?:[^"\\]|\\.)+)","SHORT_NAME"/) || html.match(/"USER_ID":"\d+","NAME":"((?:[^"\\]|\\.)+)"/);
   if (m) { try { me = JSON.parse('"' + m[1] + '"'); } catch { me = m[1]; } }
   if (!me) { const el = document.querySelector('[aria-label="Your profile"] image, [aria-label="Your profile"] img'); me = el ? (el.getAttribute("alt") || "") : ""; }
-  return { groups: Array.from(seen.values()), me };
+  return { groups: Array.from(seen.values()), me, target };
 }
 
 // Always returns { groups, account } (account may be null).
