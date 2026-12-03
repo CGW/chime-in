@@ -156,7 +156,11 @@ async function harvestSkoolCommunities() {
 async function harvestInTab(url, func, maxMs = 60000, visible = false) {
   let win = null, tab;
   if (visible) {
-    win = await chrome.windows.create({ url, type: "popup", width: 560, height: 820, focused: true });
+    // Small, tucked into the bottom-right corner of the current window.
+    const W = 380, H = 460;
+    const cur = await chrome.windows.getLastFocused().catch(() => null);
+    const pos = cur && cur.width ? { left: Math.max(0, cur.left + cur.width - W - 16), top: Math.max(0, cur.top + cur.height - H - 16) } : {};
+    win = await chrome.windows.create({ url, type: "popup", width: W, height: H, focused: true, ...pos });
     tab = win.tabs[0];
   } else {
     tab = await chrome.tabs.create({ url, active: false });

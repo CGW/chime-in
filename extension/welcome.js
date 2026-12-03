@@ -147,13 +147,7 @@ function showDone() {
 
 // "Return to Claude": bring the Claude desktop app forward (it reopens the chat they were in), then close
 // this tab. No new chat is started. In the browser, closing the tab returns them to their Claude tab.
-function wireBackToClaude() {
-  const closeSelf = () => chrome.tabs.getCurrent((t) => { if (t) chrome.tabs.remove(t.id); });
-  $("toClaude").addEventListener("click", () => setTimeout(closeSelf, 800));
-}
-
 async function init() {
-  wireBackToClaude();
   state = await send({ type: "state" });
   if (!state.connected) { $("notConnected").hidden = false; return; }
   $("who").innerHTML = "Signed in as <b></b>";
