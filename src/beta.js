@@ -350,7 +350,7 @@ export async function callBeta(env, origin, m, name, a) {
           const row = await db.prepare("SELECT MAX(checked_at) AS t FROM device_channels WHERE device_id IN (" + devs.map(() => "?").join(",") + ")").bind(...devs.map((d) => d.id)).first();
           if (row && row.t && row.t > since) { await new Promise((r) => setTimeout(r, 3000)); return { ok: true, rechecked: true, ...(await extStatus(env, m)) }; }
         }
-        return { ok: true, rechecked: false, note: a.with_groups ? "Still reading their groups (Facebook takes a minute or two). Call status again in a minute." : "The extension hasn't answered yet. If Chrome is open it will within a minute: call status again. If not, ask them to open Chrome.", ...(await extStatus(env, m)) };
+        return { ok: true, rechecked: false, ...(await extStatus(env, m)), note: a.with_groups ? "Still reading their groups (Facebook takes a minute or two). Call status again in a minute." : "The extension hasn't answered yet. If Chrome is open it will within a minute: call status again. If not, ask them to open Chrome."};
       }
       if (a.action === "link") {
         const link = origin + "/setup";

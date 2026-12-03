@@ -83,9 +83,10 @@ async function check(id, withGroups) {
   let groups;
   if (state === "ready") {
     const who = await whoAmI(id);
-    c.account = accountLabel(ch, who);
+    // Facebook's name only comes with the group list: keep the last known one on a quick recheck.
+    c.account = accountLabel(ch, who) || channels[id].account || "";
     // Their own profile, as Chime In ids: LinkedIn "in/<slug>", Instagram "@handle".
-    c.home_id = who && who.handle ? (id === "linkedin" ? "in/" + who.handle.replace(/^@/, "") : id === "instagram" ? "@" + who.handle.replace(/^@/, "") : "") : "";
+    c.home_id = who && who.handle ? (id === "linkedin" ? "in/" + who.handle.replace(/^@/, "") : id === "instagram" ? "@" + who.handle.replace(/^@/, "") : "") : channels[id].home_id || "";
   } else { c.account = ""; c.home_id = ""; }
   if (state === "ready" && withGroups && ch.groupWord) {
     try {
