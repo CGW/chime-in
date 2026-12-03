@@ -52,7 +52,8 @@ const json = (d, status = 200) => new Response(JSON.stringify(d), { status, head
 // Owner (Dreamtech) links are test links: reusable for 30 days. Members' links: one use, 30 minutes.
 const TEST_LINK_TTL = 30 * 24 * 3600 * 1000;
 export async function makeInstallLink(env, origin, memberId, reusable = false) {
-  const tok = "cl_" + rand(32);
+  // Member links: short code (one use, 30 minutes). Test links: long code (reusable for 30 days).
+  const tok = "cl_" + rand(reusable ? 32 : 12);
   await env.DB.prepare("INSERT INTO ext_links (hash,member_id,expires,created,reusable) VALUES (?,?,?,?,?)")
     .bind(await sha256hex(tok), memberId, Date.now() + (reusable ? TEST_LINK_TTL : LINK_TTL), now(), reusable ? 1 : 0).run();
   env.DB.prepare("DELETE FROM ext_links WHERE expires < ?").bind(Date.now() - 24 * 3600 * 1000).run().catch(() => {});
@@ -60,7 +61,7 @@ export async function makeInstallLink(env, origin, memberId, reusable = false) {
 }
 
 async function linkRow(env, tok) {
-  if (!/^cl_[a-z0-9]{32}$/.test(s(tok))) return null;
+  if (!/^cl_[a-z0-9]{12,32}$/.test(s(tok))) return null;
   const row = await env.DB.prepare("SELECT * FROM ext_links WHERE hash=?").bind(await sha256hex(tok)).first();
   if (!row || (row.used && !row.reusable) || row.expires < Date.now()) return null;
   return row;

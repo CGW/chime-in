@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Chime In",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Finds conversations worth joining in your Skool, Facebook, Instagram and LinkedIn communities, and posts the replies you approve.",
   "minimum_chrome_version": "116",
   "permissions": [

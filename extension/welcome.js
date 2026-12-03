@@ -12,6 +12,7 @@ function statusOf(ch, c) {
   if (c.state === "ready") {
     const who = c.account ? ` as ${c.account}` : "";
     if (c.error) return { text: `Ready${who} · ` + c.error, cls: "ready", ready: true };
+    if (c.needsRecheck) return { text: `Ready${who} · press Recheck to read your ${ch.groupWord} for this account`, cls: "warn", ready: true };
     if (ch.groupWord) return { text: `Ready${who} · found ${c.groups || 0} ${ch.groupWord} you're in`, cls: "ready", ready: true };
     return { text: `Ready${who}`, cls: "ready", ready: true };
   }
@@ -144,12 +145,11 @@ function showDone() {
   window.scrollTo(0, 0);
 }
 
-// "Back to Claude": the desktop app (claude:// link, prompt prefilled for them to send), claude.ai as fallback.
-const NEXT_PROMPT = "Chime In: my browser extension is connected. Carry on with my Chime In setup.";
+// "Return to Claude": bring the Claude desktop app forward (it reopens the chat they were in), then close
+// this tab. No new chat is started. In the browser, closing the tab returns them to their Claude tab.
 function wireBackToClaude() {
-  const q = encodeURIComponent(NEXT_PROMPT);
-  $("toClaude").href = "claude://claude.ai/new?q=" + q;
-  $("toClaudeWeb").href = "https://claude.ai/new?q=" + q;
+  const closeSelf = () => chrome.tabs.getCurrent((t) => { if (t) chrome.tabs.remove(t.id); });
+  $("toClaude").addEventListener("click", () => setTimeout(closeSelf, 800));
 }
 
 async function init() {

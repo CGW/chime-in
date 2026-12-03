@@ -48,6 +48,15 @@ async function pair(msg, sender) {
   if (old && old.token && old.api === api) fetch(api + "/ext/unlink", { method: "POST", headers: { authorization: "Bearer " + old.token } }).catch(() => {});
   await set({ api, token: data.device_token, email: data.email, pairedAt: Date.now() });
   if (sender && sender.tab && sender.tab.id) chrome.tabs.update(sender.tab.id, { url: chrome.runtime.getURL("welcome.html") });
+  // A new connection starts empty on the server: report every channel now, and re-read the Skool list
+  // (quick, no window). Facebook's list needs its small window, so the setup page asks for Recheck there.
+  (async () => {
+    await heartbeat();
+    const ch = await channelState();
+    if (ch.skool && ch.skool.enabled && ch.skool.state === "ready") await check("skool", true);
+    const fb = ch.facebook || {};
+    if (fb.enabled) { fb.needsRecheck = true; const all = await channelState(); all.facebook = fb; await set({ channels: all }); }
+  })().catch((e) => console.warn("[Chime In] after pairing", e.message));
   return { ok: true };
 }
 
@@ -70,7 +79,7 @@ async function check(id, withGroups) {
   if (!ch) return { ok: false };
   const channels = await channelState();
   const state = await checkSignIn(ch);
-  const c = { ...channels[id], enabled: state !== "no_permission", state, checked: Date.now(), error: "" };
+  const c = { ...channels[id], enabled: state !== "no_permission", state, checked: Date.now(), error: "", needsRecheck: false };
   let groups;
   if (state === "ready") {
     c.account = accountLabel(ch, await whoAmI(id));
