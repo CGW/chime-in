@@ -25,7 +25,7 @@ export const CHANNELS = [
     origins: ["https://www.instagram.com/*"],
     cookies: [{ url: "https://www.instagram.com", name: "sessionid" }],
     signIn: "https://www.instagram.com/accounts/login/",
-    icon: "https://www.instagram.com/favicon.ico",
+    icon: "icons/instagram.png",
     showAs: "handle",
     switchUrl: "https://www.instagram.com/",
   },
