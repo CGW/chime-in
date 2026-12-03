@@ -91,18 +91,41 @@ function skoolFromData(data) {
   }).filter((g) => g.id && g.name);
 }
 
-async function skoolGroups() {
-  let fromData = [];
-  let err = "";
-  try { fromData = skoolFromData(await skoolPageData()); } catch (e) { err = e.message; }
-  let fromList = [];
-  try { fromList = await harvestInTab("https://www.skool.com/settings?t=communities", harvestSkoolCommunities); } catch (e) { err = err || e.message; }
-  const merged = new Map();
-  for (const g of fromList) merged.set(g.id, g);
-  for (const g of fromData) merged.set(g.id, { ...(merged.get(g.id) || {}), ...g }); // page data has member counts
-  const out = Array.from(merged.values());
-  if (!out.length) throw new Error(err || "skool: no communities found");
+// Skool's own list (Settings > Communities uses it): api2.skool.com/self/groups, 30 per page, with has_more.
+async function skoolGroupsFromApi() {
+  const out = [];
+  for (let offset = 0, page = 0; page < 40; page++, offset += 30) {
+    const r = await fetch(`https://api2.skool.com/self/groups?offset=${offset}&limit=30&prefs=false&members=true`, { credentials: "include" });
+    if (!r.ok) throw new Error("skool list http_" + r.status);
+    const j = await r.json();
+    const arr = Array.isArray(j.groups) ? j.groups : [];
+    for (const g of arr) {
+      let meta = g && g.metadata;
+      if (typeof meta === "string") { try { meta = JSON.parse(meta); } catch { meta = {}; } }
+      meta = meta || {};
+      if (!g || !g.name) continue;
+      out.push({
+        id: String(g.name),
+        name: String(meta.display_name || meta.displayName || g.name),
+        url: "https://www.skool.com/" + g.name,
+        members: Number(meta.total_members || meta.totalMembers || 0) || 0,
+      });
+    }
+    if (!j.has_more || arr.length === 0) break;
+    await new Promise((res) => setTimeout(res, 400)); // human pace
+  }
   return out;
+}
+
+async function skoolGroups() {
+  try {
+    const list = await skoolGroupsFromApi();
+    if (list.length) return list;
+  } catch (e) { console.warn("[Chime In] skool list", e.message); }
+  // Fallback: the page data (can be partial).
+  const list = skoolFromData(await skoolPageData());
+  if (!list.length) throw new Error("skool: no communities found");
+  return list;
 }
 
 // Runs inside the Skool tab. Must be self-contained.
@@ -128,11 +151,14 @@ async function harvestSkoolCommunities() {
   return Array.from(seen.values());
 }
 
-async function harvestInTab(url, func) {
+async function harvestInTab(url, func, maxMs = 60000) {
   const tab = await chrome.tabs.create({ url, active: false });
   try {
     await waitForLoad(tab.id, 25000);
-    const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func });
+    const [res] = await Promise.race([
+      chrome.scripting.executeScript({ target: { tabId: tab.id }, func }),
+      new Promise((_, rej) => setTimeout(() => rej(new Error("reading the list took too long")), maxMs)),
+    ]);
     return (res && res.result) || [];
   } finally {
     chrome.tabs.remove(tab.id).catch(() => {});
@@ -152,7 +178,7 @@ function findKey(obj, key, depth = 0) {
 // Facebook: no data to fetch, so we open "Your groups" in a background tab for a few seconds,
 // read the group links, and close it.
 async function facebookGroups() {
-  const res = await harvestInTab("https://www.facebook.com/groups/joins/?nav_source=tab", harvestFacebookGroups);
+  const res = await harvestInTab("https://www.facebook.com/groups/joins/?nav_source=tab&ordering=viewer_added", harvestFacebookGroups, 240000);
   const list = (res && res.groups) || [];
   if (!list.length) throw new Error("facebook: no groups found on the page");
   return { groups: list, account: res.me ? { name: res.me, handle: "" } : null };
@@ -172,8 +198,11 @@ function waitForLoad(tabId, ms) {
 async function harvestFacebookGroups() {
   const skip = new Set(["joins", "feed", "discover", "create", "notifications", "search", "your_groups", "categories", "membership"]);
   const seen = new Map();
-  for (let i = 0; i < 8; i++) {
-    document.querySelectorAll('a[href*="/groups/"]').forEach((a) => {
+  const target = (() => { const m = document.body.innerText.match(/groups you.ve joined \((\d[\d,.]*)\)/i); return m ? parseInt(m[1].replace(/[,.]/g, ""), 10) : 0; })();
+  let still = 0, last = -1;
+  for (let i = 0; i < 150 && still < 5 && !(target && seen.size >= target); i++) {
+    // Only the main list: the notifications panel also links to groups.
+    (document.querySelector('[role="main"]') || document).querySelectorAll('a[href*="/groups/"]').forEach((a) => {
       const m = a.href.match(/facebook\.com\/groups\/([^/?#]+)\/?(?:[?#].*)?$/);
       if (!m) return;
       const id = decodeURIComponent(m[1]);
@@ -183,8 +212,12 @@ async function harvestFacebookGroups() {
       const prev = seen.get(id);
       if (!prev || prev.name.length < name.length) seen.set(id, { id, name, url: "https://www.facebook.com/groups/" + id + "/" });
     });
+    const links = document.querySelectorAll('a[href*="/groups/"]');
+    if (links.length) links[links.length - 1].scrollIntoView({ block: "end" });
     window.scrollTo(0, document.body.scrollHeight);
-    await new Promise((r) => setTimeout(r, 1200));
+    await new Promise((r) => setTimeout(r, 1300));
+    still = seen.size === last ? still + 1 : 0;
+    last = seen.size;
   }
   let me = "";
   const html = document.documentElement.innerHTML;
@@ -230,14 +263,17 @@ export async function whoAmI(id) {
         const r0 = await fetch("https://www.instagram.com/api/v1/accounts/edit/web_form_data/", { credentials: "include", headers: { "x-ig-app-id": "936619743392459", "x-csrftoken": csrf, "x-requested-with": "XMLHttpRequest" } });
         const j0 = await r0.json().catch(() => null);
         const f = j0 && j0.form_data;
-        if (f && f.username) return { name: f.first_name || f.username, handle: "@" + f.username };
+        if (f && f.username) {
+          const extra = await igCounts(f.username);
+          return { name: f.first_name || f.username, handle: "@" + f.username, extra };
+        }
       } catch (e) {}
       const uid = await cookieVal("https://www.instagram.com", "ds_user_id");
       if (!uid) return null;
       const r = await fetch("https://www.instagram.com/api/v1/users/" + uid + "/info/", { credentials: "include", headers: { "x-ig-app-id": "936619743392459", "x-csrftoken": csrf } });
       const j = await r.json().catch(() => null);
       const u = j && j.user;
-      return u ? { name: u.full_name || u.username, handle: u.username ? "@" + u.username : "" } : null;
+      return u ? { name: u.full_name || u.username, handle: u.username ? "@" + u.username : "", extra: countsText(u) } : null;
     }
     if (id === "linkedin") {
       const js = (await cookieVal("https://www.linkedin.com", "JSESSIONID")).replace(/"/g, "");
@@ -249,6 +285,19 @@ export async function whoAmI(id) {
     }
   } catch (e) { console.warn("[Chime In] whoAmI", id, e && e.message); }
   return null;
+}
+
+const fmt = (n) => Number(n || 0).toLocaleString("en-US");
+function countsText(u) {
+  return u && u.follower_count !== undefined ? `${fmt(u.follower_count)} followers ${fmt(u.following_count)} following` : "";
+}
+// Follower counts from the profile page's own summary ("1,065 Followers, 524 Following, …"). Tested live.
+async function igCounts(username) {
+  try {
+    const html = await (await fetch("https://www.instagram.com/" + encodeURIComponent(username) + "/", { credentials: "include" })).text();
+    const m = html.match(/([\d.,]+[KMkm]?)\s+Followers,\s+([\d.,]+[KMkm]?)\s+Following/i);
+    return m ? `${m[1]} followers ${m[2]} following` : "";
+  } catch { return ""; }
 }
 
 function findObj(obj, test, depth = 0) {
@@ -264,6 +313,6 @@ function findObj(obj, test, depth = 0) {
 // How a channel's account reads in the UI: "Christopher Grant Ward" or "@handle" (Instagram).
 export function accountLabel(ch, who) {
   if (!who) return "";
-  if (ch.showAs === "handle" && who.handle) return who.handle;
-  return who.name || who.handle || "";
+  const base = ch.showAs === "handle" && who.handle ? who.handle : who.name || who.handle || "";
+  return who.extra ? `${base} · ${who.extra}` : base;
 }

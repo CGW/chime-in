@@ -6,7 +6,7 @@ let state = { channels: {} };
 const busy = new Set();
 
 function statusOf(ch, c) {
-  if (busy.has(ch.id)) return { text: c.enabled ? "Checking…" : "Waiting for your OK…", cls: "" };
+  if (busy.has(ch.id)) return { text: c.enabled ? (ch.opensTab ? `Reading your ${ch.groupWord} (this can take a couple of minutes)…` : "Checking…") : "Waiting for your OK…", cls: "" };
   if (!c.enabled) return { text: c.state === "no_permission" ? "Permission not given. Switch on to try again." : "Off", cls: c.state === "no_permission" ? "warn" : "" };
   if (c.state === "signed_out") return { text: `You're not signed in to ${ch.label} in this browser.`, cls: "warn", signIn: true };
   if (c.state === "ready") {
@@ -63,7 +63,7 @@ function render() {
       re.addEventListener("click", () => recheck(ch));
       row.appendChild(re);
     }
-    if (ch.opensTab && !c.enabled && !busy.has(ch.id)) stEl.textContent += `(Opens ${ch.label} in a background tab for a few seconds to read your ${ch.groupWord}.)`;
+    if (ch.opensTab && !c.enabled && !busy.has(ch.id)) stEl.textContent += `(Opens ${ch.label} in a background tab for up to a couple of minutes to read your ${ch.groupWord}.)`;
     const sw = document.createElement("button");
     sw.className = "sw"; sw.setAttribute("role", "switch"); sw.setAttribute("aria-label", ch.label);
     sw.setAttribute("aria-checked", c.enabled ? "true" : "false");
