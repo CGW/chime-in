@@ -73,10 +73,20 @@ const MIGRATIONS = [
   `CREATE INDEX IF NOT EXISTS web_sessions_member ON web_sessions(member_id)`,
 ];
 
+// Each new worker instance used to run every migration one by one (~3 s before the first byte).
+// Now: one quick check of the stored schema stamp; the full run happens only when the code's migrations changed.
 async function ensureSchema(db) {
   if (schemaReady) return;
+  const all = SCHEMA.concat(MIGRATIONS, V4_MIGRATIONS, EXT_MIGRATIONS, BETA_MIGRATIONS);
+  const stamp = all.length + ":" + all.join("").length;
+  try {
+    const r = await db.prepare("SELECT v FROM schema_meta WHERE k='schema'").first();
+    if (r && r.v === stamp) { schemaReady = true; return; }
+  } catch {}
   await db.batch(SCHEMA.map((q) => db.prepare(q)));
   for (const q of MIGRATIONS.concat(V4_MIGRATIONS, EXT_MIGRATIONS, BETA_MIGRATIONS)) { try { await db.prepare(q).run(); } catch {} }
+  await db.prepare("CREATE TABLE IF NOT EXISTS schema_meta (k TEXT PRIMARY KEY, v TEXT)").run();
+  await db.prepare("INSERT INTO schema_meta (k,v) VALUES ('schema',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").bind(stamp).run();
   schemaReady = true;
 }
 
@@ -433,7 +443,7 @@ ${msg ? `<p class="err">${msg}</p>` : ""}
 <button type="submit">Email me a code</button></form>`;
 
 // Step 1: Claude sends the person here. Check the client, remember the request, ask for their email.
-async function oauthAuthorize(env, url) {
+async function oauthAuthorize(env, url, request) {
   const q = Object.fromEntries(url.searchParams);
   if (q.response_type !== "code" || !q.client_id || !q.redirect_uri) return page("Chime In", "<h1>Something's missing</h1><p>Start again from Claude.</p>", 400);
   const client = /^https:\/\//i.test(q.client_id)
@@ -445,7 +455,31 @@ async function oauthAuthorize(env, url) {
   const params = { client_id: q.client_id, redirect_uri: q.redirect_uri, state: s(q.state), challenge: q.code_challenge, client_name: client.client_name };
   await env.DB.prepare("INSERT INTO oauth_pending (id,params,expires) VALUES (?,?,?)").bind(pid, JSON.stringify(params), Date.now() + 30 * 60 * 1000).run();
   env.DB.prepare("DELETE FROM oauth_pending WHERE expires < ?").bind(Date.now()).run().catch(() => {});
+  // Already signed in on this browser (from the setup page)? One click instead of a second email code.
+  const known = request && !url.searchParams.get("other") ? await setupMember(request, env) : null;
+  if (known) return page("Connect Chime In", `<h1>Connect Chime In to ${esc(client.client_name || "Claude")}</h1>
+<p>You're signed in as <b>${esc(known.email)}</b>.</p>
+<form method="POST" action="/oauth/approve"><input type="hidden" name="pid" value="${esc(pid)}"><button type="submit">Approve and connect</button></form>
+<p class="m"><a href="${esc(url.pathname + url.search + "&other=1")}">Use a different email</a></p>`);
   return page("Sign in to Chime In", emailForm(pid));
+}
+
+// One-click approve for a browser already signed in from the setup page.
+async function oauthApprove(request, env) {
+  const f = await request.formData();
+  const p = await getPending(env, f.get("pid"));
+  const m = await setupMember(request, env);
+  if (!p || !m || p.params.web) return page("Chime In", "<h1>This sign-in timed out</h1><p>Go back to Claude and click Connect again.</p>", 400);
+  const authCode = "ac_" + rand(32);
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO oauth_codes (code,member_id,client_id,redirect_uri,challenge,expires) VALUES (?,?,?,?,?,?)")
+      .bind(authCode, m.id, p.params.client_id, p.params.redirect_uri, p.params.challenge, Date.now() + CODE_TTL),
+    env.DB.prepare("DELETE FROM oauth_pending WHERE id=?").bind(p.id),
+  ]);
+  const back = new URL(p.params.redirect_uri);
+  back.searchParams.set("code", authCode);
+  if (p.params.state) back.searchParams.set("state", p.params.state);
+  return Response.redirect(back.toString(), 302);
 }
 
 async function sendCodeEmail(env, to, code) {
@@ -744,7 +778,8 @@ export default {
     if (path.startsWith("/.well-known/oauth-authorization-server") || path.startsWith("/.well-known/openid-configuration")) return withCors(json(discoveryAS(url.origin)));
     if (path === "/oauth/register" && request.method === "POST") return withCors(await oauthRegister(request, env));
     if (path === "/oauth/token" && request.method === "POST") return withCors(await oauthToken(request, env));
-    if (path === "/oauth/authorize" && request.method === "GET") return oauthAuthorize(env, url);
+    if (path === "/oauth/authorize" && request.method === "GET") return oauthAuthorize(env, url, request);
+    if (path === "/oauth/approve" && request.method === "POST") return oauthApprove(request, env);
     if (path === "/oauth/email" && request.method === "POST") return oauthEmail(request, env);
     if (path === "/oauth/verify" && request.method === "POST") return oauthVerify(request, env);
     if (path === "/stripe" && request.method === "POST") return handleStripe(request, env);
