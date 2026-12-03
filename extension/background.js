@@ -167,4 +167,17 @@ chrome.runtime.onInstalled.addListener(async () => {
   for (const t of tabs) chrome.scripting.executeScript({ target: { tabId: t.id }, files: ["bridge.js"] }).catch(() => {});
 });
 chrome.runtime.onStartup.addListener(() => heartbeat());
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === "heartbeat") heartbeat(); });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === "heartbeat") heartbeat(); if (a.name === "poll") poll(); });
+// Every minute: has Claude asked for a recheck? (one tiny request; nothing runs unless it has)
+chrome.alarms.get("poll", (x) => { if (!x) chrome.alarms.create("poll", { periodInMinutes: 1 }); });
+async function poll() {
+  if (!(await account())) return;
+  let res;
+  try { res = await call("/ext/poll"); } catch { return; }
+  const r = res && res.recheck;
+  if (!r) return;
+  const channels = await channelState();
+  const ids = Array.isArray(r.channels) && r.channels.length ? r.channels : CHANNELS.filter((c) => channels[c.id] && channels[c.id].enabled).map((c) => c.id);
+  for (const id of ids) { try { await check(id, !!r.groups); } catch (e) { console.warn("[Chime In] recheck", id, e && e.message); } }
+  try { await call("/ext/heartbeat", {}); } catch {}
+}

@@ -26,6 +26,7 @@ export const EXT_MIGRATIONS = [
   `ALTER TABLE device_channels ADD COLUMN account TEXT DEFAULT ''`,
   `ALTER TABLE ext_links ADD COLUMN reusable INTEGER DEFAULT 0`,
   `ALTER TABLE device_channels ADD COLUMN home_id TEXT DEFAULT ''`,
+  `ALTER TABLE devices ADD COLUMN recheck TEXT DEFAULT ''`,
   `CREATE TABLE IF NOT EXISTS member_groups (member_id TEXT NOT NULL, channel TEXT NOT NULL, group_id TEXT NOT NULL, name TEXT DEFAULT '', url TEXT DEFAULT '', members INTEGER DEFAULT 0, imported_at TEXT, PRIMARY KEY (member_id, channel, group_id))`,
 ];
 
@@ -272,6 +273,14 @@ export async function handleExt(request, env, url, path) {
   if (request.method === "POST") { try { b = await request.json(); } catch { b = {}; } }
   if (path === "/ext/me" && request.method === "GET") return json(await meFor(env, d, m));
   if (path === "/ext/channels" && request.method === "POST") { await saveChannels(env, d, m, b); return json({ ok: true, ...(await meFor(env, d, m)) }); }
+  // The extension asks every minute whether Claude wants a recheck. One read; a write only when there is one.
+  if (path === "/ext/poll" && request.method === "GET") {
+    const r = s(d.recheck);
+    if (!r) return json({ recheck: null });
+    await env.DB.prepare("UPDATE devices SET recheck='', last_seen=? WHERE id=?").bind(now(), d.id).run();
+    let req = null; try { req = JSON.parse(r); } catch {}
+    return json({ recheck: req });
+  }
   if (path === "/ext/heartbeat" && request.method === "POST") {
     await env.DB.prepare("UPDATE devices SET last_seen=?, version=COALESCE(NULLIF(?,''),version) WHERE id=?").bind(now(), s(b.version).slice(0, 20), d.id).run();
     return json({ ok: true });

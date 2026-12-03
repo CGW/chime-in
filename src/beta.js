@@ -139,8 +139,8 @@ export const BETA_TOOLS = [
   },
   {
     name: "chimein_extension",
-    description: "The Chime In browser extension for this person. action 'link': their setup page address (never expires; they sign in with their email the first time) to give them as a clickable link. 'status': connected browsers, each channel's state (ready / signed_out / off) and which account it uses, and how many groups were imported per channel. 'groups': the communities and groups the extension imported (filter by platform and/or query; paged with offset; ids are what chimein_my_setup watch/home use).",
-    inputSchema: { type: "object", required: ["action"], properties: { action: { type: "string", enum: ["link", "status", "groups"] }, platform: { type: "string", enum: ["skool", "facebook", "instagram", "linkedin"] }, query: { type: "string" }, offset: { type: "integer" }, limit: { type: "integer" } } },
+    description: "The Chime In browser extension for this person. action 'link': their setup page address (never expires; they sign in with their email the first time) to give them as a clickable link. 'status': connected browsers, each channel's state (ready / signed_out / off) and which account it uses, and how many groups were imported per channel. 'recheck': ask their browser extension to recheck now (sign-in, account, profile ids; with_groups also re-reads group lists), waits up to about a minute and returns the fresh status. Use it instead of asking them to press Recheck. 'groups': the communities and groups the extension imported (filter by platform and/or query; paged with offset; ids are what chimein_my_setup watch/home use).",
+    inputSchema: { type: "object", required: ["action"], properties: { action: { type: "string", enum: ["link", "status", "groups", "recheck"] }, channels: { type: "array", items: { type: "string", enum: ["skool", "facebook", "instagram", "linkedin"] }, description: "recheck: which channels (default: all switched on)" }, with_groups: { type: "boolean", description: "recheck: also re-read the group list (Facebook opens a small window for a minute or two). Default false." }, platform: { type: "string", enum: ["skool", "facebook", "instagram", "linkedin"] }, query: { type: "string" }, offset: { type: "integer" }, limit: { type: "integer" } } },
   },
 ];
 
@@ -336,6 +336,22 @@ export async function callBeta(env, origin, m, name, a) {
     }
 
     case "chimein_extension": {
+      if (a.action === "recheck") {
+        const devs = (await db.prepare("SELECT id FROM devices WHERE member_id=?").bind(m.id).all()).results;
+        if (!devs.length) return { ok: false, note: "No browser connected yet. Give them the setup link." };
+        const want = Array.isArray(a.channels) && a.channels.length ? a.channels : null;
+        const since = now();
+        const req = JSON.stringify({ channels: want, groups: a.with_groups === true, at: since });
+        await db.batch(devs.map((d) => db.prepare("UPDATE devices SET recheck=? WHERE id=?").bind(req, d.id)));
+        // The extension picks this up within about a minute while Chrome is open. Wait for its report.
+        const until = Date.now() + 50000;
+        while (Date.now() < until) {
+          await new Promise((r) => setTimeout(r, 4000));
+          const row = await db.prepare("SELECT MAX(checked_at) AS t FROM device_channels WHERE device_id IN (" + devs.map(() => "?").join(",") + ")").bind(...devs.map((d) => d.id)).first();
+          if (row && row.t && row.t > since) { await new Promise((r) => setTimeout(r, 3000)); return { ok: true, rechecked: true, ...(await extStatus(env, m)) }; }
+        }
+        return { ok: true, rechecked: false, note: a.with_groups ? "Still reading their groups (Facebook takes a minute or two). Call status again in a minute." : "The extension hasn't answered yet. If Chrome is open it will within a minute: call status again. If not, ask them to open Chrome.", ...(await extStatus(env, m)) };
+      }
       if (a.action === "link") {
         const link = origin + "/setup";
         return { install_url: link, never_expires: true, show_as: "[Set up the extension and channels](" + link + ")", tell_them: "Click it on your computer, in Chrome (or Edge, Brave or Arc). The page walks you through it: add the extension, connect it, then switch on your channels." };
