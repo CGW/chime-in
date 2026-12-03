@@ -24,6 +24,7 @@ export const EXT_MIGRATIONS = [
   `CREATE INDEX IF NOT EXISTS devices_member ON devices(member_id)`,
   `CREATE TABLE IF NOT EXISTS device_channels (device_id TEXT NOT NULL, channel TEXT NOT NULL, enabled INTEGER DEFAULT 0, state TEXT DEFAULT 'off', checked_at TEXT, PRIMARY KEY (device_id, channel))`,
   `ALTER TABLE device_channels ADD COLUMN account TEXT DEFAULT ''`,
+  `ALTER TABLE ext_links ADD COLUMN reusable INTEGER DEFAULT 0`,
   `CREATE TABLE IF NOT EXISTS member_groups (member_id TEXT NOT NULL, channel TEXT NOT NULL, group_id TEXT NOT NULL, name TEXT DEFAULT '', url TEXT DEFAULT '', members INTEGER DEFAULT 0, imported_at TEXT, PRIMARY KEY (member_id, channel, group_id))`,
 ];
 
@@ -48,9 +49,12 @@ const esc = (x) => s(x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;",
 const json = (d, status = 200) => new Response(JSON.stringify(d), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 
 // ---------- install links ----------
-export async function makeInstallLink(env, origin, memberId) {
+// Owner (Dreamtech) links are test links: reusable for 30 days. Members' links: one use, 30 minutes.
+const TEST_LINK_TTL = 30 * 24 * 3600 * 1000;
+export async function makeInstallLink(env, origin, memberId, reusable = false) {
   const tok = "cl_" + rand(32);
-  await env.DB.prepare("INSERT INTO ext_links (hash,member_id,expires,created) VALUES (?,?,?,?)").bind(await sha256hex(tok), memberId, Date.now() + LINK_TTL, now()).run();
+  await env.DB.prepare("INSERT INTO ext_links (hash,member_id,expires,created,reusable) VALUES (?,?,?,?,?)")
+    .bind(await sha256hex(tok), memberId, Date.now() + (reusable ? TEST_LINK_TTL : LINK_TTL), now(), reusable ? 1 : 0).run();
   env.DB.prepare("DELETE FROM ext_links WHERE expires < ?").bind(Date.now() - 24 * 3600 * 1000).run().catch(() => {});
   return origin + "/install?t=" + tok;
 }
@@ -58,7 +62,7 @@ export async function makeInstallLink(env, origin, memberId) {
 async function linkRow(env, tok) {
   if (!/^cl_[a-z0-9]{32}$/.test(s(tok))) return null;
   const row = await env.DB.prepare("SELECT * FROM ext_links WHERE hash=?").bind(await sha256hex(tok)).first();
-  if (!row || row.used || row.expires < Date.now()) return null;
+  if (!row || (row.used && !row.reusable) || row.expires < Date.now()) return null;
   return row;
 }
 
@@ -136,7 +140,7 @@ async function installPage(request, env, url) {
   const tok = url.searchParams.get("t") || "";
   const row = await linkRow(env, tok);
   if (!row) {
-    return htmlResponse(installShell("Link expired", `${header("")}<div class="card"><h1 style="font-size:34px">This link has expired</h1><p class="big">Install links work once, for 30 minutes. Go back to your Chime In chat in Claude and say <b>give me my extension link</b>.</p></div>`), "", 410);
+    return htmlResponse(installShell("Link expired", `${header("")}<div class="card" id="ci-expired"><h1 style="font-size:34px">This link has expired</h1><p class="big">Install links work once, for 30 minutes. Go back to your Chime In chat in Claude and say <b>give me my extension link</b>.</p></div>`), "", 410);
   }
   const m = await env.DB.prepare("SELECT email FROM members WHERE id=?").bind(row.member_id).first();
   const email = m ? m.email : "";
@@ -175,8 +179,10 @@ async function pair(request, env) {
   let b; try { b = await request.json(); } catch { return json({ error: "bad_request" }, 400); }
   const row = await linkRow(env, b.token);
   if (!row) return json({ error: "link_expired", message: "This link has expired. Ask Claude for a new one." }, 410);
-  const used = await env.DB.prepare("UPDATE ext_links SET used=1 WHERE hash=? AND used=0").bind(row.hash).run();
-  if (!used.meta || !used.meta.changes) return json({ error: "link_expired" }, 410);
+  if (!row.reusable) {
+    const used = await env.DB.prepare("UPDATE ext_links SET used=1 WHERE hash=? AND used=0").bind(row.hash).run();
+    if (!used.meta || !used.meta.changes) return json({ error: "link_expired" }, 410);
+  }
   const m = await env.DB.prepare("SELECT * FROM members WHERE id=?").bind(row.member_id).first();
   if (!m || !m.active) return json({ error: "no_access", message: "Your Chime In access is off." }, 403);
   const tok = "cx_" + rand(40);
@@ -252,8 +258,9 @@ export async function callExtAdmin(env, origin, m, name, a) {
   const target = email ? await env.DB.prepare("SELECT * FROM members WHERE email=? ORDER BY active DESC, created LIMIT 1").bind(email).first() : m;
   if (!target) throw new Error("No member with that email.");
   if (a.action === "link") {
-    const link = await makeInstallLink(env, origin, target.id);
-    return { install_url: link, for: target.email, expires_in_minutes: 30, note: "Open it on the computer where the extension will run. Test build: the page shows the Load unpacked steps until EXT_STORE_URL is set." };
+    const test = target.access === "owner";
+    const link = await makeInstallLink(env, origin, target.id, test);
+    return { install_url: link, for: target.email, reusable: test, expires: test ? "in 30 days (test link, works every time)" : "in 30 minutes, one use", note: "Open it on the computer where the extension will run. Test build: the page shows the Load unpacked steps until EXT_STORE_URL is set." };
   }
   if (a.action === "status") {
     const devices = (await env.DB.prepare("SELECT id,browser,version,created,last_seen FROM devices WHERE member_id=? ORDER BY created DESC").bind(target.id).all()).results;

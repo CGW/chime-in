@@ -3,6 +3,17 @@
 (function () {
   if (window.__chimeInBridge) return;
   window.__chimeInBridge = true;
+  const gone = document.getElementById("ci-expired");
+  if (gone) {
+    // Expired link, but this browser may already be connected: say so instead of looking broken.
+    chrome.runtime.sendMessage({ type: "state" }, (st) => {
+      if (chrome.runtime.lastError || !st || !st.connected) return;
+      gone.innerHTML = '<h1 style="font-size:34px">You\'re already connected</h1><p class="big">This browser is connected to Chime In as <b></b>. Open Chime In from the toolbar to change your channels.</p><p><button class="btn" type="button">Open Chime In setup</button></p>';
+      gone.querySelector("b").textContent = st.email || "";
+      gone.querySelector("button").addEventListener("click", () => chrome.runtime.sendMessage({ type: "openSetup" }));
+    });
+    return;
+  }
   const el = document.getElementById("ci-install");
   if (!el) return;
   const token = el.getAttribute("data-token") || "";

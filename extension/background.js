@@ -126,6 +126,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       }
       case "check": return check(msg.id, !!msg.groups);
       case "disable": return disable(msg.id);
+      case "openSetup": if (sender && sender.tab) chrome.tabs.update(sender.tab.id, { url: chrome.runtime.getURL("welcome.html") }); return { ok: true };
       case "setRunTime": await set({ runTime: String(msg.runTime || "07:30").slice(0, 5) }); return { ok: true };
       case "findNow": return { ok: false, message: "Finding posts arrives in the next test build. Your channels are connected and ready." };
       default: return { ok: false, message: "unknown" };
