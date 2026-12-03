@@ -459,17 +459,18 @@ async function oauthAuthorize(env, url, request) {
   const known = request && !url.searchParams.get("other") ? await setupMember(request, env) : null;
   if (known) return page("Connect Chime In", `<h1>Connect Chime In to ${esc(client.client_name || "Claude")}</h1>
 <p>You're signed in as <b>${esc(known.email)}</b>.</p>
-<form method="POST" action="/oauth/approve"><input type="hidden" name="pid" value="${esc(pid)}"><button type="submit">Approve and connect</button></form>
+<p><a class="btn" href="/oauth/approve?pid=${esc(pid)}&k=${await approveKey(pid, known._setupTok)}" style="display:block;text-align:center;background:#1C1A17;color:#fff;padding:14px;border-radius:12px;text-decoration:none;font-weight:600">Approve and connect</a></p>
 <p class="m"><a href="${esc(url.pathname + url.search + "&other=1")}">Use a different email</a></p>`);
   return page("Sign in to Chime In", emailForm(pid));
 }
 
 // One-click approve for a browser already signed in from the setup page.
-async function oauthApprove(request, env) {
-  const f = await request.formData();
-  const p = await getPending(env, f.get("pid"));
+// A link (GET), not a form: Claude's sign-in window can drop this site's cookie on form posts.
+async function oauthApprove(request, env, url) {
+  const p = await getPending(env, url.searchParams.get("pid"));
+  if (!p || p.params.web) return page("Chime In", "<h1>This sign-in timed out</h1><p>Go back to Claude and click Connect again.</p>", 400);
   const m = await setupMember(request, env);
-  if (!p || !m || p.params.web) return page("Chime In", "<h1>This sign-in timed out</h1><p>Go back to Claude and click Connect again.</p>", 400);
+  if (!m || !safeEqual(s(url.searchParams.get("k")), await approveKey(p.id, m._setupTok))) return page("Sign in to Chime In", emailForm(p.id));
   const authCode = "ac_" + rand(32);
   await env.DB.batch([
     env.DB.prepare("INSERT INTO oauth_codes (code,member_id,client_id,redirect_uri,challenge,expires) VALUES (?,?,?,?,?,?)")
@@ -602,8 +603,10 @@ async function setupMember(request, env) {
   const row = await env.DB.prepare("SELECT * FROM web_sessions WHERE hash=? AND kind='setup'").bind(await sha256hex(tok)).first();
   if (!row || row.expires < Date.now()) return null;
   const m = await env.DB.prepare("SELECT * FROM members WHERE id=? AND active=1").bind(row.member_id).first();
-  return m || null;
+  return m ? { ...m, _setupTok: tok } : null;
 }
+// Ties a one-click approval to this browser's sign-in, so another site can't send someone a ready-made approve link.
+const approveKey = async (pid, tok) => (await sha256hex(pid + ":" + tok)).slice(0, 32);
 async function handleSetup(request, env, url) {
   const m = await setupMember(request, env);
   if (m) return Response.redirect(await makeInstallLink(env, url.origin, m.id, false), 302);
@@ -779,7 +782,7 @@ export default {
     if (path === "/oauth/register" && request.method === "POST") return withCors(await oauthRegister(request, env));
     if (path === "/oauth/token" && request.method === "POST") return withCors(await oauthToken(request, env));
     if (path === "/oauth/authorize" && request.method === "GET") return oauthAuthorize(env, url, request);
-    if (path === "/oauth/approve" && request.method === "POST") return oauthApprove(request, env);
+    if (path === "/oauth/approve" && request.method === "GET") return oauthApprove(request, env, url);
     if (path === "/oauth/email" && request.method === "POST") return oauthEmail(request, env);
     if (path === "/oauth/verify" && request.method === "POST") return oauthVerify(request, env);
     if (path === "/stripe" && request.method === "POST") return handleStripe(request, env);
