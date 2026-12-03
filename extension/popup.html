@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Chime In</title>
+<link rel="stylesheet" href="ui.css">
+</head>
+<body>
+<div class="pop">
+  <header>
+    <div class="brand" style="font-size:16px"><img src="icons/icon32.png" width="22" height="22" alt=""><span>Chime In</span></div>
+    <button class="ghost" id="manage" style="padding:6px 10px;font-size:13px">Channels</button>
+  </header>
+
+  <div class="body" id="off" hidden>
+    <h2>Not connected yet</h2>
+    <p style="font-size:14px;color:#45403A">Open your Chime In chat in Claude and say <b>give me my extension link</b>, then open the link in this browser.</p>
+  </div>
+
+  <div class="body" id="on" hidden>
+    <div>
+      <h2>Ready for your first run</h2>
+      <p style="font-size:14px;line-height:1.5;color:#45403A;margin-top:6px">Chime In looks through your groups for posts worth a reply. It takes a few minutes; you can keep working.</p>
+    </div>
+    <div class="chs" id="chs"></div>
+    <div class="row" style="justify-content:space-between;font-size:14px;gap:8px">
+      <label for="runTime" style="color:#45403A">Runs every day at</label>
+      <input type="time" id="runTime" value="07:30">
+    </div>
+    <p class="note" id="msg" hidden></p>
+    <button class="btn" id="find" style="margin-top:auto;font-size:16px">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      Find posts now
+    </button>
+  </div>
+
+  <footer><span id="email"></span><span id="ver"></span></footer>
+</div>
+<script type="module" src="popup.js"></script>
+</body>
+</html>

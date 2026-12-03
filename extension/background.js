@@ -1,0 +1,140 @@
+// Chime In extension: background worker.
+// Thin on purpose: it connects to your Chime In account, checks which channels you're signed in to,
+// imports the groups you're in, and reports to the Chime In server. It decides nothing.
+
+import { APIS, VERSION, HEARTBEAT_MINUTES } from "./config.js";
+import { CHANNELS, byId, checkSignIn, importGroups } from "./channels.js";
+
+const get = (k) => chrome.storage.local.get(k);
+const set = (o) => chrome.storage.local.set(o);
+
+async function account() {
+  const { api, token, email } = await get(["api", "token", "email"]);
+  return api && token ? { api, token, email } : null;
+}
+
+async function call(path, body) {
+  const a = await account();
+  if (!a) throw new Error("not_connected");
+  const r = await fetch(a.api + path, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { authorization: "Bearer " + a.token, "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify({ version: VERSION, ...body }),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 401) { await set({ token: "", email: "" }); throw new Error("not_connected"); }
+  if (!r.ok) throw new Error(data.message || data.error || "server_" + r.status);
+  return data;
+}
+
+function browserName() {
+  const ua = navigator.userAgent;
+  if (/Edg\//.test(ua)) return "Edge";
+  if (navigator.brave) return "Brave";
+  return "Chrome";
+}
+
+// ---------- pairing ----------
+async function pair(msg, sender) {
+  const api = String(msg.api || "").replace(/\/+$/, "");
+  if (!APIS.includes(api)) return { ok: false, message: "This page isn't a Chime In page." };
+  const old = await account();
+  const r = await fetch(api + "/ext/pair", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ token: msg.token, browser: browserName(), version: VERSION }),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok || !data.device_token) return { ok: false, message: data.message || "This link has expired. Ask Claude for a new one." };
+  if (old && old.token && old.api === api) fetch(api + "/ext/unlink", { method: "POST", headers: { authorization: "Bearer " + old.token } }).catch(() => {});
+  await set({ api, token: data.device_token, email: data.email, pairedAt: Date.now() });
+  if (sender && sender.tab && sender.tab.id) chrome.tabs.update(sender.tab.id, { url: chrome.runtime.getURL("welcome.html") });
+  return { ok: true };
+}
+
+// ---------- channels ----------
+async function channelState() {
+  const { channels = {} } = await get("channels");
+  const out = {};
+  for (const c of CHANNELS) out[c.id] = { enabled: false, state: "off", groups: 0, ...(channels[c.id] || {}) };
+  return out;
+}
+
+async function report(extra = {}) {
+  const channels = await channelState();
+  const body = { channels: Object.fromEntries(Object.entries(channels).map(([id, c]) => [id, { enabled: c.enabled, state: c.enabled ? c.state : "off" }])), ...extra };
+  try { await call("/ext/channels", body); } catch (e) { console.warn("[Chime In] report failed", e.message); }
+}
+
+async function check(id, withGroups) {
+  const ch = byId(id);
+  if (!ch) return { ok: false };
+  const channels = await channelState();
+  const state = await checkSignIn(ch);
+  const c = { ...channels[id], enabled: state !== "no_permission", state, checked: Date.now(), error: "" };
+  let groups;
+  if (state === "ready" && withGroups && ch.groupWord) {
+    try {
+      groups = await importGroups(id);
+      c.groups = groups.length;
+    } catch (e) {
+      c.error = "Couldn't read your " + ch.groupWord + " list (" + (e.message || e) + "). You can add them in Claude instead.";
+      console.warn("[Chime In]", c.error);
+    }
+  }
+  channels[id] = c;
+  await set({ channels });
+  await report(groups ? { groups: { [id]: groups.slice(0, 500) } } : {});
+  return { ok: true, channel: c };
+}
+
+async function disable(id) {
+  const channels = await channelState();
+  channels[id] = { ...channels[id], enabled: false, state: "off" };
+  await set({ channels });
+  await report();
+  return { ok: true, channel: channels[id] };
+}
+
+// Heartbeat: tell the server we're alive and re-check sign-ins (cheap: cookie reads only).
+async function heartbeat() {
+  if (!(await account())) return;
+  const channels = await channelState();
+  for (const c of CHANNELS) {
+    if (!channels[c.id].enabled) continue;
+    channels[c.id].state = await checkSignIn(c);
+  }
+  await set({ channels });
+  await report();
+  chrome.action.setBadgeText({ text: Object.values(channels).some((c) => c.enabled && c.state !== "ready") ? "!" : "" });
+  chrome.action.setBadgeBackgroundColor({ color: "#C2410C" });
+}
+
+// ---------- messages from the setup page, popup and install page ----------
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  (async () => {
+    switch (msg && msg.type) {
+      case "pair": return pair(msg, sender);
+      case "state": {
+        const a = await account();
+        const { runTime = "07:30" } = await get("runTime");
+        return { connected: !!a, email: a ? a.email : "", channels: await channelState(), runTime, version: VERSION };
+      }
+      case "check": return check(msg.id, !!msg.groups);
+      case "disable": return disable(msg.id);
+      case "setRunTime": await set({ runTime: String(msg.runTime || "07:30").slice(0, 5) }); return { ok: true };
+      case "findNow": return { ok: false, message: "Finding posts arrives in the next test build. Your channels are connected and ready." };
+      default: return { ok: false, message: "unknown" };
+    }
+  })().then(reply, (e) => reply({ ok: false, message: e.message || String(e) }));
+  return true;
+});
+
+// ---------- install / startup ----------
+chrome.runtime.onInstalled.addListener(async () => {
+  chrome.alarms.create("heartbeat", { periodInMinutes: HEARTBEAT_MINUTES });
+  // If the install page is already open, connect it now (content scripts don't run in tabs opened before install).
+  const tabs = await chrome.tabs.query({ url: APIS.map((a) => a + "/install*") }).catch(() => []);
+  for (const t of tabs) chrome.scripting.executeScript({ target: { tabId: t.id }, files: ["bridge.js"] }).catch(() => {});
+});
+chrome.runtime.onStartup.addListener(() => heartbeat());
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === "heartbeat") heartbeat(); });

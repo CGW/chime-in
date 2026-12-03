@@ -1,5 +1,6 @@
 import { V4_MIGRATIONS, INSTRUCTIONS, TOOLS, ADMIN_TOOLS_V4, callToolV4, VERSION } from "./v4.js";
 import { COVER_URI, COVER_MIME, COVER_META, COVER_HTML } from "./cover.js";
+import { EXT_MIGRATIONS, EXT_ADMIN_TOOLS, handleExt, callExtAdmin } from "./ext.js";
 
 // Chime In — Dreamtech social listening (v0.4).
 // v0.4: the member's plan, voice, rules and drafts live in their own Claude project (SOT.md, Drafts.md, History.md),
@@ -71,7 +72,7 @@ const MIGRATIONS = [
 async function ensureSchema(db) {
   if (schemaReady) return;
   await db.batch(SCHEMA.map((q) => db.prepare(q)));
-  for (const q of MIGRATIONS.concat(V4_MIGRATIONS)) { try { await db.prepare(q).run(); } catch {} }
+  for (const q of MIGRATIONS.concat(V4_MIGRATIONS, EXT_MIGRATIONS)) { try { await db.prepare(q).run(); } catch {} }
   schemaReady = true;
 }
 
@@ -521,7 +522,7 @@ async function startWebSession() {
 }
 
 // ---------- admin tools (Dreamtech only) ----------
-const ADMIN_TOOLS = ADMIN_TOOLS_V4.concat([
+const ADMIN_TOOLS = ADMIN_TOOLS_V4.concat(EXT_ADMIN_TOOLS, [
   { name: "chimein_admin_grant", description: "Dreamtech only. Give someone Chime In access (premium, comp or paid) and get their personal connector link. Running it again for the same email reactivates them and returns the same link.", inputSchema: { type: "object", required: ["email"], properties: { email: { type: "string" }, name: { type: "string" }, access: { type: "string", enum: ["premium", "comp", "paid"] } } } },
   { name: "chimein_admin_revoke", description: "Dreamtech only. Turn someone's access off (their link stops working; their data is kept). Pass rotate true to also replace their link.", inputSchema: { type: "object", required: ["email"], properties: { email: { type: "string" }, rotate: { type: "boolean" } } } },
   { name: "chimein_admin_members", description: "Dreamtech only. List members with access type, status and last use.", inputSchema: { type: "object", properties: {} } },
@@ -539,6 +540,8 @@ async function callTool(env, origin, m, name, a) {
   if (name.startsWith("chimein_admin_") && !isOwner) throw new Error("Not available.");
   const v4 = await callToolV4(env, origin, m, name, a);
   if (v4 !== undefined) return v4;
+  const ext = await callExtAdmin(env, origin, m, name, a);
+  if (ext !== undefined) return ext;
   switch (name) {
     case "chimein_admin_grant": {
       const g = await grant(db, a);
@@ -666,6 +669,7 @@ export default {
     if (path === "/oauth/verify" && request.method === "POST") return oauthVerify(request, env);
     if (path === "/stripe" && request.method === "POST") return handleStripe(request, env);
     if (path === "/welcome") return handleWelcome(request, env, url);
+    if (path === "/install" || path.startsWith("/ext/")) { const r = await handleExt(request, env, url, path); if (r) return path === "/install" ? r : withCors(r); }
     if (path === "/" || path === "/buy") return env.BUY_URL ? Response.redirect(env.BUY_URL, 302) : new Response("Chime In by Dreamtech", { status: 200 });
     return new Response("Not found", { status: 404 });
   },
