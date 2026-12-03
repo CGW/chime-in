@@ -23,6 +23,7 @@ export const EXT_MIGRATIONS = [
   `CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, member_id TEXT NOT NULL, token_hash TEXT UNIQUE NOT NULL, browser TEXT DEFAULT '', version TEXT DEFAULT '', created TEXT, last_seen TEXT)`,
   `CREATE INDEX IF NOT EXISTS devices_member ON devices(member_id)`,
   `CREATE TABLE IF NOT EXISTS device_channels (device_id TEXT NOT NULL, channel TEXT NOT NULL, enabled INTEGER DEFAULT 0, state TEXT DEFAULT 'off', checked_at TEXT, PRIMARY KEY (device_id, channel))`,
+  `ALTER TABLE device_channels ADD COLUMN account TEXT DEFAULT ''`,
   `CREATE TABLE IF NOT EXISTS member_groups (member_id TEXT NOT NULL, channel TEXT NOT NULL, group_id TEXT NOT NULL, name TEXT DEFAULT '', url TEXT DEFAULT '', members INTEGER DEFAULT 0, imported_at TEXT, PRIMARY KEY (member_id, channel, group_id))`,
 ];
 
@@ -191,8 +192,8 @@ async function saveChannels(env, d, m, b) {
   for (const c of CHANNELS) {
     if (!ch[c]) continue;
     const state = STATES.includes(ch[c].state) ? ch[c].state : "off";
-    stmts.push(env.DB.prepare("INSERT INTO device_channels (device_id,channel,enabled,state,checked_at) VALUES (?,?,?,?,?) ON CONFLICT(device_id,channel) DO UPDATE SET enabled=excluded.enabled, state=excluded.state, checked_at=excluded.checked_at")
-      .bind(d.id, c, ch[c].enabled ? 1 : 0, state, now()));
+    stmts.push(env.DB.prepare("INSERT INTO device_channels (device_id,channel,enabled,state,checked_at,account) VALUES (?,?,?,?,?,?) ON CONFLICT(device_id,channel) DO UPDATE SET enabled=excluded.enabled, state=excluded.state, checked_at=excluded.checked_at, account=excluded.account")
+      .bind(d.id, c, ch[c].enabled ? 1 : 0, state, now(), s(ch[c].account).slice(0, 120)));
   }
   const groups = (b && b.groups) || {};
   for (const c of CHANNELS) {
@@ -212,11 +213,11 @@ async function saveChannels(env, d, m, b) {
 }
 
 async function meFor(env, d, m) {
-  const ch = (await env.DB.prepare("SELECT channel,enabled,state,checked_at FROM device_channels WHERE device_id=?").bind(d.id).all()).results;
+  const ch = (await env.DB.prepare("SELECT channel,enabled,state,checked_at,account FROM device_channels WHERE device_id=?").bind(d.id).all()).results;
   const counts = (await env.DB.prepare("SELECT channel, COUNT(*) AS n FROM member_groups WHERE member_id=? GROUP BY channel").bind(m.id).all()).results;
   const channels = {};
   for (const c of CHANNELS) channels[c] = { enabled: false, state: "off", groups: 0 };
-  for (const r of ch) channels[r.channel] = { ...channels[r.channel], enabled: !!r.enabled, state: r.state, checked_at: r.checked_at };
+  for (const r of ch) channels[r.channel] = { ...channels[r.channel], enabled: !!r.enabled, state: r.state, account: r.account || "", checked_at: r.checked_at };
   for (const r of counts) if (channels[r.channel]) channels[r.channel].groups = r.n;
   return { email: m.email, active: !!m.active, channels };
 }
@@ -256,7 +257,7 @@ export async function callExtAdmin(env, origin, m, name, a) {
   }
   if (a.action === "status") {
     const devices = (await env.DB.prepare("SELECT id,browser,version,created,last_seen FROM devices WHERE member_id=? ORDER BY created DESC").bind(target.id).all()).results;
-    for (const d of devices) d.channels = (await env.DB.prepare("SELECT channel,enabled,state,checked_at FROM device_channels WHERE device_id=?").bind(d.id).all()).results;
+    for (const d of devices) d.channels = (await env.DB.prepare("SELECT channel,enabled,state,account,checked_at FROM device_channels WHERE device_id=?").bind(d.id).all()).results;
     const groups = (await env.DB.prepare("SELECT channel,name,members FROM member_groups WHERE member_id=? ORDER BY channel, members DESC").bind(target.id).all()).results;
     const byChannel = {};
     for (const g of groups) (byChannel[g.channel] = byChannel[g.channel] || []).push(g.name + (g.members ? ` (${g.members})` : ""));

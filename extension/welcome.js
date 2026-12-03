@@ -10,11 +10,21 @@ function statusOf(ch, c) {
   if (!c.enabled) return { text: c.state === "no_permission" ? "Permission not given. Switch on to try again." : "Off", cls: c.state === "no_permission" ? "warn" : "" };
   if (c.state === "signed_out") return { text: `You're not signed in to ${ch.label} in this browser.`, cls: "warn", signIn: true };
   if (c.state === "ready") {
-    if (c.error) return { text: "Ready · " + c.error, cls: "ready" };
-    if (ch.groupWord) return { text: `Ready · found ${c.groups || 0} ${ch.groupWord} you're in`, cls: "ready" };
-    return { text: "Ready", cls: "ready" };
+    const who = c.account ? ` as ${c.account}` : "";
+    if (c.error) return { text: `Ready${who} · ` + c.error, cls: "ready", ready: true };
+    if (ch.groupWord) return { text: `Ready${who} · found ${c.groups || 0} ${ch.groupWord} you're in`, cls: "ready", ready: true };
+    return { text: `Ready${who}`, cls: "ready", ready: true };
   }
   return { text: "Off", cls: "" };
+}
+
+// The platform's own site icon; the letter if it doesn't load.
+export function markInto(el, ch) {
+  el.textContent = "";
+  const img = document.createElement("img");
+  img.src = ch.icon; img.alt = ""; img.width = 24; img.height = 24;
+  img.addEventListener("error", () => { el.textContent = ch.mark; });
+  el.appendChild(img);
 }
 
 function render() {
@@ -26,7 +36,7 @@ function render() {
     const row = document.createElement("div");
     row.className = "ch" + (st.cls === "warn" && c.enabled ? " warn" : "");
     row.innerHTML = `<span class="mark"></span><div class="txt"><p class="name"></p><p class="st"></p></div>`;
-    row.querySelector(".mark").textContent = ch.mark;
+    markInto(row.querySelector(".mark"), ch);
     row.querySelector(".name").textContent = ch.label;
     const stEl = row.querySelector(".st");
     stEl.className = "st " + st.cls;
@@ -35,6 +45,19 @@ function render() {
       const a = document.createElement("a");
       a.href = ch.signIn; a.target = "_blank"; a.rel = "noopener"; a.textContent = `Open ${ch.label}`;
       stEl.append(a, document.createTextNode(", sign in, then Recheck."));
+      const re = document.createElement("button");
+      re.className = "ghost"; re.textContent = "Recheck";
+      re.addEventListener("click", () => recheck(ch));
+      row.appendChild(re);
+    }
+    if (st.ready && !busy.has(ch.id)) {
+      const sub = document.createElement("p");
+      sub.className = "m";
+      sub.append(document.createTextNode("Not you? "));
+      const a = document.createElement("a");
+      a.href = ch.switchUrl; a.target = "_blank"; a.rel = "noopener"; a.textContent = `Switch account on ${ch.label}`;
+      sub.append(a, document.createTextNode(" in this browser, then Recheck."));
+      row.querySelector(".txt").appendChild(sub);
       const re = document.createElement("button");
       re.className = "ghost"; re.textContent = "Recheck";
       re.addEventListener("click", () => recheck(ch));
@@ -99,7 +122,7 @@ function showDone() {
       line.className = "line";
       line.innerHTML = `<span style="font-weight:600"></span><span style="color:#45403A"></span>`;
       line.children[0].textContent = ch.label;
-      line.children[1].textContent = ch.groupWord ? `${c.groups || 0} ${ch.groupWord}` : "ready";
+      line.children[1].textContent = (c.account ? c.account + " · " : "") + (ch.groupWord ? `${c.groups || 0} ${ch.groupWord}` : "ready");
       box.appendChild(line);
     } else off.push(ch.label);
   }

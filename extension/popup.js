@@ -21,9 +21,11 @@ async function init() {
     const r = document.createElement("div");
     r.className = "r";
     const ready = c.state === "ready";
-    r.innerHTML = `<span class="dot ${ready ? "ready" : "warn"}"></span><span style="font-weight:600;flex-grow:1"></span><span style="color:#6B645B"></span>`;
-    r.children[1].textContent = ch.label;
-    r.children[2].textContent = !ready ? "sign in again" : ch.groupWord ? `${c.groups || 0} ${ch.groupWord}` : "ready";
+    r.innerHTML = `<span class="dot ${ready ? "ready" : "warn"}"></span><img width="16" height="16" alt=""><span style="font-weight:600;flex-grow:1"></span><span style="color:#6B645B;text-align:right"></span>`;
+    r.children[1].src = ch.icon;
+    r.children[1].addEventListener("error", () => { r.children[1].hidden = true; });
+    r.children[2].textContent = ch.label + (c.account ? " · " + c.account.split(" (")[0] : "");
+    r.children[3].textContent = !ready ? "sign in again" : ch.groupWord ? `${c.groups || 0} ${ch.groupWord}` : "ready";
     box.appendChild(r);
   }
   if (off.length) {

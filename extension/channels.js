@@ -8,12 +8,16 @@ export const CHANNELS = [
     origins: ["https://www.skool.com/*", "https://skool.com/*", "https://api2.skool.com/*"],
     cookies: [{ url: "https://www.skool.com", name: "auth_token" }, { url: "https://skool.com", name: "auth_token" }],
     signIn: "https://www.skool.com/login",
+    icon: "https://www.skool.com/favicon.ico",
+    switchUrl: "https://www.skool.com/settings",
   },
   {
     id: "facebook", label: "Facebook", mark: "f", groupWord: "groups",
     origins: ["https://www.facebook.com/*"],
     cookies: [{ url: "https://www.facebook.com", name: "c_user" }],
     signIn: "https://www.facebook.com/",
+    icon: "https://www.facebook.com/favicon.ico",
+    switchUrl: "https://www.facebook.com/",
     opensTab: true,
   },
   {
@@ -21,12 +25,16 @@ export const CHANNELS = [
     origins: ["https://www.instagram.com/*"],
     cookies: [{ url: "https://www.instagram.com", name: "sessionid" }],
     signIn: "https://www.instagram.com/accounts/login/",
+    icon: "https://www.instagram.com/favicon.ico",
+    switchUrl: "https://www.instagram.com/",
   },
   {
     id: "linkedin", label: "LinkedIn", mark: "in", groupWord: null,
     origins: ["https://www.linkedin.com/*"],
     cookies: [{ url: "https://www.linkedin.com", name: "li_at" }],
     signIn: "https://www.linkedin.com/login",
+    icon: "https://www.linkedin.com/favicon.ico",
+    switchUrl: "https://www.linkedin.com/feed/",
   },
 ];
 
@@ -47,9 +55,10 @@ export async function checkSignIn(ch) {
 
 // ---------- group lists ----------
 
-// Skool: every signed-in page carries the communities you're in, in the page data
-// (pageProps.self.allGroups; measured in the Skoolgrades extension). We try a few light pages.
-async function skoolGroups() {
+// Skool: signed-in pages carry the communities you're in, in the page data (pageProps.self.allGroups;
+// measured in the Skoolgrades extension). That list can be partial, so we also read the list Skool shows
+// on Settings > Communities (in a background tab) and merge the two.
+async function skoolPageData() {
   const pages = ["https://www.skool.com/settings?t=communities", "https://www.skool.com/settings", "https://www.skool.com/"];
   let lastErr = "no_data";
   for (const u of pages) {
@@ -59,23 +68,74 @@ async function skoolGroups() {
       const html = await r.text();
       const m = html.match(/<script id="__NEXT_DATA__" type="application\/json"[^>]*>([\s\S]*?)<\/script>/);
       if (!m) { lastErr = "no_page_data"; continue; }
-      const data = JSON.parse(m[1]);
-      const groups = findKey(data, "allGroups");
-      if (!Array.isArray(groups)) { lastErr = "no_groups_in_page"; continue; }
-      return groups.map((g) => {
-        let meta = g && g.metadata;
-        if (typeof meta === "string") { try { meta = JSON.parse(meta); } catch { meta = {}; } }
-        meta = meta || {};
-        return {
-          id: String(g.id || g.name || ""),
-          name: String(meta.displayName || g.displayName || g.name || ""),
-          url: g.name ? "https://www.skool.com/" + g.name : "",
-          members: Number(meta.totalMembers || g.totalMembers || 0) || 0,
-        };
-      }).filter((g) => g.id && g.name);
-    } catch (e) { lastErr = String(e && e.message || e); }
+      return JSON.parse(m[1]);
+    } catch (e) { lastErr = String((e && e.message) || e); }
   }
   throw new Error("skool: " + lastErr);
+}
+
+function skoolFromData(data) {
+  const groups = findKey(data, "allGroups");
+  if (!Array.isArray(groups)) return [];
+  return groups.map((g) => {
+    let meta = g && g.metadata;
+    if (typeof meta === "string") { try { meta = JSON.parse(meta); } catch { meta = {}; } }
+    meta = meta || {};
+    return {
+      id: String(g.name || g.id || ""),
+      name: String(meta.displayName || g.displayName || g.name || ""),
+      url: g.name ? "https://www.skool.com/" + g.name : "",
+      members: Number(meta.totalMembers || g.totalMembers || 0) || 0,
+    };
+  }).filter((g) => g.id && g.name);
+}
+
+async function skoolGroups() {
+  let fromData = [];
+  let err = "";
+  try { fromData = skoolFromData(await skoolPageData()); } catch (e) { err = e.message; }
+  let fromList = [];
+  try { fromList = await harvestInTab("https://www.skool.com/settings?t=communities", harvestSkoolCommunities); } catch (e) { err = err || e.message; }
+  const merged = new Map();
+  for (const g of fromList) merged.set(g.id, g);
+  for (const g of fromData) merged.set(g.id, { ...(merged.get(g.id) || {}), ...g }); // page data has member counts
+  const out = Array.from(merged.values());
+  if (!out.length) throw new Error(err || "skool: no communities found");
+  return out;
+}
+
+// Runs inside the Skool tab. Must be self-contained.
+async function harvestSkoolCommunities() {
+  const reserved = new Set(["settings", "discovery", "signup", "login", "chat", "notifications", "pricing", "terms", "privacy", "affiliate", "about", "games", "careers", "legal", "create-community", "logout"]);
+  const seen = new Map();
+  for (let i = 0; i < 6; i++) {
+    document.querySelectorAll('a[href]').forEach((a) => {
+      let u; try { u = new URL(a.href); } catch { return; }
+      if (!/(^|\.)skool\.com$/.test(u.hostname)) return;
+      const m = u.pathname.match(/^\/([a-z0-9][a-z0-9-]{1,80})(?:\/(?:about)?)?\/?$/i);
+      if (!m || reserved.has(m[1].toLowerCase()) || m[1].startsWith("@")) return;
+      const name = (a.innerText || a.getAttribute("aria-label") || a.title || "").split("\n").map((x) => x.trim()).filter(Boolean)[0] || "";
+      if (!name || name.length > 120) return;
+      const prev = seen.get(m[1]);
+      if (!prev || prev.name.length < name.length) seen.set(m[1], { id: m[1], name, url: "https://www.skool.com/" + m[1] });
+    });
+    const sc = document.scrollingElement || document.body;
+    sc.scrollTo(0, sc.scrollHeight);
+    document.querySelectorAll("*").forEach((el) => { if (el.scrollHeight > el.clientHeight + 50 && /auto|scroll/.test(getComputedStyle(el).overflowY)) el.scrollTop = el.scrollHeight; });
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  return Array.from(seen.values());
+}
+
+async function harvestInTab(url, func) {
+  const tab = await chrome.tabs.create({ url, active: false });
+  try {
+    await waitForLoad(tab.id, 25000);
+    const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func });
+    return (res && res.result) || [];
+  } finally {
+    chrome.tabs.remove(tab.id).catch(() => {});
+  }
 }
 
 function findKey(obj, key, depth = 0) {
@@ -91,16 +151,9 @@ function findKey(obj, key, depth = 0) {
 // Facebook: no data to fetch, so we open "Your groups" in a background tab for a few seconds,
 // read the group links, and close it.
 async function facebookGroups() {
-  const tab = await chrome.tabs.create({ url: "https://www.facebook.com/groups/joins/?nav_source=tab", active: false });
-  try {
-    await waitForLoad(tab.id, 25000);
-    const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: harvestFacebookGroups });
-    const list = (res && res.result) || [];
-    if (!list.length) throw new Error("facebook: no groups found on the page");
-    return list;
-  } finally {
-    chrome.tabs.remove(tab.id).catch(() => {});
-  }
+  const list = await harvestInTab("https://www.facebook.com/groups/joins/?nav_source=tab", harvestFacebookGroups);
+  if (!list.length) throw new Error("facebook: no groups found on the page");
+  return list;
 }
 
 function waitForLoad(tabId, ms) {
@@ -138,4 +191,56 @@ export async function importGroups(id) {
   if (id === "skool") return skoolGroups();
   if (id === "facebook") return facebookGroups();
   return null; // Instagram and LinkedIn: no group list
+}
+
+// ---------- which account is signed in ----------
+// Returns { name, handle } or null. Read only; never changes anything on the site.
+const unescapeJson = (x) => { try { return JSON.parse('"' + x + '"'); } catch { return x; } };
+async function cookieVal(url, name) { try { const c = await chrome.cookies.get({ url, name }); return c ? c.value : ""; } catch { return ""; } }
+
+export async function whoAmI(id) {
+  try {
+    if (id === "skool") {
+      const data = await skoolPageData();
+      const self = findKey(data, "self") || data;
+      const u = findObj(self, (o) => o && typeof o === "object" && (o.firstName || o.first_name) && (o.lastName !== undefined || o.last_name !== undefined)) || {};
+      const first = u.firstName || u.first_name || "", last = u.lastName || u.last_name || "";
+      const name = (first + " " + last).trim();
+      const handle = typeof u.name === "string" && /^[a-z0-9-]+$/i.test(u.name) ? "@" + u.name : "";
+      return name || handle ? { name: name || handle, handle } : null;
+    }
+    if (id === "facebook") {
+      const r = await fetch("https://www.facebook.com/", { credentials: "include" });
+      const html = await r.text();
+      const m = html.match(/"NAME":"((?:[^"\\]|\\.)+)","SHORT_NAME"/) || html.match(/"USER_ID":"\d+","NAME":"((?:[^"\\]|\\.)+)"/);
+      return m ? { name: unescapeJson(m[1]), handle: "" } : null;
+    }
+    if (id === "instagram") {
+      const uid = await cookieVal("https://www.instagram.com", "ds_user_id");
+      if (!uid) return null;
+      const r = await fetch("https://www.instagram.com/api/v1/users/" + uid + "/info/", { credentials: "include", headers: { "x-ig-app-id": "936619743392459" } });
+      const j = await r.json().catch(() => null);
+      const u = j && j.user;
+      return u ? { name: u.full_name || u.username, handle: u.username ? "@" + u.username : "" } : null;
+    }
+    if (id === "linkedin") {
+      const js = (await cookieVal("https://www.linkedin.com", "JSESSIONID")).replace(/"/g, "");
+      if (!js) return null;
+      const r = await fetch("https://www.linkedin.com/voyager/api/me", { credentials: "include", headers: { "csrf-token": js, accept: "application/vnd.linkedin.normalized+json+2.1", "x-restli-protocol-version": "2.0.0" } });
+      const j = await r.json().catch(() => null);
+      const p = findObj(j, (o) => o && typeof o === "object" && o.firstName && o.publicIdentifier);
+      return p ? { name: (p.firstName + " " + (p.lastName || "")).trim(), handle: p.publicIdentifier } : null;
+    }
+  } catch (e) { console.warn("[Chime In] whoAmI", id, e && e.message); }
+  return null;
+}
+
+function findObj(obj, test, depth = 0) {
+  if (!obj || typeof obj !== "object" || depth > 10) return null;
+  if (test(obj)) return obj;
+  for (const v of Object.values(obj)) {
+    const f = findObj(v, test, depth + 1);
+    if (f) return f;
+  }
+  return null;
 }

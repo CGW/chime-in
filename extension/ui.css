@@ -27,7 +27,7 @@ h1{font-size:clamp(32px,4.5vw,44px);line-height:1.08}
 .ch{display:flex;align-items:center;gap:16px;padding:18px 22px;border-bottom:1px solid var(--line)}
 .ch:last-child{border-bottom:0}
 .ch.warn{background:#FFFBF5}
-.mark{flex:0 0 40px;height:40px;border-radius:10px;background:var(--soft);display:flex;align-items:center;justify-content:center;font:700 15px "Space Grotesk",sans-serif}
+.mark{flex:0 0 40px;height:40px;border-radius:10px;background:var(--soft);display:flex;align-items:center;justify-content:center;font:700 15px "Space Grotesk",sans-serif}.mark img{width:24px;height:24px;border-radius:5px}.ch .m{margin-top:2px}
 .ch .txt{flex-grow:1;min-width:0}.ch .name{font-weight:600;font-size:17px}
 .st{font-size:14px;color:var(--mute)}.st.ready{color:var(--ok)}.st.warn{color:var(--acc-d)}
 .sw{flex:0 0 48px;width:48px;height:28px;border-radius:999px;border:0;background:#D6D0C7;padding:3px;display:flex;justify-content:flex-start}

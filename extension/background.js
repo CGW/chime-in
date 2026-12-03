@@ -3,7 +3,7 @@
 // imports the groups you're in, and reports to the Chime In server. It decides nothing.
 
 import { APIS, VERSION, HEARTBEAT_MINUTES } from "./config.js";
-import { CHANNELS, byId, checkSignIn, importGroups } from "./channels.js";
+import { CHANNELS, byId, checkSignIn, importGroups, whoAmI } from "./channels.js";
 
 const get = (k) => chrome.storage.local.get(k);
 const set = (o) => chrome.storage.local.set(o);
@@ -61,7 +61,7 @@ async function channelState() {
 
 async function report(extra = {}) {
   const channels = await channelState();
-  const body = { channels: Object.fromEntries(Object.entries(channels).map(([id, c]) => [id, { enabled: c.enabled, state: c.enabled ? c.state : "off" }])), ...extra };
+  const body = { channels: Object.fromEntries(Object.entries(channels).map(([id, c]) => [id, { enabled: c.enabled, state: c.enabled ? c.state : "off", account: c.enabled ? c.account || "" : "" }])), ...extra };
   try { await call("/ext/channels", body); } catch (e) { console.warn("[Chime In] report failed", e.message); }
 }
 
@@ -72,6 +72,10 @@ async function check(id, withGroups) {
   const state = await checkSignIn(ch);
   const c = { ...channels[id], enabled: state !== "no_permission", state, checked: Date.now(), error: "" };
   let groups;
+  if (state === "ready") {
+    const who = await whoAmI(id);
+    c.account = who ? (who.name + (who.handle && who.handle !== who.name ? " (" + who.handle + ")" : "")) : "";
+  } else c.account = "";
   if (state === "ready" && withGroups && ch.groupWord) {
     try {
       groups = await importGroups(id);
