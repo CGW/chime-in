@@ -290,7 +290,8 @@ export async function whoAmI(id) {
       const r = await fetch("https://www.linkedin.com/voyager/api/me", { credentials: "include", headers: { "csrf-token": js, accept: "application/vnd.linkedin.normalized+json+2.1", "x-restli-protocol-version": "2.0.0" } });
       const j = await r.json().catch(() => null);
       const p = findObj(j, (o) => o && typeof o === "object" && o.firstName && o.publicIdentifier);
-      return p ? { name: (p.firstName + " " + (p.lastName || "")).trim(), handle: p.publicIdentifier } : null;
+      if (!p) return null;
+      return { name: (p.firstName + " " + (p.lastName || "")).trim(), handle: p.publicIdentifier, extra: await linkedinCounts(p.publicIdentifier) };
     }
   } catch (e) { console.warn("[Chime In] whoAmI", id, e && e.message); }
   return null;
@@ -306,6 +307,16 @@ async function igCounts(username) {
     const html = await (await fetch("https://www.instagram.com/" + encodeURIComponent(username) + "/", { credentials: "include" })).text();
     const m = html.match(/([\d.,]+[KMkm]?)\s+Followers,\s+([\d.,]+[KMkm]?)\s+Following/i);
     return m ? `${m[1]} followers ${m[2]} following` : "";
+  } catch { return ""; }
+}
+
+// Followers and connections from the profile page's own text ("1,430 followers", "500+ connections"). Tested live.
+async function linkedinCounts(publicId) {
+  try {
+    const html = await (await fetch("https://www.linkedin.com/in/" + encodeURIComponent(publicId) + "/", { credentials: "include" })).text();
+    const f = html.match(/([\d.,]+[KMkm]?)\s*followers/i);
+    const c = html.match(/(\d[\d,]*\+?)\s*connections/i);
+    return [f ? f[1] + " followers" : "", c ? c[1] + " connections" : ""].filter(Boolean).join(" · ");
   } catch { return ""; }
 }
 

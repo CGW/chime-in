@@ -30,3 +30,29 @@ database_id = "a2663be8-1258-4c5a-863c-61bf03281e21"
 [vars]
 SG_SUPABASE_URL = "https://gnnvigetjmgbmyqadvzs.supabase.co"
 SG_SUPABASE_ANON = "sb_publishable_5zA2dvQX0S3KWwKUCFESCw_JQLu1CGk"
+
+# ---------- BETA: the extension-based Chime In, for testing alongside the live connector ----------
+# Deploy with: npx wrangler deploy --env beta   →  https://chime-in-beta.christopher-ee2.workers.dev/mcp
+# Same database as live (new tables are only added, never changed). Members never see it: invite-only
+# (owners + BETA_EMAILS). Secrets to set once per secret: npx wrangler secret put <NAME> --env beta
+#   RESEND_API_KEY (sign-in emails), SG_CHIMEIN_KEY (Skool community search)
+[env.beta]
+name = "chime-in-beta"
+workers_dev = true
+preview_urls = false
+
+[env.beta.version_metadata]
+binding = "CF_VERSION_METADATA"
+
+[[env.beta.d1_databases]]
+binding = "DB"
+database_name = "chime-in"
+database_id = "a2663be8-1258-4c5a-863c-61bf03281e21"
+
+[env.beta.vars]
+BETA = "1"
+BETA_EMAILS = ""
+OWNER_EMAILS = "christopher@dreamtechbff.com"
+MAIL_FROM = "Chime In <signin@dreamtechbff.com>"
+SG_SUPABASE_URL = "https://gnnvigetjmgbmyqadvzs.supabase.co"
+SG_SUPABASE_ANON = "sb_publishable_5zA2dvQX0S3KWwKUCFESCw_JQLu1CGk"

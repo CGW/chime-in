@@ -10,8 +10,13 @@ async function init() {
   if (!s.connected) { $("off").hidden = false; $("manage").hidden = true; return; }
   $("on").hidden = false;
   $("email").textContent = s.email;
-  $("runTime").value = s.runTime || "07:30";
-  $("runTime").addEventListener("change", (e) => send({ type: "setRunTime", runTime: e.target.value }));
+  const st = s.settings || {};
+  if (st.run_time) {
+    const days = Array.isArray(st.run_days) && st.run_days.length && st.run_days.length < 7 ? st.run_days.join(", ") : "Every day";
+    $("rhythm").textContent = `${days} at ${st.run_time}${st.timezone ? " (" + st.timezone + ")" : ""}. To change it, tell Claude.`;
+  } else {
+    $("rhythm").textContent = "Finish setting up in Claude to choose your run time.";
+  }
 
   const box = $("chs");
   const off = [];

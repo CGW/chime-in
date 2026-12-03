@@ -225,7 +225,16 @@ async function meFor(env, d, m) {
   for (const c of CHANNELS) channels[c] = { enabled: false, state: "off", groups: 0 };
   for (const r of ch) channels[r.channel] = { ...channels[r.channel], enabled: !!r.enabled, state: r.state, account: r.account || "", checked_at: r.checked_at };
   for (const r of counts) if (channels[r.channel]) channels[r.channel].groups = r.n;
-  return { email: m.email, active: !!m.active, channels };
+  // What the person set up in Claude (beta: chimein_my_setup). The extension follows it.
+  let settings = {};
+  try {
+    const row = await env.DB.prepare("SELECT json FROM member_settings WHERE member_id=?").bind(m.id).first();
+    if (row) {
+      const all = JSON.parse(row.json);
+      for (const k of ["channels", "watch", "home", "run_days", "run_time", "timezone", "caps", "dms", "max_items", "setup"]) if (k in all) settings[k] = all[k];
+    }
+  } catch (e) { settings = {}; }
+  return { email: m.email, active: !!m.active, channels, settings };
 }
 
 // Privacy policy for the extension (linked from the Chrome Web Store listing). DRAFT: Christopher to review.
@@ -243,7 +252,7 @@ function privacyPage() {
 <h3>What it never does</h3>
 <ul class="big"><li>It never reads or sends your passwords or login cookies.</li><li>It never posts, comments, likes, joins, follows or messages anyone without your approval of that exact item.</li><li>It doesn't track the other websites you visit.</li></ul>
 <h3>Keeping and deleting</h3>
-<p class="big">Your channel settings and group list are kept while you use Chime In. Removing the extension stops all reading. To delete everything we hold about you, email <b>[YOUR SUPPORT EMAIL]</b> and we'll delete it within 30 days.</p>
+<p class="big">Your channel settings and group list are kept while you use Chime In. Removing the extension stops all reading. To delete everything we hold about you, email <b>christopher@dreamtechbff.com</b> and we'll delete it within 30 days.</p>
 </div>`;
   return htmlResponse(installShell("Chime In privacy", body), "");
 }

@@ -100,6 +100,15 @@ async function disable(id) {
   return { ok: true, channel: channels[id] };
 }
 
+// Settings the member chose in Claude (run days/time, caps, watch list...). The server is the source of truth.
+async function syncSettings() {
+  try {
+    const me = await call("/ext/me");
+    await set({ settings: me.settings || {}, settingsAt: Date.now() });
+    return me.settings || {};
+  } catch (e) { return (await get("settings")).settings || {}; }
+}
+
 // Heartbeat: tell the server we're alive and re-check sign-ins (cheap: cookie reads only).
 async function heartbeat() {
   if (!(await account())) return;
@@ -110,6 +119,7 @@ async function heartbeat() {
   }
   await set({ channels });
   await report();
+  await syncSettings();
   chrome.action.setBadgeText({ text: Object.values(channels).some((c) => c.enabled && c.state !== "ready") ? "!" : "" });
   chrome.action.setBadgeBackgroundColor({ color: "#C2410C" });
 }
@@ -121,8 +131,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case "pair": return pair(msg, sender);
       case "state": {
         const a = await account();
-        const { runTime = "07:30" } = await get("runTime");
-        return { connected: !!a, email: a ? a.email : "", channels: await channelState(), runTime, version: VERSION };
+        const settings = a ? await syncSettings() : {};
+        return { connected: !!a, email: a ? a.email : "", channels: await channelState(), settings, version: VERSION };
       }
       case "check": return check(msg.id, !!msg.groups);
       case "disable": return disable(msg.id);

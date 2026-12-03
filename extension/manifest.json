@@ -1,12 +1,18 @@
 {
   "manifest_version": 3,
   "name": "Chime In",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Finds conversations worth joining in your Skool, Facebook, Instagram and LinkedIn communities, and posts the replies you approve.",
   "minimum_chrome_version": "116",
-  "permissions": ["storage", "alarms", "scripting", "cookies"],
+  "permissions": [
+    "storage",
+    "alarms",
+    "scripting",
+    "cookies"
+  ],
   "host_permissions": [
     "https://chime-in.christopher-ee2.workers.dev/*",
+    "https://chime-in-beta.christopher-ee2.workers.dev/*",
     "http://localhost:8787/*"
   ],
   "optional_host_permissions": [
@@ -17,18 +23,37 @@
     "https://www.instagram.com/*",
     "https://www.linkedin.com/*"
   ],
-  "background": { "service_worker": "background.js", "type": "module" },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
   "content_scripts": [
     {
-      "matches": ["https://chime-in.christopher-ee2.workers.dev/install*", "http://localhost:8787/install*"],
-      "js": ["bridge.js"],
+      "matches": [
+        "https://chime-in.christopher-ee2.workers.dev/install*",
+        "https://chime-in-beta.christopher-ee2.workers.dev/install*",
+        "http://localhost:8787/install*"
+      ],
+      "js": [
+        "bridge.js"
+      ],
       "run_at": "document_idle"
     }
   ],
   "action": {
     "default_title": "Chime In",
     "default_popup": "popup.html",
-    "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
   },
-  "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
 }

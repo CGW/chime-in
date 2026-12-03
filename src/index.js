@@ -1,6 +1,10 @@
 import { V4_MIGRATIONS, INSTRUCTIONS, TOOLS, ADMIN_TOOLS_V4, callToolV4, VERSION } from "./v4.js";
 import { COVER_URI, COVER_MIME, COVER_META, COVER_HTML } from "./cover.js";
 import { EXT_MIGRATIONS, EXT_ADMIN_TOOLS, handleExt, callExtAdmin } from "./ext.js";
+import { BETA_MIGRATIONS, BETA_TOOLS, BETA_INSTRUCTIONS, isBeta, betaAllowed, callBeta } from "./beta.js";
+
+// Set per request from env.BETA: the beta Worker (wrangler --env beta) serves the extension-based setup.
+let BETA_MODE = false;
 
 // Chime In — Dreamtech social listening (v0.4).
 // v0.4: the member's plan, voice, rules and drafts live in their own Claude project (SOT.md, Drafts.md, History.md),
@@ -72,7 +76,7 @@ const MIGRATIONS = [
 async function ensureSchema(db) {
   if (schemaReady) return;
   await db.batch(SCHEMA.map((q) => db.prepare(q)));
-  for (const q of MIGRATIONS.concat(V4_MIGRATIONS, EXT_MIGRATIONS)) { try { await db.prepare(q).run(); } catch {} }
+  for (const q of MIGRATIONS.concat(V4_MIGRATIONS, EXT_MIGRATIONS, BETA_MIGRATIONS)) { try { await db.prepare(q).run(); } catch {} }
   schemaReady = true;
 }
 
@@ -143,11 +147,13 @@ async function memberFromRequest(request, env) {
 // Claude / ChatGPT reloads the tool list. We record the tool list each connection loaded; when it's out of date,
 // tool results carry a notice telling them how to refresh, with what's new. Playbook and behaviour changes need nothing.
 
-const toolsFor = (m) => (m.access === "owner" ? TOOLS.concat(ADMIN_TOOLS) : TOOLS);
+const baseTools = () => (BETA_MODE ? TOOLS.concat(BETA_TOOLS) : TOOLS);
+const toolsFor = (m) => (m.access === "owner" ? baseTools().concat(ADMIN_TOOLS) : baseTools());
+const instructionsNow = () => (BETA_MODE ? BETA_INSTRUCTIONS : INSTRUCTIONS);
 const hashCache = {};
 async function toolsHash(m) {
-  const k = m.access === "owner" ? "o" : "m";
-  if (!hashCache[k]) hashCache[k] = (await sha256hex(JSON.stringify(toolsFor(m)) + "|" + INSTRUCTIONS)).slice(0, 16);
+  const k = (BETA_MODE ? "b" : "") + (m.access === "owner" ? "o" : "m");
+  if (!hashCache[k]) hashCache[k] = (await sha256hex(JSON.stringify(toolsFor(m)) + "|" + instructionsNow())).slice(0, 16);
   return hashCache[k];
 }
 
@@ -538,6 +544,10 @@ async function callTool(env, origin, m, name, a) {
   a = a || {};
   const isOwner = m.access === "owner";
   if (name.startsWith("chimein_admin_") && !isOwner) throw new Error("Not available.");
+  if (BETA_MODE) {
+    const b = await callBeta(env, origin, m, name, a);
+    if (b !== undefined) return b;
+  }
   const v4 = await callToolV4(env, origin, m, name, a);
   if (v4 !== undefined) return v4;
   const ext = await callExtAdmin(env, origin, m, name, a);
@@ -590,7 +600,7 @@ async function handleMcpMessage(env, origin, m, msg) {
         protocolVersion: (params && params.protocolVersion) || "2025-06-18",
         capabilities: { tools: { listChanged: false }, resources: {} },
         serverInfo: { name: "chime-in", title: "Chime In", version: VERSION },
-        instructions: INSTRUCTIONS,
+        instructions: instructionsNow(),
       });
     }
     if (id === undefined || id === null) return null; // notification
@@ -633,6 +643,9 @@ async function handleMcpMessage(env, origin, m, msg) {
 
 async function handleMcp(request, env, url) {
   const m = await memberFromRequest(request, env);
+  if (m && BETA_MODE && !betaAllowed(env, m)) {
+    return json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "Chime In Beta is invite-only. Use the main Chime In connector." } }, 403);
+  }
   if (!m) {
     return new Response(JSON.stringify({ error: "invalid_token", error_description: "Sign in to Chime In" }), {
       status: 401,
@@ -655,6 +668,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
+    BETA_MODE = isBeta(env);
     await ensureSchema(env.DB);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     // MCP clients POST JSON-RPC (or carry a Bearer token); a person's browser GETs the page. /app and / also accept the connector.
