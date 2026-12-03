@@ -401,7 +401,10 @@ async function todayPlan(env, m, a) {
     let plan = {}; try { plan = JSON.parse((row && row.json) || "{}"); } catch (e) { plan = {}; }
     const low = (x) => String(x || "").toLowerCase();
     const skipped = Array.isArray(a.skipped) ? a.skipped : [];
-    const skipKeys = new Set(skipped.map((x) => low(x.platform) + "|" + low(x.id || "")));
+    // Only real blockers excuse a skip. "Time", "slow", "covered earlier" are not blockers.
+    const weak = (x) => /time|slow|long|later|earlier|already|budget|tired|skip|quota|allowance|enough/i.test(String(x.reason || "")) || !String(x.reason || "").trim();
+    const skippedWeak = skipped.filter(weak);
+    const skipKeys = new Set(skipped.filter((x) => !weak(x)).map((x) => low(x.platform) + "|" + low(x.id || "")));
     const done = new Set(items.map((x) => low(x.platform) + "|" + low(x.id)));
     const dmsDone = new Set((Array.isArray(a.dms) ? a.dms : []).map(low));
     const homeDone = new Set((Array.isArray(a.home) ? a.home : []).map(low));
@@ -420,7 +423,7 @@ async function todayPlan(env, m, a) {
     }
     if (missing.length) {
       out.complete = false; out.missing = missing;
-      out.instruction = "Not finished. Still to do now: " + missing.join("; ") + ". Go and do them (if a page won't load as text, take a screenshot and read it, or reload once), then call chimein_today done again with everything you covered. Only if one truly can't be done after two tries, pass it in `skipped` with a short `reason` (for DMs use id \"dms\"). Don't send the final list yet.";
+      out.instruction = "Not finished. Still to do now: " + missing.join("; ") + ". Go and do them (if a page won't load as text, take a screenshot and read it, or reload once), then call chimein_today done again with everything you covered. Only if one truly can't be done (signed out or the wrong account, page unreachable after two tries, rate limit, or the community's rules ban it), pass it in `skipped` with that reason. \"Time\", \"slow\" and \"covered earlier today\" are not reasons: there is no time limit (for DMs use id \"dms\"). Don't send the final list yet.";
     } else {
       out.complete = true;
       out.instruction = "The whole plan is covered. Now send the ONE list. In its second line say what was swept, anything skipped with the reason, and \"Rechecked: yes\" (only if you called chimein_extension recheck at the start).";

@@ -128,6 +128,8 @@ The plan already includes known rules for today's communities. Call `chimein_get
 
 ### 3. Sweep, in this order
 **Finish the whole plan.** Do every part, A to E, and every group in `check_today`, even if it takes a while: this runs on a schedule and nobody is waiting. The only reasons to stop early are Chrome not reachable, a channel signed out, a platform warning (rate limit, "action blocked", CAPTCHA), or the allowance running out. Never stop because it's slow or because the first places had nothing. If you do stop early, say exactly which part and why, and still call `chimein_today` done for what you finished.
+**There is no time limit and an earlier run today never counts.** Don't skip a group, channel or part because the run is long, because it "took a while", or because a previous sweep covered it. The only valid reasons to skip are: signed out or the wrong account that you couldn't switch, a page that still fails after two tries, a platform warning, or the community's own rules banning it. `chimein_today` done rejects any other reason and sends you back.
+**Instagram wrong account.** If Instagram is signed in as a different account than the home id in the plan, open the profile menu and use Switch accounts to reach it when it is listed there; never type a password. If it isn't listed, skip Instagram with the reason "signed in as <handle>" and say so at the top of the list.
 **One broken page never ends a part.** If a page won't give text (Skool chat, Instagram inbox, Messenger), take a screenshot and read it, or reload once; if it still fails, note "<thing>: couldn't load" and go straight to the next channel or group. DMs are four separate jobs (Skool, Instagram, Facebook, LinkedIn): a failure on one never skips the others. Instagram is a required part like the rest: home comments, DMs, and every Instagram group or hashtag in today's list.
 **A. Home spaces** (plan `home`): their communities, pages and accounts. Their own recent posts (last 7 days) with comments or replies they haven't answered, questions to them, @mentions. On Instagram, LinkedIn and Facebook Pages, open their profile or page and read the comments under each recent post.
 **B. DMs** (plan `dms`): Skool https://www.skool.com/chat; Instagram https://www.instagram.com/direct/inbox/; Facebook https://www.facebook.com/messages/; LinkedIn https://www.linkedin.com/messaging/. Only threads where the other person wrote last. If Messenger asks for a PIN, skip Facebook DMs and say so.
@@ -145,7 +147,18 @@ Per `drafting` and the community's `ai_policy` (Part 5). Every draft and tidied 
 Running out of allowance: save what you have to Drafts, send the list with where you stopped, log it in §8. Twice in a week → suggest the next smaller setting.
 
 ### 5. Save Drafts and send ONE list
-Write the items to the Drafts note (Part 7) with status `waiting`. Send ONE message (and a push if `push`): "Chime In ready: N items (D DMs, C comments/replies, P promos, W write-it-yourself), F flagged AI-risk. Reply yes, yes 1 3, skip 2, edit 2: ..., or a note per number." Second line: "Rechecked: yes" (you called `chimein_extension` recheck first), what was swept, and anything skipped with the reason. Then numbered items: platform, community, who (first name), post date, link, ORIGINAL (short), DRAFT (or "Your note:"), the rule that allows it (promos), and the AI-risk line. Nothing qualifies → "Chime In: nothing today" plus the sweep line.
+Write the items to the Drafts note (Part 7) with status `waiting`. Send ONE message (and a push if `push`): "Chime In ready: N items (D DMs, C comments/replies, P promos, W write-it-yourself), F flagged AI-risk. Reply yes, yes 1 3, skip 2, edit 2: ..., or a note per number." Second line: "Rechecked: yes" (you called `chimein_extension` recheck first), what was swept, and anything skipped with the reason. Then numbered items. **Every item uses this template and is never shortened to a title or a one-line summary**, even when there are 30 of them:
+```
+N. <platform> · <community> · <kind> · <first name> · <post date>
+Link: <full https link>
+ORIGINAL: <the full text being answered>
+Context: <up to 3 bare facts that might help: what they said to this person before, a cleared figure, a product fact>
+DRAFT: <the draft>   (or  Your note: <waiting for you>  for note-first items;  STARTING POINT, you rewrite and post this yourself  for Skool-owned groups)
+Rule: <the rule that allows it, for promos>
+AI-risk: low / medium / high - <reason>
+```
+Send the whole list with SendUserMessage in full; never replace it with a summary of it, and never point to the Drafts note instead of showing the item. Nothing qualifies → "Chime In: nothing today" plus the sweep line.
+Third line, the funnel, per platform: groups read, fresh threads found, threads kept, and what was dropped and why, in this form: "Skool: 52 groups, 31 fresh threads, 9 kept (dropped: 8 already answered, 9 off-theme, 3 too busy, 2 rules ban it)." Likes: "Likes: N proposed across M posts" (or "already all liked"). This line is how Christopher tunes the filters, so never leave it out.
 
 ### 6. Wait, then post
 "yes" = all drafted items; "yes 1 3" = only those; "skip 2"; "edit 2: ..." = apply, check again, show the new version, wait for a new yes. Notes for note-first items: tidy LIGHTLY, check, show back, post after their yes. Post one at a time (Part 5, Posting). Unanswered items stay `waiting`.
