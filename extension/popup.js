@@ -50,10 +50,25 @@ async function init() {
     box.appendChild(r);
   }
 
-  $("find").addEventListener("click", async () => {
-    const r = await send({ type: "findNow" });
+  // When each channel was last read (sign-in, account name), newest first.
+  const last = Math.max(0, ...CHANNELS.map((ch) => Number((s.channels[ch.id] || {}).checked) || 0));
+  if (last) {
+    const mins = Math.round((Date.now() - last) / 60000);
+    const hrs = Math.round(mins / 60);
+    const ago = mins < 2 ? "just now" : mins < 60 ? mins + " minutes ago" : hrs < 48 ? hrs + (hrs === 1 ? " hour ago" : " hours ago") : Math.round(mins / 1440) + " days ago";
+    $("checked").textContent = "Channels last checked " + ago + ".";
+    $("checked").hidden = false;
+  }
+
+  // Re-read sign-in and account name on every channel that is switched on, then show the fresh result.
+  $("recheck").addEventListener("click", async () => {
+    const on = CHANNELS.filter((ch) => (s.channels[ch.id] || {}).enabled);
+    if (!on.length) { chrome.tabs.create({ url: chrome.runtime.getURL("welcome.html") }); return; }
+    $("recheck").disabled = true;
     $("msg").hidden = false;
-    $("msg").textContent = (r && r.message) || "Started.";
+    $("msg").textContent = "Checking your channels…";
+    for (const ch of on) { try { await send({ type: "check", id: ch.id }); } catch (e) { /* the row shows the result */ } }
+    location.reload();
   });
 }
 init();

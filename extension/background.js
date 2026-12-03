@@ -153,7 +153,6 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case "disable": return disable(msg.id);
       case "openSetup": if (sender && sender.tab) chrome.tabs.update(sender.tab.id, { url: chrome.runtime.getURL("welcome.html") }); return { ok: true };
       case "setRunTime": await set({ runTime: String(msg.runTime || "07:30").slice(0, 5) }); return { ok: true };
-      case "findNow": return { ok: false, message: "Coming soon: Chime In will find posts worth a reply here. Your channels are connected and ready." };
       default: return { ok: false, message: "unknown" };
     }
   })().then(reply, (e) => reply({ ok: false, message: e.message || String(e) }));

@@ -164,7 +164,7 @@ async function installPage(request, env, url) {
 <div class="steps"><span class="done">✓ 1. Sign in</span><span class="on">2. Install</span><span>3. Choose Channels</span><span>4. Add to Claude</span><span>5. Set up Chime In</span></div>
 <main id="ci-install" data-token="${esc(tok)}" data-api="${esc(url.origin)}">
 <section class="lead"><div class="eye">Step 2 of 5</div><h1>Add Chime In to your browser</h1>
-<p class="big">A small extension finds posts worth replying to and sends the replies you approve. It works in your own browser, with your own logins. Nothing posts without your OK.</p>
+<p class="big">A small extension that reads your groups and, soon, finds posts worth replying to and sends the replies you approve. It works in your own browser, with your own logins. Nothing posts without your OK.</p>
 ${addBtn}
 <p class="ok" id="ci-wait" hidden>Extension found. Connecting…</p>
 <p class="m">Works in Chrome, Edge, Brave and Arc on a computer.</p></section>
@@ -257,16 +257,22 @@ function privacyPage() {
 <h3>What the Chime In browser extension reads</h3>
 <p class="big">Only on the sites you switch on (Skool, Facebook, Instagram, LinkedIn), and only while you're signed in to them in your own browser:</p>
 <ul class="big"><li>whether you're signed in (by checking that the site's login cookie exists);</li>
-<li>your account name or @handle on that site, and on Instagram your follower and following counts, so you can see which account Chime In is using;</li>
+<li>your account name or @handle on that site, and on Instagram and LinkedIn your follower, following and connection counts, so you can see which account Chime In is using;</li>
 <li>the list of communities and groups you're in (name, link, member count).</li></ul>
 <h3>How often it runs</h3>
-<p class="big">Every 6 hours it re-checks that you're still signed in to the channels you switched on. Every minute it asks Chime In whether you've requested a fresh check from Claude; that request contains only a random device token, no personal content.</p>
+<p class="big">Every 6 hours it re-checks that you're still signed in to the channels you switched on. Every minute it asks Chime In whether a fresh check has been requested from Claude; that request contains only a random device token, no personal content. It reads your account names and group lists again only when a check is asked for: by you in the extension, or by Claude during your Chime In setup and daily run.</p>
 <h3>What it sends, and to whom</h3>
-<p class="big">Only to Dreamtech's Chime In service (chime-in.christopher-ee2.workers.dev): which channels you switched on, whether you're signed in, the account name above, and your community and group list. It is linked to the email address you use for Chime In. It is never sold, never used for advertising, and never shared with anyone else.</p>
+<p class="big">Only to Dreamtech's Chime In service (chime-in.christopher-ee2.workers.dev, or chime-in-beta.christopher-ee2.workers.dev for early-access members): which channels you switched on, whether you're signed in, the account name and counts above, your community and group list, the extension's version and the name of your browser (for example Chrome). It is linked to the email address you use for Chime In.</p>
+<p class="big">It is never sold, never used for advertising, and never shared with anyone else. The only other companies that handle it are the ones that run the service for us: Cloudflare (hosting and database) and Resend (which delivers our sign-in and welcome emails, so it handles your email address).</p>
+<h3>What it's used for</h3>
+<p class="big">Only to run Chime In for you: to show which account is connected on each channel, to let you choose which communities Chime In listens in, and to tell you when a channel needs you to sign in again. Nobody at Dreamtech looks at an individual member's information unless that member asks us for help, or we need to for security or to meet a legal duty.</p>
+<p class="big">Chime In's use of the information it receives follows the Chrome Web Store User Data Policy, including the Limited Use requirements.</p>
+<h3>What else Chime In keeps</h3>
+<p class="big">Separately from the extension, the settings and notes you create with Claude while using Chime In (your business details, voice notes, drafts and history) are stored on the same service, so your daily run can use them.</p>
 <h3>What it never does</h3>
-<ul class="big"><li>It never reads your passwords, and it never sends your login cookies to Dreamtech or anyone else. To read your own account details from a site you switched on, the extension uses that site's session values (for example a security token) inside your browser, in requests made only to that same site.</li><li>It never posts, comments, likes, joins, follows or messages anyone without your approval of that exact item.</li><li>It doesn't track the other websites you visit.</li></ul>
+<ul class="big"><li>It never reads your passwords, and it never sends your login cookies to Dreamtech or anyone else. To read your own account details from a site you switched on, the extension uses that site's session values (for example a security token) inside your browser, in requests made only to that same site.</li><li>This version of the extension doesn't post, comment, like, join, follow or message anyone. When posting is added, nothing will go out without your approval of that exact item.</li><li>It doesn't track the other websites you visit.</li></ul>
 <h3>Keeping and deleting</h3>
-<p class="big">Your channel settings and group list are kept while you use Chime In. Removing the extension stops all reading. To delete everything we hold about you, email <b>christopher@dreamtechbff.com</b> and we'll delete it within 30 days.</p>
+<p class="big">Your channel settings and group list are kept while you use Chime In. Switching a channel off stops reading on that site, and removing the extension stops all reading. To delete everything we hold about you, email <b>christopher@dreamtechbff.com</b> and we'll delete it within 30 days.</p>
 </div>`;
   return htmlResponse(installShell("Chime In privacy", body), "");
 }

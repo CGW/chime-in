@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Chime In",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Connects your Skool, Facebook, Instagram and LinkedIn accounts to Chime In, so it can find conversations worth joining for you.",
   "minimum_chrome_version": "116",
   "permissions": [
