@@ -93,6 +93,7 @@ const SETTING_KEYS = {
   promotion: "string",       // free text: what and how often
   push: "boolean",
   setup: "string",           // "step N done" | "complete"
+  known_groups: "object",    // { platform: [ids] } groups already seen/offered, so only newly joined ones are suggested
   own_names: "array",        // their business, community, product and website names (for the rules check)
 };
 
@@ -409,6 +410,14 @@ async function todayPlan(env, m, a) {
     for (const p of plan.dms || []) if (!dmsDone.has(low(p)) && !skipKeys.has(low(p) + "|dms")) missing.push("DMs on " + p);
     for (const h of plan.home || []) if (!homeDone.has(low(h.platform)) && !homeDone.has(low(h.platform) + ":" + low(h.id)) && !skipKeys.has(low(h.platform) + "|" + low(h.id))) missing.push("home " + h.platform + " " + (h.name || h.id));
     const out = { ok: true, recorded: items.length, skipped: skipped.length };
+    if (Array.isArray(plan.new_groups) && plan.new_groups.length) {
+      try {
+        const cur = (await getSettings(env, m.id)).settings;
+        const kg = { ...(cur.known_groups || {}) };
+        for (const g of plan.new_groups) kg[g.platform] = Array.from(new Set((kg[g.platform] || []).concat([g.id])));
+        await db.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(m.id, JSON.stringify({ ...cur, known_groups: kg }), now()).run();
+      } catch (e) { /* best effort */ }
+    }
     if (missing.length) {
       out.complete = false; out.missing = missing;
       out.instruction = "Not finished. Still to do now: " + missing.join("; ") + ". Go and do them (if a page won't load as text, take a screenshot and read it, or reload once), then call chimein_today done again with everything you covered. Only if one truly can't be done after two tries, pass it in `skipped` with a short `reason` (for DMs use id \"dms\"). Don't send the final list yet.";
@@ -467,14 +476,37 @@ async function todayPlan(env, m, a) {
   const lists = Object.values(byP);
   for (let i = 0; order.length < pool.length; i++) for (const l of lists) if (l[i]) order.push(l[i]);
   const per = Math.max(1, Number(st.groups_per_run) || 5);
+  // Skool is read from its own data feed (cheap, no clicking), so it gets its own, larger share instead of
+  // being squeezed into the same few slots as Facebook, Instagram and LinkedIn.
+  const skoolPer = Math.max(0, st.skool_per_run === 0 ? 0 : Number(st.skool_per_run) || 60);
+  const skoolOrder = order.filter((x) => x.platform === "skool");
+  const otherOrder = order.filter((x) => x.platform !== "skool");
   const candidates = [];
-  for (const x of order.slice(0, per * 2)) candidates.push(await withRules(x.platform, x.id));
-  candidates.sort((x, y) => Number(y.promo_today) - Number(x.promo_today)); // promo days first
-  const check_today = candidates.slice(0, per);
+  for (const x of skoolOrder.slice(0, skoolPer * 2)) candidates.push(await withRules(x.platform, x.id));
+  const skoolPicked = candidates.slice().sort((x, y) => Number(y.promo_today) - Number(x.promo_today)).slice(0, skoolPer);
+  const otherC = [];
+  for (const x of otherOrder.slice(0, per * 2)) otherC.push(await withRules(x.platform, x.id));
+  otherC.sort((x, y) => Number(y.promo_today) - Number(x.promo_today)); // promo days first
+  const check_today = skoolPicked.concat(otherC.slice(0, per));
+
+  // Groups they joined since last time: in their imported list, not watched, not their own, not offered before.
+  // First time: everything currently joined becomes the baseline silently (nothing is offered).
+  let new_groups = [];
+  const kgIn = st.known_groups && typeof st.known_groups === "object" ? st.known_groups : null;
+  const watchedSet = new Set(); for (const [p, ids] of Object.entries(st.watch || {})) for (const id of ids || []) watchedSet.add(p + "|" + id);
+  for (const [p, ids] of Object.entries(st.home || {})) for (const id of ids || []) watchedSet.add(p + "|" + id);
+  const joined = groups.filter((g) => wanted.includes(g.channel)).map((g) => ({ platform: g.channel, id: g.group_id, name: g.name, url: g.url, members: g.members }));
+  if (!kgIn) {
+    const base = {}; for (const g of joined) (base[g.platform] = base[g.platform] || []).push(g.id);
+    try { await db.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(m.id, JSON.stringify({ ...st, known_groups: base }), now()).run(); } catch (e) { /* best effort */ }
+  } else {
+    const known = new Set(); for (const [p, ids] of Object.entries(kgIn)) for (const id of ids || []) known.add(p + "|" + id);
+    new_groups = joined.filter((g) => !watchedSet.has(g.platform + "|" + g.id) && !known.has(g.platform + "|" + g.id)).slice(0, 15);
+  }
 
   const dmsList = Object.entries(st.dms || {}).filter(([p, on]) => on && active.includes(p)).map(([p]) => p);
   try {
-    await db.prepare("INSERT INTO sweep_plans (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(m.id, JSON.stringify({ date: today, groups: check_today.map((g) => ({ platform: g.platform, id: g.id, name: g.name })), dms: dmsList, home: home.map((h) => ({ platform: h.platform, id: h.id, name: h.name })) }), now()).run();
+    await db.prepare("INSERT INTO sweep_plans (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(m.id, JSON.stringify({ date: today, new_groups: new_groups.map((g) => ({ platform: g.platform, id: g.id })), groups: check_today.map((g) => ({ platform: g.platform, id: g.id, name: g.name })), dms: dmsList, home: home.map((h) => ({ platform: h.platform, id: h.id, name: h.name })) }), now()).run();
   } catch (e) { /* plan memory is best effort */ }
 
   return {
@@ -485,6 +517,7 @@ async function todayPlan(env, m, a) {
     home,
     dms: dmsList,
     check_today,
+    new_groups,
     rotation: { watched: pool.length, per_run: per, every_group_within_days: Math.max(1, Math.ceil(pool.length / per)) },
     threads_per_group: Number(st.threads_per_group) || 1,
     max_items: Number(st.max_items) || 15,
