@@ -24,7 +24,7 @@ async function init() {
     r.innerHTML = `<span class="dot ${ready ? "ready" : "warn"}"></span><img width="16" height="16" alt=""><span style="font-weight:600;flex-grow:1"></span><span style="color:#6B645B;text-align:right"></span>`;
     r.children[1].src = ch.icon;
     r.children[1].addEventListener("error", () => { r.children[1].hidden = true; });
-    r.children[2].textContent = ch.label + (c.account ? " · " + c.account.split(" (")[0] : "");
+    r.children[2].textContent = ch.label + (c.account ? " · " + c.account : "");
     r.children[3].textContent = !ready ? "sign in again" : ch.groupWord ? `${c.groups || 0} ${ch.groupWord}` : "ready";
     box.appendChild(r);
   }

@@ -3,7 +3,7 @@
 // imports the groups you're in, and reports to the Chime In server. It decides nothing.
 
 import { APIS, VERSION, HEARTBEAT_MINUTES } from "./config.js";
-import { CHANNELS, byId, checkSignIn, importGroups, whoAmI } from "./channels.js";
+import { CHANNELS, byId, checkSignIn, importGroups, whoAmI, accountLabel } from "./channels.js";
 
 const get = (k) => chrome.storage.local.get(k);
 const set = (o) => chrome.storage.local.set(o);
@@ -73,13 +73,14 @@ async function check(id, withGroups) {
   const c = { ...channels[id], enabled: state !== "no_permission", state, checked: Date.now(), error: "" };
   let groups;
   if (state === "ready") {
-    const who = await whoAmI(id);
-    c.account = who ? (who.name + (who.handle && who.handle !== who.name ? " (" + who.handle + ")" : "")) : "";
+    c.account = accountLabel(ch, await whoAmI(id));
   } else c.account = "";
   if (state === "ready" && withGroups && ch.groupWord) {
     try {
-      groups = await importGroups(id);
+      const res = await importGroups(id);
+      groups = res.groups || [];
       c.groups = groups.length;
+      if (!c.account && res.account) c.account = accountLabel(ch, res.account);
     } catch (e) {
       c.error = "Couldn't read your " + ch.groupWord + " list (" + (e.message || e) + "). You can add them in Claude instead.";
       console.warn("[Chime In]", c.error);
