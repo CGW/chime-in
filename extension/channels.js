@@ -26,6 +26,7 @@ export const CHANNELS = [
     cookies: [{ url: "https://www.instagram.com", name: "sessionid" }],
     signIn: "https://www.instagram.com/accounts/login/",
     icon: "https://www.instagram.com/favicon.ico",
+    showAs: "handle",
     switchUrl: "https://www.instagram.com/",
   },
   {
@@ -151,9 +152,10 @@ function findKey(obj, key, depth = 0) {
 // Facebook: no data to fetch, so we open "Your groups" in a background tab for a few seconds,
 // read the group links, and close it.
 async function facebookGroups() {
-  const list = await harvestInTab("https://www.facebook.com/groups/joins/?nav_source=tab", harvestFacebookGroups);
+  const res = await harvestInTab("https://www.facebook.com/groups/joins/?nav_source=tab", harvestFacebookGroups);
+  const list = (res && res.groups) || [];
   if (!list.length) throw new Error("facebook: no groups found on the page");
-  return list;
+  return { groups: list, account: res.me ? { name: res.me, handle: "" } : null };
 }
 
 function waitForLoad(tabId, ms) {
@@ -184,14 +186,21 @@ async function harvestFacebookGroups() {
     window.scrollTo(0, document.body.scrollHeight);
     await new Promise((r) => setTimeout(r, 1200));
   }
-  return Array.from(seen.values());
+  let me = "";
+  const html = document.documentElement.innerHTML;
+  const m = html.match(/"NAME":"((?:[^"\\]|\\.)+)","SHORT_NAME"/) || html.match(/"USER_ID":"\d+","NAME":"((?:[^"\\]|\\.)+)"/);
+  if (m) { try { me = JSON.parse('"' + m[1] + '"'); } catch { me = m[1]; } }
+  if (!me) { const el = document.querySelector('[aria-label="Your profile"] image, [aria-label="Your profile"] img'); me = el ? (el.getAttribute("alt") || "") : ""; }
+  return { groups: Array.from(seen.values()), me };
 }
 
+// Always returns { groups, account } (account may be null).
 export async function importGroups(id) {
-  if (id === "skool") return skoolGroups();
+  if (id === "skool") return { groups: await skoolGroups(), account: null };
   if (id === "facebook") return facebookGroups();
-  return null; // Instagram and LinkedIn: no group list
+  return { groups: null, account: null }; // Instagram and LinkedIn: no group list
 }
+
 
 // ---------- which account is signed in ----------
 // Returns { name, handle } or null. Read only; never changes anything on the site.
@@ -216,9 +225,16 @@ export async function whoAmI(id) {
       return m ? { name: unescapeJson(m[1]), handle: "" } : null;
     }
     if (id === "instagram") {
+      const csrf = await cookieVal("https://www.instagram.com", "csrftoken");
+      try {
+        const r0 = await fetch("https://www.instagram.com/api/v1/accounts/edit/web_form_data/", { credentials: "include", headers: { "x-ig-app-id": "936619743392459", "x-csrftoken": csrf, "x-requested-with": "XMLHttpRequest" } });
+        const j0 = await r0.json().catch(() => null);
+        const f = j0 && j0.form_data;
+        if (f && f.username) return { name: f.first_name || f.username, handle: "@" + f.username };
+      } catch (e) {}
       const uid = await cookieVal("https://www.instagram.com", "ds_user_id");
       if (!uid) return null;
-      const r = await fetch("https://www.instagram.com/api/v1/users/" + uid + "/info/", { credentials: "include", headers: { "x-ig-app-id": "936619743392459" } });
+      const r = await fetch("https://www.instagram.com/api/v1/users/" + uid + "/info/", { credentials: "include", headers: { "x-ig-app-id": "936619743392459", "x-csrftoken": csrf } });
       const j = await r.json().catch(() => null);
       const u = j && j.user;
       return u ? { name: u.full_name || u.username, handle: u.username ? "@" + u.username : "" } : null;
@@ -243,4 +259,11 @@ function findObj(obj, test, depth = 0) {
     if (f) return f;
   }
   return null;
+}
+
+// How a channel's account reads in the UI: "Christopher Grant Ward" or "@handle" (Instagram).
+export function accountLabel(ch, who) {
+  if (!who) return "";
+  if (ch.showAs === "handle" && who.handle) return who.handle;
+  return who.name || who.handle || "";
 }
