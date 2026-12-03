@@ -143,7 +143,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case "state": {
         const a = await account();
         const settings = a ? await syncSettings() : {};
-        return { connected: !!a, email: a ? a.email : "", channels: await channelState(), settings, version: VERSION };
+        return { connected: !!a, email: a ? a.email : "", api: a ? a.api : "", channels: await channelState(), settings, version: VERSION };
       }
       case "check": return check(msg.id, !!msg.groups);
       case "disable": return disable(msg.id);

@@ -138,7 +138,7 @@ export const BETA_TOOLS = [
   },
   {
     name: "chimein_extension",
-    description: "The Chime In browser extension for this person. action 'link': a one-time install link (30 minutes) to give them as a clickable link. 'status': connected browsers, each channel's state (ready / signed_out / off) and which account it uses, and how many groups were imported per channel. 'groups': the communities and groups the extension imported (filter by platform and/or query; paged with offset; ids are what chimein_my_setup watch/home use).",
+    description: "The Chime In browser extension for this person. action 'link': their setup page address (never expires; they sign in with their email the first time) to give them as a clickable link. 'status': connected browsers, each channel's state (ready / signed_out / off) and which account it uses, and how many groups were imported per channel. 'groups': the communities and groups the extension imported (filter by platform and/or query; paged with offset; ids are what chimein_my_setup watch/home use).",
     inputSchema: { type: "object", required: ["action"], properties: { action: { type: "string", enum: ["link", "status", "groups"] }, platform: { type: "string", enum: ["skool", "facebook", "instagram", "linkedin"] }, query: { type: "string" }, offset: { type: "integer" }, limit: { type: "integer" } } },
   },
 ];
@@ -256,8 +256,8 @@ export async function callBeta(env, origin, m, name, a) {
 
     case "chimein_extension": {
       if (a.action === "link") {
-        const link = await makeInstallLink(env, origin, m.id, false);
-        return { install_url: link, expires_in_minutes: 30, one_use: true, show_as: "[Set up the extension and channels](" + link + ")", tell_them: "Click it on your computer, in Chrome (or Edge, Brave or Arc). The page walks you through it: add the extension, connect it, then switch on your channels." };
+        const link = origin + "/setup";
+        return { install_url: link, never_expires: true, show_as: "[Set up the extension and channels](" + link + ")", tell_them: "Click it on your computer, in Chrome (or Edge, Brave or Arc). The page walks you through it: add the extension, connect it, then switch on your channels." };
       }
       if (a.action === "status") return await extStatus(env, m);
       if (a.action === "groups") {

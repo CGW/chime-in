@@ -1,6 +1,6 @@
 import { V4_MIGRATIONS, INSTRUCTIONS, TOOLS, ADMIN_TOOLS_V4, callToolV4, VERSION } from "./v4.js";
 import { COVER_URI, COVER_MIME, COVER_META, COVER_HTML } from "./cover.js";
-import { EXT_MIGRATIONS, EXT_ADMIN_TOOLS, handleExt, callExtAdmin } from "./ext.js";
+import { EXT_MIGRATIONS, EXT_ADMIN_TOOLS, handleExt, callExtAdmin, makeInstallLink } from "./ext.js";
 import { BETA_MIGRATIONS, BETA_TOOLS, BETA_INSTRUCTIONS, isBeta, betaAllowed, callBeta } from "./beta.js";
 
 // Set per request from env.BETA: the beta Worker (wrangler --env beta) serves the extension-based setup.
@@ -287,14 +287,15 @@ async function handleWelcome(request, env, url) {
     if (m && !m.active) m = null;
   }
   if (!m) return page("Chime In", `<h1>We couldn't find that purchase yet.</h1><p>If you just paid, wait a few seconds and reload this page. ${esc(env.SUPPORT || "")}</p>`);
+  if (BETA_MODE) return startSetupSession(env, m.id, url.origin);
   return page("You're in", `<h1>You're in.</h1>${connectSteps(url.origin, m.email)}`);
 }
 
 // The extension-based setup (beta): connector, sign in, then "Set up Chime In" in any chat.
 const setupSteps = (origin, email) => [
-  `In Claude, open Settings → Connectors and choose Add custom connector. Name: Chime In. URL: ${connectorUrl(origin)}`,
-  `Click Connect and sign in with ${email}. We'll email you a code.`,
-  `Open a new chat in Claude (Sonnet is fine) and say: Set up Chime In. Claude walks you through the rest, including a link that adds the Chime In extension to Chrome. Do this on a computer with Chrome.`,
+  `Open your setup page in Chrome on your computer: ${origin}/setup. Sign in with ${email} (we'll email you a code).`,
+  `The page walks you through the rest: add the Chime In extension, choose your channels (Skool, Facebook, Instagram, LinkedIn), then add Chime In to Claude.`,
+  `Last step: open a new chat in Claude and say: Set up Chime In.`,
 ];
 
 const connectSteps = (origin, email) => BETA_MODE
@@ -317,9 +318,9 @@ async function sendWelcomeEmail(env, origin, to) {
     body: JSON.stringify({
       from: env.MAIL_FROM || "Chime In <onboarding@resend.dev>",
       to: [to],
-      subject: "You're in: set up Chime In in 3 steps",
+      subject: "You're in: start your Chime In setup",
       text: `Welcome to Chime In.\n\n${steps.map((x, i) => `${i + 1}. ${x}`).join("\n\n")}\n\nQuestions? Reply to christopher@dreamtechbff.com.\n\nChime In by Dreamtech`,
-      html: `<p>Welcome to Chime In.</p><ol>${steps.map((x) => `<li style="margin-bottom:10px">${esc(x).replace(/Set up Chime In/, "<b>Set up Chime In</b>")}</li>`).join("")}</ol><p>Questions? Write to christopher@dreamtechbff.com.</p><p style="color:#888">Chime In by Dreamtech</p>`,
+      html: `<p>Welcome to Chime In.</p><p><a href="${origin}/setup" style="display:inline-block;background:#C2410C;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:600">Start your Chime In setup</a></p><ol>${steps.map((x) => `<li style="margin-bottom:10px">${esc(x).replace(esc(origin + "/setup"), `<a href="${origin}/setup">${esc(origin + "/setup")}</a>`).replace(/Set up Chime In/, "<b>Set up Chime In</b>")}</li>`).join("")}</ol><p>Questions? Write to christopher@dreamtechbff.com.</p><p style="color:#888">Chime In by Dreamtech</p>`,
     }),
   });
   return r.ok;
@@ -424,7 +425,7 @@ async function getPending(env, pid) {
   return { ...p, params: j(p.params, {}) };
 }
 
-const emailForm = (pid, msg, email, web) => `<h1>${web ? "Open your Chime In page" : "Sign in to Chime In"}</h1>
+const emailForm = (pid, msg, email, web) => `<h1>${web ? "Set up Chime In" : "Sign in to Chime In"}</h1>
 <p>Use the email you signed up with (the one on your Stripe receipt). We'll email you a 6-digit code.</p>
 ${msg ? `<p class="err">${msg}</p>` : ""}
 <form method="POST" action="/oauth/email"><input type="hidden" name="pid" value="${esc(pid)}">
@@ -489,14 +490,14 @@ async function oauthEmail(request, env) {
   }
   const app = p.params.client_name || (() => { try { return new URL(p.params.redirect_uri).host; } catch { return "Claude"; } })();
   const what = web
-    ? `Entering the code signs you in to your Chime In page on this browser for 30 days.`
+    ? `Entering the code opens your Chime In setup page. This browser stays signed in, so the same link works next time.`
     : `Entering the code connects Chime In to <b>${esc(app)}</b> as ${esc(email)}. You can disconnect it any time in Claude's settings.`;
   return page("Check your email", `<h1>Check your email</h1>
 <p>We sent a 6-digit code to <b>${esc(email)}</b>.</p>${devNote}
 <form method="POST" action="/oauth/verify"><input type="hidden" name="pid" value="${esc(p.id)}">
 <label for="c">Code</label><input id="c" class="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required autofocus>
 <p class="m">${what}</p>
-<button type="submit">${web ? "Open my page" : "Approve and connect"}</button></form>`);
+<button type="submit">${web ? "Continue" : "Approve and connect"}</button></form>`);
 }
 
 // Step 3: right code → one-time authorization code back to Claude (or, for the page, a browser session).
@@ -511,12 +512,13 @@ async function oauthVerify(request, env) {
     await env.DB.prepare("UPDATE oauth_pending SET attempts=attempts+1 WHERE id=?").bind(p.id).run();
     return page("Check your email", `<h1>That code didn't match</h1><p>Check the latest email from Chime In and try again.</p>
 <form method="POST" action="/oauth/verify"><input type="hidden" name="pid" value="${esc(p.id)}"><label for="c">Code</label>
-<input id="c" class="code" name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required autofocus><button type="submit">${web ? "Open my page" : "Approve and connect"}</button></form>`, 400);
+<input id="c" class="code" name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required autofocus><button type="submit">${web ? "Continue" : "Approve and connect"}</button></form>`, 400);
   }
   const m = await env.DB.prepare("SELECT * FROM members WHERE email=? AND active=1 ORDER BY created LIMIT 1").bind(p.email).first();
   if (!m) return page("Chime In", "<h1>No active account</h1><p>This email's Chime In access is off.</p>", 403);
   if (web) {
     await env.DB.prepare("DELETE FROM oauth_pending WHERE id=?").bind(p.id).run();
+    if (p.params.setup) return startSetupSession(env, m.id, new URL(request.url).origin);
     return startWebSession(env, m.id);
   }
   const authCode = "ac_" + rand(32);
@@ -553,6 +555,33 @@ async function oauthToken(request, env) {
 const cors = { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "authorization, content-type, mcp-protocol-version, mcp-session-id" };
 const withCors = (res) => { const h = new Headers(res.headers); for (const [k, v] of Object.entries(cors)) h.set(k, v); return new Response(res.body, { status: res.status, headers: h }); };
 
+
+// ---------- /setup: one permanent address for the extension setup ----------
+// Signed in (cookie) → straight to this member's install page with a fresh pairing code.
+// Not signed in → email-code sign-in, then a 1-year cookie on this browser.
+const SETUP_COOKIE = "ci_setup";
+const SETUP_TTL = 365 * 24 * 3600 * 1000;
+async function setupMember(request, env) {
+  const c = s(request.headers.get("cookie")).split(/;\s*/).find((x) => x.startsWith(SETUP_COOKIE + "="));
+  const tok = c ? c.slice(SETUP_COOKIE.length + 1) : "";
+  if (!/^ws_[a-z0-9]{32}$/.test(tok)) return null;
+  const row = await env.DB.prepare("SELECT * FROM web_sessions WHERE hash=? AND kind='setup'").bind(await sha256hex(tok)).first();
+  if (!row || row.expires < Date.now()) return null;
+  const m = await env.DB.prepare("SELECT * FROM members WHERE id=? AND active=1").bind(row.member_id).first();
+  return m || null;
+}
+async function handleSetup(request, env, url) {
+  const m = await setupMember(request, env);
+  if (m) return Response.redirect(await makeInstallLink(env, url.origin, m.id, false), 302);
+  const pid = "p_" + rand(24);
+  await env.DB.prepare("INSERT INTO oauth_pending (id,params,expires) VALUES (?,?,?)").bind(pid, JSON.stringify({ web: true, setup: true }), Date.now() + 30 * 60 * 1000).run();
+  return page("Set up Chime In", emailForm(pid, "", "", true));
+}
+async function startSetupSession(env, memberId, origin) {
+  const tok = "ws_" + rand(32);
+  await env.DB.prepare("INSERT INTO web_sessions (hash,member_id,kind,expires,created) VALUES (?,?,?,?,?)").bind(await sha256hex(tok), memberId, "setup", Date.now() + SETUP_TTL, now()).run();
+  return new Response(null, { status: 302, headers: { location: origin + "/setup", "set-cookie": `${SETUP_COOKIE}=${tok}; Path=/; Max-Age=${SETUP_TTL / 1000}; HttpOnly; Secure; SameSite=Lax`, "cache-control": "no-store" } });
+}
 
 // The member page (/app) was retired in v0.4. A sign-in that started from an old page link lands here.
 async function startWebSession() {
@@ -720,6 +749,7 @@ export default {
     if (path === "/oauth/verify" && request.method === "POST") return oauthVerify(request, env);
     if (path === "/stripe" && request.method === "POST") return handleStripe(request, env);
     if (path === "/welcome") return handleWelcome(request, env, url);
+    if (path === "/setup" && request.method === "GET") return handleSetup(request, env, url);
     if (path === "/install" || path === "/privacy" || path.startsWith("/ext/")) { const r = await handleExt(request, env, url, path); if (r) return path.startsWith("/ext/") ? withCors(r) : r; }
     if (path === "/" || path === "/buy") return env.BUY_URL ? Response.redirect(env.BUY_URL, 302) : new Response("Chime In by Dreamtech", { status: 200 });
     return new Response("Not found", { status: 404 });

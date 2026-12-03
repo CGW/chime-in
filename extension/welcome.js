@@ -141,6 +141,10 @@ function showDone() {
     box.appendChild(p);
   }
   $("channels").hidden = true;
+  const api = (state && state.api) || "https://chime-in.christopher-ee2.workers.dev";
+  $("mcpUrl").textContent = api + "/mcp";
+  $("mcpEmail").textContent = (state && state.email) || "your Chime In email";
+  $("copyUrl").onclick = () => navigator.clipboard.writeText(api + "/mcp").then(() => { $("copyUrl").textContent = "Copied"; setTimeout(() => { $("copyUrl").textContent = "Copy"; }, 1500); });
   $("done").hidden = false;
   window.scrollTo(0, 0);
 }

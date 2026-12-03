@@ -141,7 +141,7 @@ async function installPage(request, env, url) {
   const tok = url.searchParams.get("t") || "";
   const row = await linkRow(env, tok);
   if (!row) {
-    return htmlResponse(installShell("Link expired", `${header("")}<div class="card" id="ci-expired"><h1 style="font-size:34px">This link has expired</h1><p class="big">Install links work once, for 30 minutes. Go back to your Chime In chat in Claude and say <b>give me my extension link</b>.</p></div>`), "", 410);
+    return htmlResponse(installShell("Link expired", `${header("")}<div class="card" id="ci-expired"><h1 style="font-size:34px">Let&#39;s pick up where you left off</h1><p class="big">This page needs a refresh.</p><p><a class="btn" href="/setup">Continue setup</a></p></div>`), "", 410);
   }
   const m = await env.DB.prepare("SELECT email FROM members WHERE id=?").bind(row.member_id).first();
   const email = m ? m.email : "";
@@ -151,7 +151,7 @@ async function installPage(request, env, url) {
     return htmlResponse(installShell("Open this on your computer", `${header(email)}<div class="card">
 <h1 style="font-size:34px">Open this on your computer</h1>
 <p class="big">The Chime In extension runs in Chrome, Edge, Brave or Arc on a computer. It can't be added ${where}.</p>
-<p class="m">Copy this link and open it on your computer (it works for 30 minutes):</p><p><code>${esc(url.origin + "/install?t=" + tok)}</code></p></div>`), "");
+<p class="m">On your computer, open this address in Chrome:</p><p><code>${esc(url.origin + "/setup")}</code></p></div>`), "");
   }
   const nonce = rand(16);
   const store = s(env.EXT_STORE_URL);
@@ -159,18 +159,18 @@ async function installPage(request, env, url) {
     ? `<div class="row" id="ci-add"><a class="btn" href="${esc(store)}" target="_blank" rel="noopener"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add to ${esc(b.name === "Edge" ? "Edge" : "Chrome")}</a><span class="m">Free · takes about a minute</span></div>`
     : `<div class="dev" id="ci-add"><b>Test build (not in the Chrome Web Store yet)</b><ol><li>Open <code>chrome://extensions</code> and switch on <b>Developer mode</b> (top right).</li><li>Click <b>Load unpacked</b> and choose the <code>chime-in/extension</code> folder.</li><li>Come back to this tab. It connects by itself.</li></ol></div>`;
   const body = `${header(email)}
-<div class="steps"><span class="on">1. Install</span><span>2. Connect</span><span>3. Choose Channels</span><span>4. Back to Claude</span></div>
+<div class="steps"><span class="done">✓ 1. Sign in</span><span class="on">2. Install</span><span>3. Choose Channels</span><span>4. Add to Claude</span><span>5. Set up Chime In</span></div>
 <main id="ci-install" data-token="${esc(tok)}" data-api="${esc(url.origin)}">
-<section class="lead"><div class="eye">Step 1 of 4</div><h1>Add Chime In to your browser</h1>
+<section class="lead"><div class="eye">Step 2 of 5</div><h1>Add Chime In to your browser</h1>
 <p class="big">A small extension finds posts worth replying to and sends the replies you approve. It works in your own browser, with your own logins. Nothing posts without your OK.</p>
 ${addBtn}
 <p class="ok" id="ci-wait" hidden>Extension found. Connecting…</p>
 <p class="m">Works in Chrome, Edge, Brave and Arc on a computer.</p></section>
 <aside><h3 style="font-size:20px">What happens next</h3>
-<div class="st"><span class="n">1</span><div><p>Your browser asks to add it</p><p>Click <b>Add extension</b>. It asks for no website access yet.</p></div></div>
-<div class="st"><span class="n">2</span><div><p>It connects itself</p><p>This tab links the extension to your Chime In account. No codes to type.</p></div></div>
-<div class="st"><span class="n">3</span><div><p>You switch on your channels</p><p>Skool, Facebook, Instagram, LinkedIn: one click each.</p></div></div>
-<div class="st"><span class="n">4</span><div><p>Back to Claude</p><p>Click <b>All set</b> in your chat and setup carries on.</p></div></div></aside>
+<div class="st"><span class="n">2</span><div><p>Add the extension</p><p>Click <b>Add extension</b>. This tab then connects it to your account by itself.</p></div></div>
+<div class="st"><span class="n">3</span><div><p>Choose your channels</p><p>Skool, Facebook, Instagram, LinkedIn: one click each.</p></div></div>
+<div class="st"><span class="n">4</span><div><p>Add Chime In to Claude</p><p>One custom connector in Claude's settings. We show you exactly what to paste.</p></div></div>
+<div class="st"><span class="n">5</span><div><p>Set up Chime In</p><p>Open a new chat in Claude and say <b>Set up Chime In</b>.</p></div></div></aside>
 </main>`;
   return htmlResponse(installShell("Install Chime In", body, nonce), nonce);
 }
