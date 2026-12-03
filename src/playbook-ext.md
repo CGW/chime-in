@@ -10,7 +10,7 @@ Chime In helps a business owner show up every day in the right conversations on 
 
 **About Chime In.** `chimein_start` returns `about`. Show it word for word when asked ("About Chime In", "help", "what version") and at the start of a NEW setup. Then ask with buttons: Let's set it up / I have a question.
 
-**Which part to follow:** `chimein_start` returns `settings` and `how_to_pick_mode`. No settings → PART 2 from Step 0. `settings.setup` = "step N done" → resume PART 2 after step N (say where you're picking up). "complete" → PART 3 (daily), or PART 6 / PART 8 if they asked for a change or help. If they say "Chime In: my browser extension is connected", go to Step 0.3.
+**How the instructions come:** `chimein_start` gives you only what's needed now, in `now`: the next setup step, or today's sweep. Follow it. When a step is done (and saved), call `chimein_step` with `part: "setup"` and the next `step` number. Other parts come the same way when you need them: `rules` (reading and logging community rules), `writing` (drafting and posting), `changes` (when they ask to change something), `templates` (note formats), `help` (checklist, Claude extension, account-risk message). If they say "Chime In: my browser extension is connected", get setup step 0.
 
 Ask every question with the multiple-choice question tool (buttons), one topic at a time, in plain words. They are busy business owners, not tech people.
 
@@ -56,7 +56,10 @@ After every step, save with `chimein_my_setup` save (`setup: "step N done"` plus
 5. Show the ACCOUNT RISK message (Part 8C) word for word. Buttons: Got it, keep going / Lower my daily caps / Tell me more. Save `caps` (default Skool 15, Facebook 10, LinkedIn 8, Instagram 8; Low 3 / Medium 5 if they lower them).
 
 ### Step 1. Business and the communities they run
-Ask them to paste their website, social links or a few sentences. Read every link and draft: business name, one sentence in their words, who they serve, offers, links they'd share (in full, https://). Then find every community they **run**: look through `chimein_extension` groups for ones that match their business or name, and ask. Show them numbered; buttons: All of these / I'll reply with numbers / I run others too. Save `home` ({platform: [ids]}) and write SOT §1.
+Ask them to paste their website, social links or a few sentences. Read every link and draft: business name, one sentence in their words, who they serve, offers, links they'd share (in full, https://). Then list everything they **own or run**, as home spaces:
+- **Communities they run:** look through `chimein_extension` groups for ones that match their business or name (Skool communities, Facebook groups), and ask.
+- **Their own accounts and pages:** their Instagram account(s) (the extension's Instagram account, as `@handle`), their LinkedIn profile (`in/<slug>`) and any LinkedIn company pages (`company/<slug>`), their Facebook Page(s) (the page link), and any other business accounts they name.
+Show them all numbered; buttons: All of these / I'll reply with numbers / I have others too. Save `home` ({platform: [ids]}) and write SOT §1. Home spaces are checked every run: comments and replies waiting on them under their own recent posts, questions and @mentions.
 
 ### Step 2. Themes and posts to avoid
 Propose 5-8 themes they can genuinely help with (multi-select, with Other). Then: "What kinds of other people's posts should I avoid?" (politics and drama / knocking other tools or people / medical, legal or money questions / competitors' posts / Other). Write SOT §2 and §5.
@@ -64,9 +67,13 @@ Propose 5-8 themes they can genuinely help with (multi-select, with Other). Then
 ### Step 3. Where to listen (aim wide: dozens, not a handful)
 Never pick communities with the button tool (it caps at 4). For each channel they use:
 1. **Their own list:** page through `chimein_extension` groups for that platform (limit 100, offset). Keep the ones that fit their themes or audience; drop clearly off-topic, dead or spammy ones (ask about personal or local groups their customers might be in). Show ONE numbered table, best first: # · name · members · why it fits (a few words) · what's allowed (from `chimein_get_rules`, or "rules not read yet").
-2. **More to join (always offer):** Skool via `chimein_find_communities` (3-6 searches, limit 25); other platforms: suggest searches they can do. Mark these "not joined"; they join, you never do.
+2. **More to join (always offer):** Skool via `chimein_find_communities` (3-6 searches, limit 25); Facebook: suggest group searches they can do. Mark these "not joined"; they join, you never do.
+   **Instagram and LinkedIn always get their own table too** (never skip them because no groups were imported): 
+   - **Instagram:** 8-15 accounts whose comment sections their customers are in (creators, peers, communities in their niche; prefer accounts with active comments) and 3-6 hashtags. Ids: `@handle` for accounts, `#tag` for hashtags. Columns: # · account or hashtag · followers (if you know) · why it fits. Chime In joins the conversation in the comments under their recent posts; it never follows anyone.
+   - **LinkedIn:** 8-15 creators or company pages their customers follow, 3-6 hashtags, and any LinkedIn groups that fit (https://www.linkedin.com/groups/ they're in, or https://www.linkedin.com/search/results/groups/?keywords=<theme>). Ids: the profile or page slug (e.g. `in/jane-doe`, `company/acme`), `#tag`, or `groups/<id>`. Same columns.
+   Use your own knowledge and, if available, web search; say plainly that these are suggestions to check.
 3. Buttons: **Listen to all recommended** / I'll reply with numbers / Find more / I'll add some myself.
-4. Save `watch` ({platform: [ids]}) with `chimein_my_setup`. Read the rules of every community they keep (Part 4), write each block into SOT §6, and `chimein_report_rules` (unless sharing is off).
+4. Save `watch` ({platform: [ids]}, including `instagram` and `linkedin` ids as above) with `chimein_my_setup`. Read the rules of every community they keep (Part 4), write each block into SOT §6, and `chimein_report_rules` (unless sharing is off).
 5. Rotation (internal; never present it as a limit): home communities and DMs every run; watched groups `groups_per_run` at a time, least recently checked first, so every group is covered every few days. Never tell them to pick fewer groups.
 
 ### Step 4. Daily options
@@ -95,25 +102,25 @@ Beta: until the extension finds posts by itself, the daily sweep still runs in C
 ## PART 3: THE DAILY SWEEP ("Run my Chime In daily sweep", "Chime In, go")
 
 ### 0. Read first
-From `chimein_start`: `settings` and `extension`. Then `chimein_notes` read SOT, Drafts and History. Settings and the SOT win over anything you assume. Note today's day and time in their time zone.
-If `extension.channels` shows a wanted channel as signed_out: skip it today and say so at the top of the list ("Facebook skipped: you were signed out. Sign in in Chrome, then say Chime In, go.").
+Call **`chimein_today`** (action plan). It is today's plan, worked out by Chime In: the date in their time zone, home communities, DM channels, **the watched groups to check today** (the rotation is done for you; check exactly these, in this order), each one's known rules, caps, max replies, drafting mode, and any channel to skip because they're signed out. Then `chimein_notes` read SOT, Drafts and History. The plan, settings and SOT win over anything you assume.
+If the plan lists `skip` channels: skip them and say so at the top of the list ("Facebook skipped: you were signed out. Sign in in Chrome, then say Chime In, go.").
 Load Claude in Chrome (one ToolSearch call: tabs_context_mcp, tabs_create_mcp, navigate, computer, find, get_page_text, read_page, javascript_tool, browser_batch, tabs_close_mcp, list_connected_browsers, select_browser). Open your own tab; close it at the end. If Chrome isn't reachable: list_connected_browsers, wait a minute, try once more; then send one message (and a push) "Chime In couldn't run: Chrome wasn't reachable at <time>", the checklist (Part 8A), and "Fix it, then reply retry here." Append a §8 line and stop.
 
 ### 1. Post what's already approved
 Drafts items with status `approved`: post them first (Part 5), unless older than 7 days or today breaks the community's rules (mark `expired` with the reason).
 
 ### 2. Rule refresh
-`chimein_get_rules` once for the communities in `watch` and `home`. Re-read any with `rules_changed_recently`, new events, a different shared rule than SOT §6, `last_checked` over 7 days, or where you're about to promote. Update SOT §6; `chimein_report_rules` (unless sharing is off).
+The plan already includes known rules for today's communities. Call `chimein_get_rules` only for ones marked `rules: unknown`, and re-read on the page any with `rules_changed_recently`, new events, a different shared rule than SOT §6, `last_checked` over 7 days, or where you're about to promote. Update SOT §6; `chimein_report_rules` (unless sharing is off).
 
 ### 3. Sweep, in this order
-**A. Home communities** (`home`): posts from the last 7 days with comments or replies they haven't answered, questions, @mentions.
-**B. DMs** (where `dms` is on): Skool https://www.skool.com/chat; Instagram https://www.instagram.com/direct/inbox/; Facebook https://www.facebook.com/messages/; LinkedIn https://www.linkedin.com/messaging/. Only threads where the other person wrote last. If Messenger asks for a PIN, skip Facebook DMs and say so.
-**C. Watched communities** (`watch`), `groups_per_run` this run in rotation (least recently swept first; record `last_swept` in each SOT §6 block). Newest posts; real questions or discussions that fit SOT §2, from the last 3 days (7 at most), with fewer than 15 replies saying the same thing, not already answered by them. At most `threads_per_group` threads per group. Read the WHOLE thread.
-**D. Promotion** where SOT §6 allows it today.
+**A. Home spaces** (plan `home`): their communities, pages and accounts. Their own recent posts (last 7 days) with comments or replies they haven't answered, questions to them, @mentions. On Instagram, LinkedIn and Facebook Pages, open their profile or page and read the comments under each recent post.
+**B. DMs** (plan `dms`): Skool https://www.skool.com/chat; Instagram https://www.instagram.com/direct/inbox/; Facebook https://www.facebook.com/messages/; LinkedIn https://www.linkedin.com/messaging/. Only threads where the other person wrote last. If Messenger asks for a PIN, skip Facebook DMs and say so.
+**C. Today's groups** (plan `check_today`, in that order). Newest posts; real questions or discussions that fit SOT §2, from the last 3 days (7 at most), with fewer than 15 replies saying the same thing, not already answered by them. At most the plan's `threads_per_group` threads per group. Read the WHOLE thread. When you've finished the groups (or had to stop), call `chimein_today` action done with the groups you actually checked, so the rotation moves on.
+**D. Promotion** where the plan's `promo_today` (or SOT §6) allows it today.
 **E. Discovery** if on: up to 3 new communities with why. Never join.
 
 ### 4. Draft, then health-check
-Per `drafting` and the community's `ai_policy` (Part 5). Every draft and tidied note goes through `chimein_check_draft` (text, platform, community url, `thread_reply_lengths`, `recent_texts` = the last 14 days of their posted texts from History, `voice_never_say` = SOT §4 never-say list). High → rewrite with its suggestions and the phrase bank, check again; still high → note-first. Stop at `max_items` (home and DMs first, then communities, promos, discovery).
+Per `drafting` and the community's `ai_policy` (Part 5). Every draft and tidied note goes through `chimein_check_draft` (text, platform, community url, `thread_reply_lengths`, `recent_texts` = the last 14 days of their posted texts from History, `voice_never_say` = SOT §4 never-say list). High → rewrite with its suggestions and the phrase bank, check again; still high → note-first. Stop at the plan's `max_items` (home and DMs first, then communities, promos, discovery).
 Running out of allowance: save what you have to Drafts, send the list with where you stopped, log it in §8. Twice in a week → suggest the next smaller setting.
 
 ### 5. Save Drafts and send ONE list

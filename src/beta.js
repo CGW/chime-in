@@ -9,11 +9,12 @@
 // Tools (beta only): chimein_start (beta playbook), chimein_my_setup, chimein_notes, chimein_extension.
 
 import BETA_PLAYBOOK from "./playbook-ext.md";
-import { versionInfo, aboutText } from "./v4.js";
+import { versionInfo, aboutText, communityKey } from "./v4.js";
 import { makeInstallLink } from "./ext.js";
 
 export const BETA_MIGRATIONS = [
   `CREATE TABLE IF NOT EXISTS member_settings (member_id TEXT PRIMARY KEY, json TEXT NOT NULL DEFAULT '{}', updated TEXT)`,
+  `CREATE TABLE IF NOT EXISTS member_sweeps (member_id TEXT NOT NULL, platform TEXT NOT NULL, group_id TEXT NOT NULL, last_swept TEXT, PRIMARY KEY (member_id, platform, group_id))`,
   `CREATE TABLE IF NOT EXISTS member_notes (member_id TEXT NOT NULL, file TEXT NOT NULL, content TEXT NOT NULL DEFAULT '', updated TEXT, PRIMARY KEY (member_id, file))`,
 ];
 
@@ -28,6 +29,46 @@ export function betaAllowed(env, m) {
 }
 
 export const BETA_INSTRUCTIONS = `Chime In BETA (by Dreamtech): daily social listening across Skool, Facebook, Instagram and LinkedIn, with the Chime In browser extension. Before doing anything else for Chime In, call chimein_start and follow the playbook it returns. This person's settings and notes (SOT, Drafts, History) are stored on this connector (chimein_my_setup, chimein_notes), not in project files; no Claude project or folder is needed. Triggers: "Set up Chime In", "Chime In, go", "Run my Chime In daily sweep", "Chime In: my browser extension is connected", or any request about their Chime In setup, communities or drafts.`;
+
+// ---------- the playbook, served a piece at a time ----------
+// Nothing hands Claude the whole method at once: chimein_start gives what's needed now, chimein_step the rest.
+function splitPlaybook(md) {
+  const lines = md.split("\n");
+  const partAt = (n) => lines.findIndex((l) => l.startsWith("## PART " + n + ":"));
+  const slice = (a, b) => lines.slice(a, b < 0 ? lines.length : b).join("\n").replace(/\n---\s*$/,"").trim();
+  const P = {}; for (let n = 1; n <= 8; n++) P[n] = partAt(n);
+  const core = slice(0, P[2]);                       // intro + where things live + hard rules
+  const setupLines = lines.slice(P[2], P[3]);
+  const steps = {}; let cur = null, buf = [];
+  const intro = [];
+  for (const l of setupLines) {
+    const m = l.match(/^### Step (\d+)\./);
+    if (m) { if (cur !== null) steps[cur] = buf.join("\n").trim(); cur = Number(m[1]); buf = [l]; }
+    else if (cur === null) intro.push(l); else buf.push(l);
+  }
+  if (cur !== null) steps[cur] = buf.join("\n").replace(/\n---\s*$/,"").trim();
+  const p8 = slice(P[8], -1);
+  const risk = p8.slice(p8.indexOf("### 8C."));
+  const checklist = p8.slice(p8.indexOf("### 8A."), p8.indexOf("### 8C."));
+  return {
+    core, setupIntro: intro.join("\n").trim(), steps,
+    daily: slice(P[3], P[4]), rules: slice(P[4], P[5]), writing: slice(P[5], P[6]),
+    changes: slice(P[6], P[7]), templates: slice(P[7], P[8]), help: p8, risk, checklist,
+  };
+}
+let PB = null;
+const pb = () => (PB = PB || splitPlaybook(BETA_PLAYBOOK));
+
+function setupStep(n) {
+  const b = pb();
+  const lastStep = Math.max(...Object.keys(b.steps).map(Number));
+  if (!(n in b.steps)) return { done: true, note: `Setup has steps 0 to ${lastStep}. All done: save setup "complete".` };
+  const extra = [];
+  if (n === 0) extra.push(b.risk);
+  if (n === 3) extra.push(b.rules);
+  if (n === lastStep) extra.push(b.checklist);
+  return { part: "setup", step: n, of: lastStep, intro: n === 0 ? b.setupIntro : undefined, text: [b.steps[n]].concat(extra).join("\n\n"), next: n < lastStep ? `When this step is done and saved, call chimein_step part "setup" step ${n + 1}.` : "Last step." };
+}
 
 const NOTE_FILES = ["SOT", "Drafts", "History"];
 const NOTE_MAX = 400000;
@@ -81,6 +122,16 @@ export const BETA_TOOLS = [
     inputSchema: { type: "object", required: ["action"], properties: { action: { type: "string", enum: ["get", "save"] }, settings: { type: "object" } } },
   },
   {
+    name: "chimein_step",
+    description: "The next piece of the Chime In instructions. part 'setup' with step N (the setup steps, one at a time), or 'daily', 'rules', 'writing', 'changes', 'templates', 'help'. Call it when chimein_start or a previous step tells you to.",
+    inputSchema: { type: "object", required: ["part"], properties: { part: { type: "string", enum: ["setup", "daily", "rules", "writing", "changes", "templates", "help"] }, step: { type: "integer" } } },
+  },
+  {
+    name: "chimein_today",
+    description: "Today's Chime In plan, worked out by Chime In: action 'plan' returns the date in their time zone, home communities, DM channels, the watched groups to check today (rotation already done) with their known rules, caps, max replies, drafting mode and channels to skip. action 'done' with checked: [{platform, id}] records the groups you actually checked so the rotation moves on.",
+    inputSchema: { type: "object", required: ["action"], properties: { action: { type: "string", enum: ["plan", "done"] }, checked: { type: "array", items: { type: "object", properties: { platform: { type: "string" }, id: { type: "string" } } } } } },
+  },
+  {
     name: "chimein_notes",
     description: "This person's Chime In notes, stored on the connector instead of project files: file SOT (business, themes, voice, community rules, lessons, changelog), Drafts (today's items and their status) or History (what was posted). action read | write (replace) | append | list | delete. Up to 400,000 characters per file.",
     inputSchema: { type: "object", required: ["action"], properties: { action: { type: "string", enum: ["read", "write", "append", "list", "delete"] }, file: { type: "string", enum: NOTE_FILES }, content: { type: "string" } } },
@@ -129,7 +180,15 @@ export async function callBeta(env, origin, m, name, a) {
     case "chimein_start": {
       const vi = versionInfo(env);
       const { settings, updated } = await getSettings(env, m.id);
-      const notes = (await db.prepare("SELECT file, LENGTH(content) AS chars, updated FROM member_notes WHERE member_id=?").bind(m.id).all()).results;
+      const b = pb();
+      let mode, now;
+      const st = String(settings.setup || "");
+      if (st === "complete") { mode = "daily"; now = b.daily + "\n\n" + b.writing; }
+      else {
+        const done = st.match(/step\s+(\d+)\s+done/i);
+        const n = done ? Number(done[1]) + 1 : 0;
+        mode = "setup"; now = setupStep(n);
+      }
       return {
         beta: true,
         version: vi.version + " beta",
@@ -138,12 +197,24 @@ export async function callBeta(env, origin, m, name, a) {
         access: m.access,
         share_rules: m.share_rules === 0 || m.share_rules === "0" ? "off" : "on",
         settings, settings_updated: updated,
-        notes,
         extension: await extStatus(env, m),
-        how_to_pick_mode: "settings.setup 'complete' → PART 3 (daily) unless they asked for a change (PART 6) or help. settings.setup 'step N done' → resume PART 2 after step N. No settings → PART 2 from Step 0.",
-        playbook: BETA_PLAYBOOK,
+        mode,
+        how: "Follow `core`, then `now`. If they asked for a change, help, or anything else, get it with chimein_step (changes / help / rules / writing / templates).",
+        core: b.core,
+        now,
       };
     }
+
+    case "chimein_step": {
+      const part = String(a.part || "");
+      const b = pb();
+      if (part === "setup") return setupStep(parseInt(a.step, 10) || 0);
+      if (part === "daily") return { part, text: b.daily + "\n\n" + b.writing };
+      if (["rules", "writing", "changes", "templates", "help"].includes(part)) return { part, text: b[part] };
+      throw new Error("Unknown part.");
+    }
+
+    case "chimein_today": return await todayPlan(env, m, a);
 
     case "chimein_my_setup": {
       if (a.action === "get") return await getSettings(env, m.id);
@@ -205,4 +276,91 @@ export async function callBeta(env, origin, m, name, a) {
     default:
       return undefined;
   }
+}
+
+// Instagram / LinkedIn watch ids aren't imported groups: build their links. @handle, #tag, in/x, company/x, groups/123.
+function linkFor(platform, id) {
+  id = String(id || "").trim();
+  if (/^https:\/\//.test(id)) return id;
+  if (platform === "instagram") return id.startsWith("#") ? "https://www.instagram.com/explore/tags/" + encodeURIComponent(id.slice(1)) + "/" : "https://www.instagram.com/" + encodeURIComponent(id.replace(/^@/, "")) + "/";
+  if (platform === "linkedin") return id.startsWith("#") ? "https://www.linkedin.com/feed/hashtag/" + encodeURIComponent(id.slice(1)) + "/" : "https://www.linkedin.com/" + id.replace(/^\/+/, "") + (id.endsWith("/") ? "" : "/");
+  if (platform === "facebook") return "https://www.facebook.com/groups/" + encodeURIComponent(id) + "/";
+  if (platform === "skool") return "https://www.skool.com/" + encodeURIComponent(id);
+  return "";
+}
+
+// ---------- today's plan (rotation and rules decided here, not in the instructions) ----------
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+async function todayPlan(env, m, a) {
+  const db = env.DB;
+  if (a.action === "done") {
+    const items = Array.isArray(a.checked) ? a.checked.slice(0, 200) : [];
+    const t = now();
+    if (items.length) await db.batch(items.map((x) => db.prepare("INSERT INTO member_sweeps (member_id,platform,group_id,last_swept) VALUES (?,?,?,?) ON CONFLICT(member_id,platform,group_id) DO UPDATE SET last_swept=excluded.last_swept").bind(m.id, String(x.platform || "").slice(0, 20), String(x.id || "").slice(0, 120), t)));
+    return { ok: true, recorded: items.length };
+  }
+  const { settings: st } = await getSettings(env, m.id);
+  if (st.setup !== "complete") return { ready: false, note: "Setup isn't finished yet. Follow chimein_start." };
+  const tz = st.timezone || "Europe/Rome";
+  let today, day;
+  try {
+    today = new Date().toLocaleDateString("en-CA", { timeZone: tz });
+    day = new Date().toLocaleDateString("en-US", { timeZone: tz, weekday: "short" });
+  } catch { today = new Date().toISOString().slice(0, 10); day = DAYS[new Date().getDay()]; }
+
+  const ext = await extStatus(env, m);
+  const wanted = Array.isArray(st.channels) && st.channels.length ? st.channels : Object.keys(ext.channels);
+  const skip = wanted.filter((c) => ext.channels[c] && ext.channels[c].enabled && ext.channels[c].state !== "ready");
+  const active = wanted.filter((c) => !skip.includes(c));
+
+  const groups = (await db.prepare("SELECT channel, group_id, name, url, members FROM member_groups WHERE member_id=?").bind(m.id).all()).results;
+  const byKey = new Map(groups.map((g) => [g.channel + "|" + g.group_id, g]));
+  const swept = new Map((await db.prepare("SELECT platform, group_id, last_swept FROM member_sweeps WHERE member_id=?").bind(m.id).all()).results.map((r) => [r.platform + "|" + r.group_id, r.last_swept]));
+
+  async function withRules(platform, id) {
+    const g = byKey.get(platform + "|" + id) || { name: id, url: linkFor(platform, id), members: 0 };
+    let rules = "unknown", quote = "", promoToday = false;
+    if (g.url) {
+      try {
+        const k = communityKey(platform, g.url).key;
+        const r = await db.prepare("SELECT fields, source_quote, last_verified FROM community_rules WHERE key=?").bind(k).first();
+        if (r) {
+          rules = JSON.parse(r.fields || "{}"); quote = r.source_quote || "";
+          const days = String(rules.promo_days || "").toLowerCase();
+          promoToday = days === "any" || days.includes(day.toLowerCase());
+        }
+      } catch (e) { /* unknown rules */ }
+    }
+    return { platform, id, name: g.name, url: g.url, members: g.members, last_checked_by_you: swept.get(platform + "|" + id) || null, rules, rule_quote: quote, promo_today: promoToday };
+  }
+
+  const home = [];
+  for (const [p, ids] of Object.entries(st.home || {})) if (active.includes(p)) for (const id of ids || []) home.push(await withRules(p, String(id)));
+  const homeSet = new Set(home.map((h) => h.platform + "|" + h.id));
+
+  const pool = [];
+  for (const [p, ids] of Object.entries(st.watch || {})) if (active.includes(p)) for (const id of ids || []) if (!homeSet.has(p + "|" + id)) pool.push({ platform: p, id: String(id), last: swept.get(p + "|" + id) || "" });
+  pool.sort((x, y) => (x.last || "").localeCompare(y.last || ""));      // never checked first, then oldest
+  const per = Math.max(1, Number(st.groups_per_run) || 5);
+  const candidates = [];
+  for (const x of pool.slice(0, per * 2)) candidates.push(await withRules(x.platform, x.id));
+  candidates.sort((x, y) => Number(y.promo_today) - Number(x.promo_today)); // promo days first
+  const check_today = candidates.slice(0, per);
+
+  return {
+    ready: true,
+    date: today, day, timezone: tz,
+    skip, channels: active,
+    home,
+    dms: Object.entries(st.dms || {}).filter(([p, on]) => on && active.includes(p)).map(([p]) => p),
+    check_today,
+    rotation: { watched: pool.length, per_run: per, every_group_within_days: Math.max(1, Math.ceil(pool.length / per)) },
+    threads_per_group: Number(st.threads_per_group) || 1,
+    max_items: Number(st.max_items) || 15,
+    caps: st.caps || { skool: 15, facebook: 10, linkedin: 8, instagram: 8 },
+    drafting: st.drafting || "draft",
+    discovery: st.discovery || "off",
+    promotion: st.promotion || "",
+    push: !!st.push,
+  };
 }
