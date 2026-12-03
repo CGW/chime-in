@@ -118,21 +118,26 @@ function showDone() {
   const off = [];
   for (const ch of CHANNELS) {
     const c = state.channels[ch.id] || {};
-    if (c.enabled && c.state === "ready") {
-      const line = document.createElement("div");
-      line.className = "line";
-      line.innerHTML = `<span style="font-weight:600"></span><span style="color:#45403A"></span>`;
-      line.children[0].textContent = ch.label;
-      line.children[1].textContent = (c.account ? c.account + " · " : "") + (ch.groupWord ? `${c.groups || 0} ${ch.groupWord}` : "ready");
-      box.appendChild(line);
-    } else off.push(ch.label);
+    if (!(c.enabled && c.state === "ready")) { off.push(ch.label); continue; }
+    // "@handle · 1,065 followers 524 following" -> account + detail
+    const parts = (c.account || "").split(" · ");
+    const account = parts[0] || "";
+    const detail = ch.groupWord ? `${(c.groups || 0).toLocaleString("en-US")} ${ch.groupWord}` : parts.slice(1).join(" · ");
+    const row = document.createElement("div");
+    row.className = "sumrow";
+    row.innerHTML = `<span class="mark sm"></span><div class="who2"><p class="n"></p><p class="a"></p></div><p class="cnt"></p>`;
+    markInto(row.querySelector(".mark"), ch);
+    row.querySelector(".n").textContent = ch.label;
+    row.querySelector(".a").textContent = account;
+    row.querySelector(".cnt").textContent = detail;
+    box.appendChild(row);
   }
   if (off.length) {
-    const line = document.createElement("div");
-    line.className = "line m";
-    line.innerHTML = "<span></span><span>off</span>";
-    line.children[0].textContent = off.join(", ");
-    box.appendChild(line);
+    const p = document.createElement("p");
+    p.className = "m";
+    p.style.marginTop = "4px";
+    p.textContent = "Off: " + off.join(", ");
+    box.appendChild(p);
   }
   $("channels").hidden = true;
   $("done").hidden = false;
