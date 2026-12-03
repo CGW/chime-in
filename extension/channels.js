@@ -156,8 +156,8 @@ async function harvestSkoolCommunities() {
 async function harvestInTab(url, func, maxMs = 60000, visible = false) {
   let win = null, tab;
   if (visible) {
-    // Small, tucked into the bottom-right corner of the current window.
-    const W = 380, H = 460;
+    // Tucked into the bottom-right corner of the current window.
+    const W = 560, H = 820; // 380x460 read only 30 of 354; this size read them all
     const cur = await chrome.windows.getLastFocused().catch(() => null);
     const pos = cur && cur.width ? { left: Math.max(0, cur.left + cur.width - W - 16), top: Math.max(0, cur.top + cur.height - H - 16) } : {};
     win = await chrome.windows.create({ url, type: "popup", width: W, height: H, focused: true, ...pos });

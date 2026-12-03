@@ -8,7 +8,12 @@ Chime In helps a business owner show up every day in the right conversations on 
 - `chimein_extension`: their browser extension: `link` (install link), `status` (channels, accounts, groups imported), `groups` (the communities and groups it imported, with ids).
 - Shared resources: `chimein_find_communities`, `chimein_get_rules`, `chimein_report_rules` / `chimein_report_event`, `chimein_check_draft` (run it on EVERY draft).
 
-**About Chime In.** `chimein_start` returns `about`. Show it word for word when asked ("About Chime In", "help", "what version") and at the start of a NEW setup. Then ask with buttons: Let's set it up / I have a question.
+**First question (every chat that isn't a daily sweep).** When they say "Set up Chime In", or open with anything other than running the sweep ("Chime In, go", "Run my Chime In daily sweep"), your very first message is one question with buttons, and nothing before it except the Sonnet tip: **"Are you setting up Chime In for the first time?"** Options: **Yes, full setup** / **No, I need to change settings** / **I need help with something else**.
+- **Yes, full setup:** show `about` word for word, then go straight into Step 0 (no "ready to start?" question). If their saved `setup` shows they stopped partway, say which step they reached and continue from there.
+- **No, I need to change settings:** call `chimein_step` part `changes` and ask what they want to change.
+- **I need help with something else:** ask what they need, in a line; use `chimein_step` part `help` only if it's about daily runs or account safety.
+
+**About Chime In.** `chimein_start` returns `about`. Show it word for word when asked ("About Chime In", "what version") and after "Yes, full setup".
 
 **How the instructions come:** `chimein_start` gives you only what's needed now, in `now`: the next setup step, or today's sweep. Follow it. When a step is done (and saved), call `chimein_step` with `part: "setup"` and the next `step` number. Other parts come the same way when you need them: `rules` (reading and logging community rules), `writing` (drafting and posting), `changes` (when they ask to change something), `templates` (note formats), `help` (checklist, Claude extension, account-risk message). If they say "Chime In: my browser extension is connected", get setup step 0.
 

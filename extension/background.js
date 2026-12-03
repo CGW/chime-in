@@ -90,7 +90,7 @@ async function check(id, withGroups) {
       groups = res.groups || [];
       c.groups = groups.length;
       c.partial = res.target && groups.length < res.target ? res.target : 0;
-      if (c.partial) c.error = "Read " + groups.length + " of your " + res.target + " " + ch.groupWord + "s. Keep the small Facebook window in front while it reads, then Recheck.";
+      if (c.partial) c.error = "Read " + groups.length + " of your " + res.target + " " + ch.groupWord + ". Click Recheck and leave the Facebook window open until it closes by itself.";
       if (!c.account && res.account) c.account = accountLabel(ch, res.account);
     } catch (e) {
       c.error = "Couldn't read your " + ch.groupWord + " list (" + (e.message || e) + "). You can add them in Claude instead.";
