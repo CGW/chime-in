@@ -151,8 +151,16 @@ async function harvestSkoolCommunities() {
   return Array.from(seen.values());
 }
 
-async function harvestInTab(url, func, maxMs = 60000) {
-  const tab = await chrome.tabs.create({ url, active: false });
+// Background tabs aren't drawn by Chrome, so pages that load more as you scroll (Facebook) stop early.
+// visible: true opens a small window in front instead (used while the member is watching setup).
+async function harvestInTab(url, func, maxMs = 60000, visible = false) {
+  let win = null, tab;
+  if (visible) {
+    win = await chrome.windows.create({ url, type: "popup", width: 560, height: 820, focused: true });
+    tab = win.tabs[0];
+  } else {
+    tab = await chrome.tabs.create({ url, active: false });
+  }
   try {
     await waitForLoad(tab.id, 25000);
     const [res] = await Promise.race([
@@ -161,7 +169,8 @@ async function harvestInTab(url, func, maxMs = 60000) {
     ]);
     return (res && res.result) || [];
   } finally {
-    chrome.tabs.remove(tab.id).catch(() => {});
+    if (win) chrome.windows.remove(win.id).catch(() => {});
+    else chrome.tabs.remove(tab.id).catch(() => {});
   }
 }
 
@@ -178,7 +187,7 @@ function findKey(obj, key, depth = 0) {
 // Facebook: no data to fetch, so we open "Your groups" in a background tab for a few seconds,
 // read the group links, and close it.
 async function facebookGroups() {
-  const res = await harvestInTab("https://www.facebook.com/groups/joins/?nav_source=tab&ordering=viewer_added", harvestFacebookGroups, 240000);
+  const res = await harvestInTab("https://www.facebook.com/groups/joins/?nav_source=tab&ordering=viewer_added", harvestFacebookGroups, 240000, true);
   const list = (res && res.groups) || [];
   if (!list.length) throw new Error("facebook: no groups found on the page");
   return { groups: list, account: res.me ? { name: res.me, handle: "" } : null };

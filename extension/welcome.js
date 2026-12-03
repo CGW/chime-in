@@ -6,7 +6,7 @@ let state = { channels: {} };
 const busy = new Set();
 
 function statusOf(ch, c) {
-  if (busy.has(ch.id)) return { text: c.enabled ? (ch.opensTab ? `Reading your ${ch.groupWord} (this can take a couple of minutes)…` : "Checking…") : "Waiting for your OK…", cls: "" };
+  if (busy.has(ch.id)) return { text: c.enabled ? (ch.opensTab ? `Reading your ${ch.groupWord} in a small ${ch.label} window. Leave it open; it closes by itself (up to a minute or two).` : "Checking…") : "Waiting for your OK…", cls: "", busy: true };
   if (!c.enabled) return { text: c.state === "no_permission" ? "Permission not given. Switch on to try again." : "Off", cls: c.state === "no_permission" ? "warn" : "" };
   if (c.state === "signed_out") return { text: `You're not signed in to ${ch.label} in this browser.`, cls: "warn", signIn: true };
   if (c.state === "ready") {
@@ -41,12 +41,13 @@ function render() {
     const stEl = row.querySelector(".st");
     stEl.className = "st " + st.cls;
     stEl.textContent = st.text + " ";
+    if (st.busy) { const sp = document.createElement("span"); sp.className = "spin"; sp.setAttribute("aria-hidden", "true"); stEl.prepend(sp); }
     if (st.signIn) {
       const a = document.createElement("a");
       a.href = ch.signIn; a.target = "_blank"; a.rel = "noopener"; a.textContent = `Open ${ch.label}`;
       stEl.append(a, document.createTextNode(", sign in, then Recheck."));
       const re = document.createElement("button");
-      re.className = "ghost"; re.textContent = "Recheck";
+      re.className = "ghost"; re.textContent = "Recheck"; re.disabled = busy.has(ch.id);
       re.addEventListener("click", () => recheck(ch));
       row.appendChild(re);
     }
@@ -59,11 +60,11 @@ function render() {
       sub.append(a, document.createTextNode(" in this browser, then Recheck."));
       row.querySelector(".txt").appendChild(sub);
       const re = document.createElement("button");
-      re.className = "ghost"; re.textContent = "Recheck";
+      re.className = "ghost"; re.textContent = "Recheck"; re.disabled = busy.has(ch.id);
       re.addEventListener("click", () => recheck(ch));
       row.appendChild(re);
     }
-    if (ch.opensTab && !c.enabled && !busy.has(ch.id)) stEl.textContent += `(Opens ${ch.label} in a background tab for up to a couple of minutes to read your ${ch.groupWord}.)`;
+    if (ch.opensTab && !c.enabled && !busy.has(ch.id)) stEl.textContent += `(Opens a small ${ch.label} window for up to a minute or two to read your ${ch.groupWord}.)`;
     const sw = document.createElement("button");
     sw.className = "sw"; sw.setAttribute("role", "switch"); sw.setAttribute("aria-label", ch.label);
     sw.setAttribute("aria-checked", c.enabled ? "true" : "false");
