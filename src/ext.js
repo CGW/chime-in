@@ -208,9 +208,10 @@ async function pair(request, env) {
   if (!m || !m.active) return json({ error: "no_access", message: "Your Chime In access is off." }, 403);
   const tok = "cx_" + rand(40);
   const id = "dv_" + rand(10);
-  // A reinstall leaves the old browser entry behind: forget this member's entries not seen for a week,
-  // so status and rechecks follow the browser that's actually in use.
-  const stale = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
+  // A reinstall leaves the old browser entry behind: forget this member's entries not seen for 90 days.
+  // Not shorter: a forgotten browser resets itself (channels off), and a laptop closed for a few weeks
+  // shouldn't come back to that. Status already follows the browser seen most recently.
+  const stale = new Date(Date.now() - 90 * 24 * 3600 * 1000).toISOString();
   try {
     const old = (await env.DB.prepare("SELECT id FROM devices WHERE member_id=? AND last_seen < ?").bind(m.id, stale).all()).results;
     if (old.length) await env.DB.batch(old.flatMap((d) => [env.DB.prepare("DELETE FROM device_channels WHERE device_id=?").bind(d.id), env.DB.prepare("DELETE FROM devices WHERE id=?").bind(d.id)]));
