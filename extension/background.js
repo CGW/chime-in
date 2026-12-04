@@ -13,6 +13,14 @@ async function account() {
   return api && token ? { api, token, email } : null;
 }
 
+// The server no longer knows this browser (a reset, access switched off, or the connection removed):
+// start over like a fresh install. Channels off, site permissions handed back, no account.
+async function forgetEverything() {
+  await set({ token: "", email: "", channels: {} });
+  try { await chrome.permissions.remove({ origins: CHANNELS.flatMap((c) => c.origins) }); } catch (e) { /* some may not have been granted */ }
+  try { chrome.action.setBadgeText({ text: "" }); } catch (e) {}
+}
+
 async function call(path, body) {
   const a = await account();
   if (!a) throw new Error("not_connected");
@@ -22,7 +30,7 @@ async function call(path, body) {
     body: body === undefined ? undefined : JSON.stringify({ version: VERSION, ...body }),
   });
   const data = await r.json().catch(() => ({}));
-  if (r.status === 401) { await set({ token: "", email: "" }); throw new Error("not_connected"); }
+  if (r.status === 401) { await forgetEverything(); throw new Error("not_connected"); }
   if (!r.ok) throw new Error(data.message || data.error || "server_" + r.status);
   return data;
 }
