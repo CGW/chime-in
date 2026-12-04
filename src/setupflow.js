@@ -174,6 +174,7 @@ ${steps(6)}
 <p class="big">Start Chime In in Claude. It sets up your daily run for you, with nothing to fill in. Your first run then finds where to listen and learns how you write.</p>
 <p class="promise" role="note"><span class="i" aria-hidden="true">🔒</span><span>Chime In will NEVER post without your explicit approval.</span></p>
 <div class="row"><a class="btn" href="${START_SETUP}" target="_blank" rel="noopener">Start Chime In in Claude</a></div>
+<p class="m" style="max-width:560px"><b>Claude will ask for your OK a few times</b> (to create your daily run, and to open your sites in Chrome during the test). Click <b>Allow</b> or <b>Always allow</b> each time. It only asks during setup.</p>
 <p class="m" style="max-width:560px">Opens a new chat with <b>Start Chime In</b> typed in: press Enter. Tip: choose <b>Sonnet</b> in the model menu first. It uses much less of your Claude allowance.</p>
 <p class="m">Change anything later on <a href="/account">your settings page</a>.</p></section>
 <aside><h3 style="font-size:20px">Done so far</h3>
