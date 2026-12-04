@@ -1,5 +1,5 @@
 // ---------- Setup steps on the web, after Channels ----------
-// 4. Daily run & safety (/setup/run): Claude plan, run days and time, caps, the account-risk message.
+// 4. Daily run & safety (/setup/run): Claude plan, run days and time, the account-risk message. Caps keep their defaults (changed on /account).
 // 5. Add to Claude (/setup/claude). Then 6 happens in Claude ("Set up Chime In"), where Claude uses what it
 // already knows about the member (memory, projects, past chats) for business, themes and voice.
 // Everything here is saved to the same settings Claude and the settings page (/account) use, and stays editable there.
@@ -60,7 +60,6 @@ async function runPage(env, url, m, error, typed) {
   const ext = await extStatus(env, m);
   const v = typed || {};
   const on = PLATFORMS.filter((p) => (ext.channels[p] || {}).enabled);
-  const shownCaps = on.length ? on : PLATFORMS.slice(0, 4);
   const caps = { ...DEFAULT_CAPS, ...(st.caps || {}), ...(v.caps || {}) };
   const plan = v.plan || (PLANS[st.plan] ? st.plan : "Pro");
   const days = v.run_days || (Array.isArray(st.run_days) && st.run_days.length ? st.run_days : DAYS);
@@ -85,14 +84,11 @@ ${error ? `<p class="err">${esc(error)}</p>` : ""}
 <div class="grid2"><label class="f">Start time<input type="time" name="run_time" value="${esc(time)}" required></label>
 <label class="f">Time zone<input type="text" name="timezone" id="tz" value="${esc(tz)}" placeholder="Europe/Rome" required></label></div>
 <p class="m">Early morning works best: your list is ready when you start your day. Your computer needs to be on and awake at that time, with Chrome open.</p></div>
-<div class="box"><h3>Most posts per day, per site</h3>
-<p class="m">Chime In never posts without your OK. These caps are an extra limit on top. Keep them low for your first two weeks.</p>
-<div class="caps">${shownCaps.map((p) => `<label>${esc(LABEL[p])}<input type="number" name="cap_${p}" min="0" max="50" value="${esc(caps[p])}"></label>`).join("")}</div></div>
 <div class="box"><h3>A quick, honest word about your accounts</h3>
 <div class="risk"><p>Facebook, Instagram, LinkedIn, YouTube, Substack and Skool all watch for automated activity. If a platform thinks an account is acting like a bot, it can temporarily block you from commenting or messaging, remove posts, or in rare cases restrict the account. Big communities also remove posts that look AI-written. Here's how Chime In keeps that risk low:</p>
 <ul><li><b>Nothing goes out without your yes.</b> You see the exact text first.</li>
 <li><b>It works in your own browser, like you would:</b> one page at a time, at a human pace, minutes apart.</li>
-<li><b>Daily caps per site</b> (above), which you can lower any time.</li>
+<li><b>Daily caps per site</b>, low by default. You can lower them any time on your settings page.</li>
 <li><b>It never joins groups, follows people or starts DMs.</b> It only replies to people who wrote to you first.</li>
 <li><b>It reads and follows each community's rules</b> and only promotes where and when they allow.</li>
 <li><b>It writes from your own words</b> and checks every draft for things that sound like AI.</li>

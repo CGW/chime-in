@@ -67,7 +67,7 @@ ok("step 4 needs sign-in", r.status === 302 && /\/setup$/.test(r.headers.get("lo
 r = await worker.fetch(new Request(O + "/setup/run", { headers: ck }), env);
 const runHtml = await r.text();
 if (process.env.DUMP3) (await import("node:fs")).writeFileSync(process.env.DUMP3, runHtml);
-ok("step 4 page shows plan, days, caps and the account note", r.status === 200 && /Your daily run/.test(runHtml) && /name="plan"/.test(runHtml) && /name="day"/.test(runHtml) && /cap_linkedin/.test(runHtml) && /name="risk_ok"/.test(runHtml) && /4\. Daily run/.test(runHtml));
+ok("step 4 page shows plan, days and the account note, no caps", r.status === 200 && /Your daily run/.test(runHtml) && /name="plan"/.test(runHtml) && /name="day"/.test(runHtml) && !/cap_linkedin|Most posts per day/.test(runHtml) && /name="risk_ok"/.test(runHtml) && /4\. Daily run/.test(runHtml));
 const runCsrf = (runHtml.match(/name="csrf" value="([a-f0-9]+)"/) || [])[1];
 const form = (o) => { const f = new URLSearchParams(); for (const [k, v] of Object.entries(o)) (Array.isArray(v) ? v : [v]).forEach((x) => f.append(k, x)); return f; };
 const postRun = (o) => worker.fetch(new Request(O + "/setup/run", { method: "POST", headers: { ...ck, origin: O, "content-type": "application/x-www-form-urlencoded" }, body: form(o) }), env);
