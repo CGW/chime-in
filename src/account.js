@@ -24,7 +24,7 @@ export function stateLine(c) {
   const r = (c && c.row) || {};
   const st = r.status || "Off";
   if (st === "Off") return { text: "Off", cls: "off" };
-  if (st === "Ready") return { text: "Ready" + (r.account ? " as " + r.account : "") + (r.found ? " · " + r.found : ""), cls: "ok" };
+  if (st === "Ready") return { text: [r.account, r.found].filter(Boolean).join(" · ") || "Connected", cls: "ok" };
   return { text: st + (r.account ? " (" + r.account + ")" : "") + (st === "Signed out" ? ": sign in on the site, then Recheck" : ""), cls: "warn" };
 }
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -353,7 +353,7 @@ function hdr(){return {'content-type':'application/json','x-ci-csrf':root.datase
 function paint(st){var ch=(st&&st.channels)||{};
   Array.prototype.forEach.call(chBody.rows,function(tr){var c=ch[tr.dataset.ch]||{},r=c.row||{};
     var stt=r.status||'Off',txt,cls;
-    if(stt==='Off'){txt='Off';cls='off';}else if(stt==='Ready'){txt='Ready'+(r.account?' as '+r.account:'')+(r.found?' \u00b7 '+r.found:'');cls='ok';}else{txt=stt+(r.account?' ('+r.account+')':'')+(stt==='Signed out'?': sign in on the site, then Recheck':'');cls='warn';}
+    if(stt==='Off'){txt='Off';cls='off';}else if(stt==='Ready'){txt=[r.account,r.found].filter(Boolean).join(' \u00b7 ')||'Connected';cls='ok';}else{txt=stt+(r.account?' ('+r.account+')':'')+(stt==='Signed out'?': sign in on the site, then Recheck':'');cls='warn';}
     var s=tr.querySelector('[data-f=state]');s.textContent=txt;s.className='state '+cls;tr.querySelector('[data-f=id]').textContent=c.home_id||'';
     var acts=tr.querySelector('.acts');if(panelOn&&acts){acts.innerHTML=c.enabled?'<button type="button" class="btn3" data-act="recheck">Recheck</button>':'';}
     else if(acts&&!acts.querySelector('.addnote')){var on=!!c.enabled;

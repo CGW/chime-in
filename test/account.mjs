@@ -45,7 +45,7 @@ await DB.prepare("INSERT INTO devices (id,member_id,token_hash,browser,version,c
 await DB.prepare("INSERT INTO device_channels (device_id,channel,enabled,state,account,checked_at,home_id) VALUES ('d1','linkedin',1,'ready','Test User · 1,431 followers · 500+ connections',?, 'in/testuser')").bind(new Date().toISOString()).run();
 const page2 = await (await worker.fetch(new Request(O + "/account", { headers: ck }), env)).text();
 if (process.env.DUMP2) (await import("node:fs")).writeFileSync(process.env.DUMP2, page2);
-ok("channel line reads like the extension", /Ready as Test User · 1,431 followers · 500\+ connections/.test(page2) && /Switch account on LinkedIn/.test(page2) && /data-act="recheck"/.test(page2) && /data-act="add"/.test(page2));
+ok("channel line reads like the extension", />Test User · 1,431 followers · 500\+ connections</.test(page2) && /Switch account on LinkedIn/.test(page2) && /data-act="recheck"/.test(page2) && /data-act="add"/.test(page2));
 const rc = (body) => worker.fetch(new Request(O + "/account/recheck", { method: "POST", headers: { ...ck, origin: O, "content-type": "application/json", "x-ci-csrf": csrf }, body: JSON.stringify(body) }), env);
 r = await rc({ channels: ["linkedin"], groups: false });let dv = JSON.parse((await DB.prepare("SELECT recheck FROM devices WHERE id='d1'").first()).recheck);
 ok("recheck queued for the extension", r.status === 200 && dv.channels[0] === "linkedin" && dv.groups === false);
