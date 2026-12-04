@@ -297,7 +297,9 @@ input.num{width:72px}textarea{resize:vertical}input[type=checkbox]{width:17px;he
 .tadd{margin-top:10px;max-width:640px}.tadd select{flex:0 0 140px}
 .btn3{background:#fff;border:1px solid #DDD5C9;border-radius:8px;padding:5px 10px;font:600 12.5px Inter,sans-serif;cursor:pointer;margin-right:4px}.btn3.rm{color:#9A3412}.btn3.addc{background:#B54A22;color:#fff;border-color:#B54A22}.btn3:disabled{opacity:.5}
 .acts{white-space:nowrap}.swc{width:76px}.swc iframe{width:72px;height:44px;border:0;display:block;background:transparent}.addnote{white-space:normal;max-width:240px;margin-top:6px;color:#9A3412}.chn{white-space:nowrap}.chn img{vertical-align:middle;margin-right:10px;border-radius:5px}.mk{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;margin-right:10px;border-radius:5px;background:#F3F0EB;color:#6B645B;font-size:10px;font-weight:700;vertical-align:middle}
-.state{font-weight:600}.state.ok{color:#166534}.state.off{color:#6B645B}.state.warn{color:#9A3412}
+.state{font-weight:600}.state.checking{color:#6B645B;display:flex;align-items:center;gap:8px}
+.spin{width:14px;height:14px;border:2px solid #E9E3DA;border-top-color:#C2410C;border-radius:50%;display:inline-block;animation:ci-spin .8s linear infinite;flex:none}
+@keyframes ci-spin{to{transform:rotate(360deg)}}.state.ok{color:#166534}.state.off{color:#6B645B}.state.warn{color:#9A3412}
 .btn{background:#B54A22;color:#fff;border:none;border-radius:12px;padding:12px 22px;font:600 15px Inter,sans-serif;cursor:pointer}.btn:disabled{opacity:.45;cursor:default}
 .btn2{background:#fff;border:1px solid #DDD5C9;border-radius:10px;padding:8px 14px;font:600 14px Inter,sans-serif;cursor:pointer}
 details{border-top:1px solid #F0EBE3;padding:10px 0}summary{cursor:pointer}pre{white-space:pre-wrap;word-break:break-word;background:#FAF8F5;border-radius:10px;padding:14px;font:13px/1.5 ui-monospace,Menlo,monospace;max-height:480px;overflow:auto}
@@ -350,7 +352,7 @@ q('.chn img').forEach(function(img){function swap(){var s=document.createElement
   if(img.complete&&!img.naturalWidth)swap();else img.addEventListener('error',swap);});
 var chMsg=document.getElementById('ch-msg'),chBody=document.getElementById('ch-body'),poller=null;
 // While a recheck runs, the row's Account cell shows only "Checking…"; paint() puts the content back.
-function checking(tr){var s=tr.querySelector('[data-f=state]');if(!s)return;s.textContent='Checking\u2026'+(tr.dataset.ch==='facebook'?' (Facebook takes a minute or two)':'');s.className='state';
+function checking(tr){var s=tr.querySelector('[data-f=state]');if(!s)return;s.innerHTML='<span class="spin" aria-hidden="true"></span>Checking\u2026'+(tr.dataset.ch==='facebook'?' <span class="m">(Facebook takes a minute or two)</span>':'');s.className='state checking';
   Array.prototype.forEach.call(s.parentNode.children,function(el){if(el!==s)el.hidden=true;});}
 function hdr(){return {'content-type':'application/json','x-ci-csrf':root.dataset.csrf};}
 function paint(st){var ch=(st&&st.channels)||{};
@@ -365,18 +367,18 @@ function paint(st){var ch=(st&&st.channels)||{};
   var offRows=Array.prototype.filter.call(chBody.rows,function(tr){var c=ch[tr.dataset.ch]||{};return !c.enabled;});
   document.getElementById('ch-addall').hidden=panelOn||!(offRows.length>1&&document.documentElement.getAttribute('data-chimein-connected')==='1');
   return Object.keys(ch).some(function(k){return ch[k].enabled;});}
-function watch(before,label){var n=0;clearInterval(poller);chMsg.textContent=label+' Waiting for your browser (up to a minute)…';
+function watch(before,label){var n=0;clearInterval(poller);chMsg.textContent='';
   poller=setInterval(function(){n++;fetch('/account/status').then(function(r){return r.json()}).then(function(st){
     var seen=Object.keys(st.channels||{}).some(function(k){var c=st.channels[k];return c.checked_at&&c.checked_at>before;});
     var heard=((st.browsers||[])[0]||{}).last_seen>before;
     var anyOn=Object.keys(st.channels||{}).some(function(k){return st.channels[k].enabled;});
     if(seen||n>=25)paint(st);
-    if(!anyOn&&(seen||heard)){clearInterval(poller);chMsg.textContent='Your browser answered, but no channels are switched on in it yet. Press Switch on all (one Allow), or Add on each channel you use.';}
-    else if(seen){clearInterval(poller);chMsg.textContent='Updated.';}else if(n>=25){clearInterval(poller);chMsg.textContent='No answer yet. Is Chrome open on the computer with the extension? It will update when it next checks in.';}
+    if(!anyOn&&(seen||heard)){clearInterval(poller);paint(st);chMsg.textContent='';}
+    else if(seen){clearInterval(poller);chMsg.textContent='';}else if(n>=25){clearInterval(poller);paint(st);chMsg.textContent='No answer yet. Is Chrome open on the computer with the extension? It will update when it next checks in.';}
   }).catch(function(){});},4000);}
-function ask(body,label){var before=new Date().toISOString();chMsg.textContent='Sending…';
+function ask(body,label){var before=new Date().toISOString();chMsg.textContent='';
   return fetch('/account/recheck',{method:'POST',headers:hdr(),body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j}})})
-  .then(function(x){if(!x.ok){chMsg.textContent=(x.j&&x.j.message)||'Could not send.';return false;}watch(before,label);return true;});}
+  .then(function(x){if(!x.ok){chMsg.textContent=(x.j&&x.j.message)||'Could not send.';fetch('/account/status').then(function(r){return r.json()}).then(paint).catch(function(){});return false;}watch(before,label);return true;});}
 // The extension in this browser: connect it to this account if it isn't yet (no trip through /setup).
 var pairing=false,pairedNow=false,panelOn=false;
 // The extension's own channel switches, shown right here (Chrome only lets the extension ask to Allow a site).
@@ -389,8 +391,8 @@ window.addEventListener('message',function(e){var d=e.data||{};if(!d.chimein||St
   var row=d.only?chBody.querySelector('tr[data-ch="'+d.only+'"]'):null,st=row&&row.querySelector('[data-f=state]');
   if(st&&d.chimein==='checking')checking(row);
   if(st&&d.chimein==='stopping'){st.textContent='Switching off\u2026';st.className='state off';}
-  if(d.chimein==='changed'){setTimeout(function(){fetch('/account/status').then(function(x){return x.json()}).then(function(st){paint(st);chMsg.textContent='Updated.';}).catch(function(){});},1500);}});
-function connect(){if(pairing)return;pairing=true;chMsg.textContent='Connecting this browser to your account…';
+  if(d.chimein==='changed'){setTimeout(function(){fetch('/account/status').then(function(x){return x.json()}).then(function(st){paint(st);chMsg.textContent='';}).catch(function(){});},1500);}});
+function connect(){if(pairing)return;pairing=true;chMsg.textContent='';
   fetch('/account/pair',{method:'POST',headers:hdr(),body:'{}'}).then(function(r){return r.json()}).then(function(j){
     if(!j.token){pairing=false;chMsg.textContent='Could not connect this browser. Reload the page and try again.';return;}
     document.documentElement.setAttribute('data-chimein-pair',j.token);pairedNow=true;window.dispatchEvent(new Event('chimein-pair'));
@@ -402,7 +404,7 @@ function extChanged(){var r=document.documentElement;
   if(c==='0')connect();
   else if(c==='1'&&pairedNow){pairedNow=false;pairing=false;ask({},'This browser is connected (extension '+(r.getAttribute('data-chimein-version')||'')+'). Reading your channels.');}
   if(c==='1')showPanel();
-  if(c==='1')fetch('/account/status').then(function(x){return x.json()}).then(function(st){if(!paint(st))chMsg.textContent='No channels are switched on in this browser yet. Press Switch on all (one Allow), or Add on each channel you use.';}).catch(function(){});}
+  if(c==='1')fetch('/account/status').then(function(x){return x.json()}).then(function(st){paint(st);}).catch(function(){});}
 new MutationObserver(extChanged).observe(document.documentElement,{attributes:true,attributeFilter:['data-chimein-ext','data-chimein-connected','data-chimein-pairerr']});extChanged();
 document.getElementById('ch-addall').addEventListener('click',function(){
   var ids=Array.prototype.filter.call(chBody.rows,function(tr){return tr.querySelector('[data-act=add]');}).map(function(tr){return tr.dataset.ch;});
