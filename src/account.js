@@ -369,7 +369,8 @@ function watch(before,label){var n=0;clearInterval(poller);chMsg.textContent=lab
   poller=setInterval(function(){n++;fetch('/account/status').then(function(r){return r.json()}).then(function(st){
     var seen=Object.keys(st.channels||{}).some(function(k){var c=st.channels[k];return c.checked_at&&c.checked_at>before;});
     var heard=((st.browsers||[])[0]||{}).last_seen>before;
-    var anyOn=paint(st);
+    var anyOn=Object.keys(st.channels||{}).some(function(k){return st.channels[k].enabled;});
+    if(seen||n>=25)paint(st);
     if(!anyOn&&(seen||heard)){clearInterval(poller);chMsg.textContent='Your browser answered, but no channels are switched on in it yet. Press Switch on all (one Allow), or Add on each channel you use.';}
     else if(seen){clearInterval(poller);chMsg.textContent='Updated.';}else if(n>=25){clearInterval(poller);chMsg.textContent='No answer yet. Is Chrome open on the computer with the extension? It will update when it next checks in.';}
   }).catch(function(){});},4000);}
