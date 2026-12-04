@@ -140,7 +140,6 @@ ${steps(5)}
 <h1>Add Chime In to Claude</h1>
 <p class="big">One custom connector, so Claude can find conversations and draft replies for you.</p>
 <div class="row"><a class="btn" href="${esc(addLink)}" target="_blank" rel="noopener">Add Chime In to Claude</a></div>
-<p class="m" style="max-width:560px">Claude opens with the name and address filled in: click <b>Add</b>, then <b>Connect</b>. If it opens empty, paste this address: <code id="mcp">${esc(mcp)}</code><button class="copy" type="button" id="cp">Copy</button></p>
 <div class="box" id="nextbox"><h3 id="nexth">Then: set up Chime In in Claude</h3>
 <p id="nextp" class="m" style="max-width:560px">Waiting for Claude to connect… Click <b>Add</b>, then <b>Connect</b> and approve. Don't see Connect? It's under Customize → Connectors → Chime In.</p>
 <div class="row"><a class="btn" id="startbtn" href="${START_SETUP}" target="_blank" rel="noopener" hidden>Start setup in Claude</a></div>
