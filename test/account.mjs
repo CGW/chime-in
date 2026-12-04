@@ -55,3 +55,8 @@ const st2 = JSON.parse((await DB.prepare("SELECT json FROM member_settings WHERE
 ok("remove switches it off in settings and asks the extension", r.status === 200 && dv.disable[0] === "youtube" && !st2.channels.includes("youtube"), JSON.stringify(st2.channels));
 r = await worker.fetch(new Request(O + "/account/status", { headers: ck }), env);
 ok("status for live updates", r.status === 200 && (await r.json()).channels.linkedin.row.status === "Ready");
+r = await worker.fetch(new Request(O + "/account/pair", { method: "POST", headers: { ...ck, origin: O, "content-type": "application/json", "x-ci-csrf": csrf }, body: "{}" }), env);
+const pj = await r.json();
+ok("settings page can connect this browser (one-time code)", r.status === 200 && /^cl_[a-z0-9]{12}$/.test(pj.token || ""), JSON.stringify(pj));
+r = await worker.fetch(new Request(O + "/account/pair", { method: "POST", headers: { ...ck, origin: O, "x-ci-csrf": "nope" }, body: "{}" }), env);
+ok("connect refuses a bad page token", r.status === 403);

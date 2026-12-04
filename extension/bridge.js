@@ -16,10 +16,30 @@
   }
   // The Chime In settings page (/account): tell it the extension is here, and open the Channels
   // screen when its "Add" button is pressed.
-  if (document.getElementById("acct")) {
-    document.documentElement.setAttribute("data-chimein-ext", "1");
+  const acct = document.getElementById("acct");
+  if (acct) {
+    const root = document.documentElement;
+    const want = (acct.getAttribute("data-email") || "").toLowerCase();
+    const mark = () => chrome.runtime.sendMessage({ type: "state" }, (st) => {
+      if (chrome.runtime.lastError) return;
+      const same = !!(st && st.connected && String(st.email || "").toLowerCase() === want);
+      root.setAttribute("data-chimein-version", (st && st.version) || "");
+      root.setAttribute("data-chimein-connected", same ? "1" : "0");
+      root.setAttribute("data-chimein-ext", "1");
+    });
+    try { mark(); } catch (e) { return; }
+    // The page asks to connect this browser (it fetched a one-time token for the signed-in member).
+    window.addEventListener("chimein-pair", () => {
+      const token = root.getAttribute("data-chimein-pair") || "";
+      try {
+        chrome.runtime.sendMessage({ type: "pair", token, api: location.origin, stay: true }, (res) => {
+          if (chrome.runtime.lastError || !res || !res.ok) { root.setAttribute("data-chimein-pairerr", (res && res.message) || "Couldn't connect this browser."); return; }
+          mark();
+        });
+      } catch (e) { root.setAttribute("data-chimein-pairerr", "The extension was updated. Reload this page."); }
+    });
     window.addEventListener("chimein-open", () => {
-      const ch = document.documentElement.getAttribute("data-chimein-open") || "";
+      const ch = root.getAttribute("data-chimein-open") || "";
       try { chrome.runtime.sendMessage({ type: "openChannels", channel: ch }); } catch (e) {}
     });
     return;

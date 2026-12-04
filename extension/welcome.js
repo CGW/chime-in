@@ -102,6 +102,8 @@ async function toggle(ch, on) {
     busy.delete(ch.id);
     if (r && r.channel) state.channels[ch.id] = r.channel;
     render();
+    // Opened from the settings page for this channel: done, go back there (it updates by itself).
+    if (focusCh === ch.id && r && r.channel && r.channel.state === "ready") setTimeout(() => send({ type: "backToAccount" }), 900);
   } else {
     try { await chrome.permissions.remove({ origins: ch.origins }); } catch (e) {}
     const r = await send({ type: "disable", id: ch.id });

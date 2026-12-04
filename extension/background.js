@@ -47,7 +47,8 @@ async function pair(msg, sender) {
   if (!r.ok || !data.device_token) return { ok: false, message: data.message || "This link has expired. Ask Claude for a new one." };
   if (old && old.token && old.api === api) fetch(api + "/ext/unlink", { method: "POST", headers: { authorization: "Bearer " + old.token } }).catch(() => {});
   await set({ api, token: data.device_token, email: data.email, pairedAt: Date.now() });
-  if (sender && sender.tab && sender.tab.id) chrome.tabs.update(sender.tab.id, { url: chrome.runtime.getURL("welcome.html") });
+  // From the install page, move on to the Channels screen; the settings page (stay) keeps its tab.
+  if (!msg.stay && sender && sender.tab && sender.tab.id) chrome.tabs.update(sender.tab.id, { url: chrome.runtime.getURL("welcome.html") });
   // A new connection starts empty on the server: report every channel now, and re-read the Skool list
   // (quick, no window). Facebook's list needs its small window, so the setup page asks for Recheck there.
   (async () => {
@@ -153,7 +154,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case "disable": return disable(msg.id);
       // From the Chime In settings page: open the Channels screen at one channel, so they can switch it on
       // (Chrome only accepts the site permission from a click on the extension's own page).
-      case "openChannels": await chrome.tabs.create({ url: chrome.runtime.getURL("welcome.html") + (CHANNELS.some((c) => c.id === msg.channel) ? "#ch=" + msg.channel : "") }); return { ok: true };
+      case "backToAccount": {
+        const { backTab } = await chrome.storage.session.get("backTab").catch(() => ({}));
+        if (backTab) { try { await chrome.tabs.update(backTab, { active: true }); } catch (e) {} }
+        if (sender && sender.tab && sender.tab.id) setTimeout(() => chrome.tabs.remove(sender.tab.id).catch(() => {}), 300);
+        return { ok: true };
+      }
+      case "openChannels": if (sender && sender.tab && sender.tab.id) await chrome.storage.session.set({ backTab: sender.tab.id }).catch(() => {});
+        await chrome.tabs.create({ url: chrome.runtime.getURL("welcome.html") + (CHANNELS.some((c) => c.id === msg.channel) ? "#ch=" + msg.channel : "") }); return { ok: true };
       case "openSetup": if (sender && sender.tab) chrome.tabs.update(sender.tab.id, { url: chrome.runtime.getURL("welcome.html") }); return { ok: true };
       case "setRunTime": await set({ runTime: String(msg.runTime || "07:30").slice(0, 5) }); return { ok: true };
       default: return { ok: false, message: "unknown" };

@@ -6,6 +6,7 @@
 import { ICON_LINKS } from "./icon.js";
 import { getSettings, cleanSettings, extStatus, linkFor } from "./beta.js";
 import { communityKey } from "./v4.js";
+import { makeInstallLink } from "./ext.js";
 
 const s = (v) => (v === undefined || v === null ? "" : String(v));
 const esc = (x) => s(x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -41,6 +42,12 @@ export async function handleAccount(request, env, url, path, m) {
   if (path === "/account/save" && request.method === "POST") return accountSave(request, env, url, m);
   if (path === "/account/status" && request.method === "GET") return json(await extStatus(env, m));
   if (path === "/account/recheck" && request.method === "POST") return accountRecheck(request, env, url, m);
+  if (path === "/account/pair" && request.method === "POST") {
+    // A one-time code so the extension in this browser can connect to the signed-in member, from this page.
+    if (request.headers.get("origin") !== url.origin || request.headers.get("x-ci-csrf") !== (await csrfFor(m._setupTok))) return json({ error: "bad_token" }, 403);
+    const link = await makeInstallLink(env, url.origin, m.id, false);
+    return json({ token: new URL(link).searchParams.get("t") });
+  }
   return new Response("Not found", { status: 404 });
 }
 
@@ -148,7 +155,7 @@ async function accountPage(env, url, m) {
   }).join("");
 
   const body = `<header><div class="brand">${LOGO}<span>Chime In</span></div><span class="who">Signed in as <b>${esc(m.email)}</b></span></header>
-<main id="acct" data-csrf="${esc(csrf)}">
+<main id="acct" data-csrf="${esc(csrf)}" data-email="${esc(m.email)}">
 <section class="lead"><div class="eye">Your account</div><h1>Chime In settings</h1>
 <p class="big">Everything Chime In keeps for you, in one place. Changes here apply from the next daily run. You can also change any of it by asking Claude.</p>
 <p class="m">Setup: <b>${esc(st.setup || "not started")}</b>${updated ? " · last changed " + esc(s(updated).slice(0, 16).replace("T", " ")) + " UTC" : ""}</p></section>
@@ -357,14 +364,29 @@ function watch(before,label){var n=0;clearInterval(poller);chMsg.textContent=lab
 function ask(body,label){var before=new Date().toISOString();chMsg.textContent='Sending…';
   return fetch('/account/recheck',{method:'POST',headers:hdr(),body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j}})})
   .then(function(x){if(!x.ok){chMsg.textContent=(x.j&&x.j.message)||'Could not send.';return false;}watch(before,label);return true;});}
+// The extension in this browser: connect it to this account if it isn't yet (no trip through /setup).
+var pairing=false,pairedNow=false;
+function connect(){if(pairing)return;pairing=true;chMsg.textContent='Connecting this browser to your account…';
+  fetch('/account/pair',{method:'POST',headers:hdr(),body:'{}'}).then(function(r){return r.json()}).then(function(j){
+    if(!j.token){pairing=false;chMsg.textContent='Could not connect this browser. Reload the page and try again.';return;}
+    document.documentElement.setAttribute('data-chimein-pair',j.token);pairedNow=true;window.dispatchEvent(new Event('chimein-pair'));
+  }).catch(function(){pairing=false;chMsg.textContent='Could not connect this browser (no connection).';});}
+function extChanged(){var r=document.documentElement;
+  if(r.getAttribute('data-chimein-pairerr')){chMsg.textContent=r.getAttribute('data-chimein-pairerr');pairing=false;return;}
+  if(r.getAttribute('data-chimein-ext')!=='1')return;
+  var c=r.getAttribute('data-chimein-connected');
+  if(c==='0')connect();
+  else if(c==='1'&&pairedNow){pairedNow=false;pairing=false;ask({},'This browser is connected (extension '+(r.getAttribute('data-chimein-version')||'')+'). Reading your channels.');}}
+new MutationObserver(extChanged).observe(document.documentElement,{attributes:true,attributeFilter:['data-chimein-ext','data-chimein-connected','data-chimein-pairerr']});extChanged();
 document.getElementById('ch-all').addEventListener('click',function(){ask({},'Rechecking every channel.');});
 document.getElementById('ch-groups').addEventListener('click',function(){ask({groups:true},'Re-reading your communities and groups (Facebook takes a minute or two and opens a small window).');});
 chBody.addEventListener('click',function(e){var b=e.target.closest('button[data-act]');if(!b)return;var tr=b.closest('tr'),p=tr.dataset.ch,name=tr.querySelector('b').textContent;
   if(b.dataset.act==='recheck')ask({channels:[p]},'Rechecking '+name+'.');
   else if(b.dataset.act==='remove'){if(!window.confirm('Remove '+name+' from Chime In? You can add it back any time.'))return;
     ask({disable:[p]},'Switching '+name+' off.').then(function(ok){if(!ok)return;var u=tr.querySelector('input[data-k=channels]');if(u)u.checked=false;b.parentNode.innerHTML='<span class="m">Removed</span>';});}
+  else if(b.dataset.act==='add'&&document.documentElement.getAttribute('data-chimein-connected')==='0'){chMsg.textContent='Connecting this browser first… then press Add again.';connect();}
   else if(b.dataset.act==='add'){var note=document.createElement('div');note.className='m addnote';var old=tr.querySelector('.addnote');if(old)old.remove();
-    if(document.documentElement.getAttribute('data-chimein-ext')==='1'){document.documentElement.setAttribute('data-chimein-open',p);window.dispatchEvent(new Event('chimein-open'));note.textContent='Opened Chime In in a new tab: switch on '+name+' there and click Allow, then press Recheck all here.';}
+    if(document.documentElement.getAttribute('data-chimein-ext')==='1'){document.documentElement.setAttribute('data-chimein-open',p);window.dispatchEvent(new Event('chimein-open'));note.textContent='In the Chime In tab that just opened: switch on '+name+' and click Allow. It closes by itself and this page updates.';watch(new Date().toISOString(),'Adding '+name+'.');}
     else note.textContent='Your Chime In extension needs updating to add '+name+' from here. For now: click the Chime In icon in Chrome\u2019s toolbar, open Channels and switch on '+name+'. Older versions don\u2019t have '+name+' yet.';
     b.parentNode.appendChild(note);}});
 save.addEventListener('click',function(){save.disabled=true;msg.textContent='Saving…';
