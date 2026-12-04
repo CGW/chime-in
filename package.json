@@ -2,9 +2,10 @@
   "name": "chime-in",
   "version": "1.0.0",
   "description": "",
-  "main": "worker.js",
+  "main": "src/index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --no-warnings --import ./test/register.mjs test/test.mjs && node --no-warnings --import ./test/register.mjs test/account.mjs",
+    "deploy:beta": "npm test && wrangler deploy --env beta"
   },
   "keywords": [],
   "author": "",
