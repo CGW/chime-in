@@ -353,7 +353,8 @@ export async function whoAmI(id) {
       }
       if (!u || !u.id) return null;
       const handle = u.handle ? "@" + u.handle : "";
-      return { name: u.name || handle || "signed in, no profile name yet", handle };
+      if (!u.name && !handle) return { name: "Signed in", handle: "", extra: "no public profile yet: set your name and @handle at substack.com/settings, then Recheck" };
+      return { name: u.name || handle, handle };
     }
     if (id === "linkedin") {
       const js = (await cookieVal("https://www.linkedin.com", "JSESSIONID")).replace(/"/g, "");
