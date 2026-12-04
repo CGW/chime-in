@@ -49,7 +49,7 @@ const rid = (p) => p + "_" + Array.from(crypto.getRandomValues(new Uint8Array(8)
 const sha = async (x) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(x))), (b) => b.toString(16).padStart(2, "0")).join("");
 const jparse = (v, f) => { try { return JSON.parse(v); } catch { return f; } };
 
-const PLATFORMS = ["skool", "facebook", "instagram", "linkedin"];
+const PLATFORMS = ["skool", "facebook", "instagram", "linkedin", "youtube", "substack"];
 const RULE_FIELDS = ["level", "promo_allowed", "promo_days", "promo_window", "promo_format", "promo_thread", "promo_limit",
   "links_allowed", "mention_own_community", "dm_promo_allowed", "ai_policy", "other_rules"];
 const EVENT_KINDS = ["post_removed", "flagged_ai", "rate_limited", "action_blocked", "member_removed", "warning_from_mod", "promo_stayed_up"];
@@ -158,16 +158,18 @@ export function communityKey(platform, url) {
   const host = u.hostname.toLowerCase().replace(/^(www|m|web)\./, "");
   const parts = u.pathname.split("/").filter(Boolean);
   let p = s(platform).toLowerCase();
-  if (!p) p = host.includes("skool") ? "skool" : host.includes("facebook") ? "facebook" : host.includes("instagram") ? "instagram" : host.includes("linkedin") ? "linkedin" : "";
+  if (!p) p = host.includes("skool") ? "skool" : host.includes("facebook") ? "facebook" : host.includes("instagram") ? "instagram" : host.includes("linkedin") ? "linkedin" : host.includes("youtube") || host === "youtu.be" ? "youtube" : host.includes("substack") ? "substack" : "";
   if (!PLATFORMS.includes(p)) throw new Error("Unknown platform for " + host);
   let path;
   if (p === "skool") path = parts[0] || "";
   else if (p === "facebook") path = parts[0] === "groups" ? "groups/" + (parts[1] || "") : parts[0] || "";
   else if (p === "linkedin") path = parts[0] === "groups" ? "groups/" + (parts[1] || "") : parts.slice(0, 2).join("/");
+  else if (p === "substack") path = host === "substack.com" ? (parts[0] || "") : host.endsWith(".substack.com") ? host.slice(0, -".substack.com".length) : host;
   else path = parts[0] || "";
   path = path.toLowerCase();
   if (!path) throw new Error("That link doesn't point to a community: " + s(url).slice(0, 80));
-  const canon = { skool: "https://www.skool.com/", facebook: "https://www.facebook.com/", instagram: "https://www.instagram.com/", linkedin: "https://www.linkedin.com/" }[p] + path;
+  const canon = p === "substack" ? (path.startsWith("@") ? "https://substack.com/" + path : path.includes(".") ? "https://" + path + "/" : "https://" + path + ".substack.com/")
+    : { skool: "https://www.skool.com/", facebook: "https://www.facebook.com/", instagram: "https://www.instagram.com/", linkedin: "https://www.linkedin.com/", youtube: "https://www.youtube.com/" }[p] + path;
   return { key: p + ":" + path, platform: p, url: canon };
 }
 

@@ -37,6 +37,23 @@ export const CHANNELS = [
     icon: "https://www.linkedin.com/favicon.ico",
     switchUrl: "https://www.linkedin.com/feed/",
   },
+  {
+    id: "youtube", label: "YouTube", mark: "YT", groupWord: null,
+    origins: ["https://www.youtube.com/*"],
+    cookies: [{ url: "https://www.youtube.com", name: "SAPISID" }, { url: "https://www.youtube.com", name: "__Secure-3PAPISID" }],
+    signIn: "https://accounts.google.com/ServiceLogin?service=youtube&continue=https://www.youtube.com/",
+    icon: "https://www.youtube.com/favicon.ico",
+    showAs: "handle",
+    switchUrl: "https://www.youtube.com/account",
+  },
+  {
+    id: "substack", label: "Substack", mark: "S", groupWord: null,
+    origins: ["https://substack.com/*"],
+    cookies: [{ url: "https://substack.com", name: "substack.sid" }, { url: "https://substack.com", name: "substack.lli" }],
+    signIn: "https://substack.com/sign-in",
+    icon: "https://substack.com/favicon.ico",
+    switchUrl: "https://substack.com/settings",
+  },
 ];
 
 export const byId = (id) => CHANNELS.find((c) => c.id === id);
@@ -285,12 +302,67 @@ export async function whoAmI(id) {
           return { name: f.first_name || f.username, handle: "@" + f.username, extra };
         }
       } catch (e) {}
+      // Instagram often doesn't answer these reads when they come from the extension in the background
+      // (seen 4 Dec 2026 on the store build), but the same read works inside an Instagram page. Do it there.
+      try {
+        const f = await harvestInTab("https://www.instagram.com/accounts/edit/", async () => {
+          const csrf = (document.cookie.match(/csrftoken=([^;]+)/) || [])[1] || "";
+          try {
+            const r = await fetch("/api/v1/accounts/edit/web_form_data/", { credentials: "include", headers: { "x-ig-app-id": "936619743392459", "x-csrftoken": csrf, "x-requested-with": "XMLHttpRequest" } });
+            const j = await r.json();
+            return j && j.form_data ? { username: j.form_data.username || "", first_name: j.form_data.first_name || "" } : null;
+          } catch (e) { return null; }
+        }, 30000);
+        if (f && f.username) {
+          const extra = await igCounts(f.username);
+          return { name: f.first_name || f.username, handle: "@" + f.username, extra };
+        }
+      } catch (e) {}
       const uid = await cookieVal("https://www.instagram.com", "ds_user_id");
       if (!uid) return null;
       const r = await fetch("https://www.instagram.com/api/v1/users/" + uid + "/info/", { credentials: "include", headers: { "x-ig-app-id": "936619743392459", "x-csrftoken": csrf } });
       const j = await r.json().catch(() => null);
       const u = j && j.user;
       return u ? { name: u.full_name || u.username, handle: u.username ? "@" + u.username : "", extra: countsText(u) } : null;
+    }
+    if (id === "youtube") {
+      // YouTube's own account switcher lists the channels on this Google sign-in; the one in use is "isSelected".
+      const read = async () => {
+        const r = await fetch("https://www.youtube.com/getAccountSwitcherEndpoint", { credentials: "include" });
+        return (await r.text()).replace(/^\)\]\}'\s*/, "");
+      };
+      let raw = "";
+      try { raw = await read(); } catch (e) {}
+      if (!/accountName/.test(raw)) {
+        try {
+          raw = await harvestInTab("https://www.youtube.com/account", async () => {
+            try { const r = await fetch("/getAccountSwitcherEndpoint", { credentials: "include" }); return (await r.text()).replace(/^\)\]\}'\s*/, ""); } catch (e) { return ""; }
+          }, 30000);
+        } catch (e) { raw = ""; }
+      }
+      let j = null; try { j = JSON.parse(raw); } catch (e) { return null; }
+      const accts = [];
+      (function walk(o, d) {
+        if (!o || typeof o !== "object" || d > 25) return;
+        if (o.accountName && (o.channelHandle || o.isSelected !== undefined)) accts.push(o);
+        for (const v of Object.values(o)) walk(v, d + 1);
+      })(j, 0);
+      const txt = (x) => (x && (x.simpleText || (Array.isArray(x.runs) ? x.runs.map((r) => r.text).join("") : ""))) || "";
+      const a = accts.find((x) => x.isSelected) || accts[0];
+      if (!a) return null;
+      const handle = txt(a.channelHandle);
+      return { name: txt(a.accountName) || handle, handle, others: accts.filter((x) => x !== a).map((x) => txt(x.channelHandle) || txt(x.accountName)).filter(Boolean) };
+    }
+    if (id === "substack") {
+      const read = async () => { const r = await fetch("https://substack.com/api/v1/user/profile/self", { credentials: "include" }); return r.ok ? r.json() : null; };
+      let u = null;
+      try { u = await read(); } catch (e) {}
+      if (!u || !u.id) {
+        try { u = await harvestInTab("https://substack.com/settings", async () => { try { const r = await fetch("/api/v1/user/profile/self", { credentials: "include" }); return r.ok ? await r.json() : null; } catch (e) { return null; } }, 30000); } catch (e) { u = null; }
+      }
+      if (!u || !u.id) return null;
+      const handle = u.handle ? "@" + u.handle : "";
+      return { name: u.name || handle || "signed in, no profile name yet", handle };
     }
     if (id === "linkedin") {
       const js = (await cookieVal("https://www.linkedin.com", "JSESSIONID")).replace(/"/g, "");

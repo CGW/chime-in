@@ -85,6 +85,7 @@ ok("promo groups sort first", plan.check_today[0].promo_today === true);
 ok("promo_today summary lists them", plan.promo_today.some((g) => g.id === "classifieds") && plan.promo_today.some((g) => g.id === "communityhub"));
 ok("home has 2 Skool + Instagram + LinkedIn", plan.home.length === 4);
 ok("DMs on all four", plan.dms.length === 4);
+ok("feeds on Instagram and LinkedIn", JSON.stringify(plan.feeds) === '["instagram","linkedin"]', JSON.stringify(plan.feeds));
 ok("wrong Instagram account is flagged", plan.wrong_account.length === 1 && plan.wrong_account[0].platform === "instagram" && plan.wrong_account[0].expected === "@dreamtechbff", JSON.stringify(plan.wrong_account));
 ok("LinkedIn account is not flagged", !plan.wrong_account.some((w) => w.platform === "linkedin"));
 ok("first run offers no new groups (baseline)", plan.new_groups.length === 0);
@@ -93,7 +94,7 @@ ok("plan stays a reasonable size", size < 40000, size + " characters");
 
 // 4. Done: nothing covered yet.
 let d = await callBeta(env, origin, m, "chimein_today", { action: "done", checked: [] });
-ok("done with nothing covered is not complete", d.complete === false && d.missing.length === 4 + 4 + 62, d.missing.length + " missing");
+ok("done with nothing covered is not complete", d.complete === false && d.missing.length === 4 + 4 + 2 + 62, d.missing.length + " missing");
 
 // 5. Done with messy spellings, a whole-channel skip, and two skips "because of time".
 const others = ot.map((g) => g);
@@ -101,7 +102,7 @@ const fbTwo = others.filter((g) => g.platform === "facebook").slice(0, 2);
 const checked = sk.map((g, i) => i % 3 === 0 ? { platform: "Skool", id: "https://www.skool.com/" + g.id + "?p=1" } : i % 3 === 1 ? { platform: "skool", id: g.name } : { platform: "skool", id: g.id.toUpperCase() })
   .concat(others.filter((g) => g.platform === "linkedin").map((g) => ({ platform: "LinkedIn", id: g.id.replace(/^company\//, "") })))
   .concat(others.filter((g) => g.platform === "facebook" && !fbTwo.includes(g)).map((g) => ({ platform: "FB", id: "https://www.facebook.com/groups/" + g.id + "/" })));
-d = await callBeta(env, origin, m, "chimein_today", { action: "done", checked, dms: ["Skool DMs", "linkedin", "Facebook"], home: ["skool", "linkedin:in/cgward"],
+d = await callBeta(env, origin, m, "chimein_today", { action: "done", checked, dms: ["Skool DMs", "linkedin", "Facebook"], feeds: ["LinkedIn feed"], home: ["skool", "linkedin:in/cgward"],
   skipped: [{ platform: "instagram", id: "", reason: "signed in as @christophergrantward, Switch accounts did not list @dreamtechbff" }].concat(fbTwo.map((g) => ({ platform: "facebook", id: g.id, reason: "because of time" }))) });
 ok("loosely spelled ids all match", d.covered.groups.startsWith(String(52 + others.filter((g) => g.platform !== "instagram").length - 2) + " of"), d.covered.groups);
 ok("only the two time-skipped groups are missing", d.complete === false && d.missing.length === 2 && d.missing.every((x) => x.startsWith("group facebook")), JSON.stringify(d.missing));
@@ -109,7 +110,7 @@ ok("'because of time' is rejected as a reason", (d.not_accepted || []).length ==
 ok("Instagram skip with a real reason covers its groups, DMs and home", !d.missing.some((x) => /instagram/.test(x)));
 
 // 6. Third call with the same gap: it must end, and say what wasn't covered.
-d = await callBeta(env, origin, m, "chimein_today", { action: "done", checked, dms: ["skool", "linkedin", "facebook"], home: ["skool", "linkedin"], skipped: [{ platform: "instagram", reason: "wrong account" }] });
+d = await callBeta(env, origin, m, "chimein_today", { action: "done", checked, dms: ["skool", "linkedin", "facebook"], feeds: ["linkedin"], home: ["skool", "linkedin"], skipped: [{ platform: "instagram", reason: "wrong account" }] });
 ok("third call never loops: list is sent with a not-covered line", d.complete === true && d.not_covered.length === 2, JSON.stringify(d.not_covered));
 
 // 7. Rotation recorded under the plan's own ids.

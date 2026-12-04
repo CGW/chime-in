@@ -29,7 +29,7 @@ export function betaAllowed(env, m) {
   return list.includes(String(m.email || "").toLowerCase());
 }
 
-export const BETA_INSTRUCTIONS = `Chime In BETA (by Dreamtech): daily social listening across Skool, Facebook, Instagram and LinkedIn, with the Chime In browser extension. Before doing anything else for Chime In, call chimein_start and follow the playbook it returns. This person's settings and notes (SOT, Drafts, History) are stored on this connector (chimein_my_setup, chimein_notes), not in project files; no Claude project or folder is needed. Triggers: "Set up Chime In", "Chime In, go", "Run my Chime In daily sweep", "Chime In: my browser extension is connected", or any request about their Chime In setup, communities or drafts.`;
+export const BETA_INSTRUCTIONS = `Chime In BETA (by Dreamtech): daily social listening across Skool, Facebook, Instagram, LinkedIn, YouTube and Substack, with the Chime In browser extension. Before doing anything else for Chime In, call chimein_start and follow the playbook it returns. This person's settings and notes (SOT, Drafts, History) are stored on this connector (chimein_my_setup, chimein_notes), not in project files; no Claude project or folder is needed. Triggers: "Set up Chime In", "Chime In, go", "Run my Chime In daily sweep", "Chime In: my browser extension is connected", or any request about their Chime In setup, communities or drafts.`;
 
 // ---------- the playbook, served a piece at a time ----------
 // Nothing hands Claude the whole method at once: chimein_start gives what's needed now, chimein_step the rest.
@@ -97,7 +97,7 @@ const SETTING_KEYS = {
   own_names: "array",        // their business, community, product and website names (for the rules check)
 };
 
-function cleanSettings(input) {
+export function cleanSettings(input) {
   const out = {};
   for (const [k, t] of Object.entries(SETTING_KEYS)) {
     if (!(k in (input || {}))) continue;
@@ -131,8 +131,8 @@ export const BETA_TOOLS = [
   },
   {
     name: "chimein_today",
-    description: "Today's Chime In plan, worked out by Chime In: action 'plan' returns the date in their time zone, home communities, DM channels, the watched groups to check today (rotation already done) with their known rules, caps, max replies, drafting mode and channels to skip. action 'done' with checked: [{platform, id}] (groups you actually read), dms: [channels you covered], home: [platform or platform:id covered], skipped: [{platform, id, reason}] records them so the rotation moves on, and replies with what is still missing from today's plan.",
-    inputSchema: { type: "object", required: ["action"], properties: { action: { type: "string", enum: ["plan", "done"] }, checked: { type: "array", items: { type: "object", properties: { platform: { type: "string" }, id: { type: "string" } } } }, dms: { type: "array", items: { type: "string" } }, home: { type: "array", items: { type: "string" } }, skipped: { type: "array", items: { type: "object", properties: { platform: { type: "string" }, id: { type: "string" }, reason: { type: "string" } } } } } },
+    description: "Today's Chime In plan, worked out by Chime In: action 'plan' returns the date in their time zone, home communities, DM channels, the watched groups to check today (rotation already done) with their known rules, caps, max replies, drafting mode and channels to skip. action 'done' with checked: [{platform, id}] (groups you actually read), dms: [channels you covered], feeds: [channels whose feed you scanned, e.g. instagram, linkedin], home: [platform or platform:id covered], skipped: [{platform, id, reason}] records them so the rotation moves on, and replies with what is still missing from today's plan.",
+    inputSchema: { type: "object", required: ["action"], properties: { action: { type: "string", enum: ["plan", "done"] }, checked: { type: "array", items: { type: "object", properties: { platform: { type: "string" }, id: { type: "string" } } } }, dms: { type: "array", items: { type: "string" } }, feeds: { type: "array", items: { type: "string" } }, home: { type: "array", items: { type: "string" } }, skipped: { type: "array", items: { type: "object", properties: { platform: { type: "string" }, id: { type: "string" }, reason: { type: "string" } } } } } },
   },
   {
     name: "chimein_notes",
@@ -142,13 +142,13 @@ export const BETA_TOOLS = [
   {
     name: "chimein_extension",
     description: "The Chime In browser extension for this person. action 'link': their setup page address (never expires; they sign in with their email the first time) to give them as a clickable link. 'status': connected browsers, each channel's state (ready / signed_out / off) and which account it uses, and how many groups were imported per channel. 'recheck': ask their browser extension to recheck now (sign-in, account, profile ids; with_groups also re-reads group lists), waits up to about a minute and returns the fresh status. Use it instead of asking them to press Recheck. 'groups': the communities and groups the extension imported (filter by platform and/or query; paged with offset; ids are what chimein_my_setup watch/home use).",
-    inputSchema: { type: "object", required: ["action"], properties: { action: { type: "string", enum: ["link", "status", "groups", "recheck"] }, channels: { type: "array", items: { type: "string", enum: ["skool", "facebook", "instagram", "linkedin"] }, description: "recheck: which channels (default: all switched on)" }, with_groups: { type: "boolean", description: "recheck: also re-read the group list (Facebook opens a small window for a minute or two). Default false." }, platform: { type: "string", enum: ["skool", "facebook", "instagram", "linkedin"] }, query: { type: "string" }, offset: { type: "integer" }, limit: { type: "integer" } } },
+    inputSchema: { type: "object", required: ["action"], properties: { action: { type: "string", enum: ["link", "status", "groups", "recheck"] }, channels: { type: "array", items: { type: "string", enum: ["skool", "facebook", "instagram", "linkedin", "youtube", "substack"] }, description: "recheck: which channels (default: all switched on)" }, with_groups: { type: "boolean", description: "recheck: also re-read the group list (Facebook opens a small window for a minute or two). Default false." }, platform: { type: "string", enum: ["skool", "facebook", "instagram", "linkedin"] }, query: { type: "string" }, offset: { type: "integer" }, limit: { type: "integer" } } },
   },
 ];
 
 const now = () => new Date().toISOString();
 
-async function extStatus(env, m) {
+export async function extStatus(env, m) {
   const devices = (await env.DB.prepare("SELECT id,browser,version,created,last_seen FROM devices WHERE member_id=? ORDER BY last_seen DESC").bind(m.id).all()).results;
   const channels = {};
   if (devices.length) {
@@ -158,7 +158,7 @@ async function extStatus(env, m) {
   const counts = (await env.DB.prepare("SELECT channel, COUNT(*) AS n FROM member_groups WHERE member_id=? GROUP BY channel").bind(m.id).all()).results;
   for (const c of counts) (channels[c.channel] = channels[c.channel] || { enabled: false, state: "off" }).groups = c.n;
   // The same wording the extension shows, so Claude's table matches it exactly.
-  const LABEL = { skool: "Skool", facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn" };
+  const LABEL = { skool: "Skool", facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn", youtube: "YouTube", substack: "Substack" };
   const WORD = { skool: "communities", facebook: "groups" };
   for (const [id, c] of Object.entries(channels)) {
     const parts = String(c.account || "").split(" · ");
@@ -358,7 +358,7 @@ export async function callBeta(env, origin, m, name, a) {
         const link = origin + "/setup";
         return { install_url: link, never_expires: true, show_as: "[Set up the extension and channels](" + link + ")", tell_them: "Click it on your computer, in Chrome (or Edge, Brave or Arc). The page walks you through it: add the extension, connect it, then switch on your channels." };
       }
-      if (a.action === "status") return await extStatus(env, m);
+      if (a.action === "status") return { ...(await extStatus(env, m)), account_url: origin + "/account" };
       if (a.action === "groups") {
         const lim = Math.min(Math.max(parseInt(a.limit, 10) || 100, 1), 200);
         const off = Math.max(parseInt(a.offset, 10) || 0, 0);
@@ -383,6 +383,8 @@ function linkFor(platform, id) {
   if (/^https:\/\//.test(id)) return id;
   if (platform === "instagram") return id.startsWith("#") ? "https://www.instagram.com/explore/tags/" + encodeURIComponent(id.slice(1)) + "/" : "https://www.instagram.com/" + encodeURIComponent(id.replace(/^@/, "")) + "/";
   if (platform === "linkedin") return id.startsWith("#") ? "https://www.linkedin.com/feed/hashtag/" + encodeURIComponent(id.slice(1)) + "/" : "https://www.linkedin.com/" + id.replace(/^\/+/, "") + (id.endsWith("/") ? "" : "/");
+  if (platform === "youtube") return "https://www.youtube.com/" + (id.startsWith("@") ? encodeURIComponent(id) : id.replace(/^\/+/, ""));
+  if (platform === "substack") return id.startsWith("@") ? "https://substack.com/" + encodeURIComponent(id) : /\./.test(id) ? "https://" + id.replace(/^\/+/, "") + "/" : "https://" + encodeURIComponent(id) + ".substack.com/";
   if (platform === "facebook") return "https://www.facebook.com/groups/" + encodeURIComponent(id) + "/";
   if (platform === "skool") return "https://www.skool.com/" + encodeURIComponent(id);
   return "";
@@ -391,7 +393,7 @@ function linkFor(platform, id) {
 // ---------- today's plan (rotation and rules decided here, not in the instructions) ----------
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 // Ids arrive in many spellings (a link, "@handle", "#tag", "company/x", a name) and platforms as "FB" or "Skool". Compare loosely.
-const P_ALIAS = { fb: "facebook", ig: "instagram", insta: "instagram", li: "linkedin", "linked in": "linkedin" };
+const P_ALIAS = { fb: "facebook", ig: "instagram", insta: "instagram", li: "linkedin", "linked in": "linkedin", yt: "youtube", "you tube": "youtube", ss: "substack" };
 const normP = (x) => { const p = String(x || "").toLowerCase().trim(); return P_ALIAS[p] || p; };
 const normId = (x) => String(x || "").toLowerCase().trim().replace(/^https?:\/\/[^/]+\//, "").replace(/^[@#]/, "").replace(/[?#].*$/, "").replace(/^(groups|explore\/tags|feed\/hashtag)\//, "").replace(/[\/\s]+$/, "");
 const lastSeg = (x) => normId(x).split("/").pop();
@@ -437,12 +439,16 @@ async function todayPlan(env, m, a) {
 
     const dmsIn = (Array.isArray(a.dms) ? a.dms : []).map((x) => String(x && typeof x === "object" ? x.platform || x.channel || "" : x).toLowerCase());
     const dmDone = (p) => dmsIn.some((x) => normP(x) === p || x.includes(p));
+    const feedsIn = (Array.isArray(a.feeds) ? a.feeds : []).map((x) => String(x && typeof x === "object" ? x.platform || x.channel || "" : x).toLowerCase());
+    const feedDone = (p) => feedsIn.some((x) => normP(x) === p || x.includes(p));
+    const feedSkipped = (p) => skipPlatforms.has(p) || strong.some((x) => normP(x.platform) === p && /feed/.test(normId(x.id)));
     const homeIn = (Array.isArray(a.home) ? a.home : []).map((x) => String(x && typeof x === "object" ? [x.platform, x.id].filter(Boolean).join(":") : x).toLowerCase().trim());
     const homeDone = (h) => { const p = normP(h.platform); const ks = [normId(h.id), lastSeg(h.id), normId(h.name)].filter(Boolean); return homeIn.some((x) => normP(x) === p || ks.some((k) => x === k || x.endsWith(":" + k) || x.endsWith("/" + k) || x.includes(k))); };
 
     const missing = [];
     for (const h of plan.home || []) if (!homeDone(h) && !homeSkipped(h)) missing.push("home " + h.platform + " " + (h.name || h.id));
     for (const p of plan.dms || []) if (!dmDone(normP(p)) && !dmSkipped(normP(p))) missing.push("DMs on " + p);
+    for (const p of plan.feeds || []) if (!feedDone(normP(p)) && !feedSkipped(normP(p))) missing.push("feed on " + p);
     for (const g of planGroups) if (!doneGroups.has(g.platform + "|" + g.id) && !groupSkipped(g)) missing.push("group " + g.platform + " " + (g.name || g.id));
 
     const calls = (Number(plan.done_calls) || 0) + 1;
@@ -457,12 +463,12 @@ async function todayPlan(env, m, a) {
       } catch (e) { /* best effort */ }
     }
 
-    const out = { ok: true, recorded: rec.size, covered: { groups: doneGroups.size + " of " + planGroups.length, dms: (plan.dms || []).filter((p) => dmDone(normP(p))).length + " of " + (plan.dms || []).length, home: (plan.home || []).filter(homeDone).length + " of " + (plan.home || []).length } };
+    const out = { ok: true, recorded: rec.size, covered: { groups: doneGroups.size + " of " + planGroups.length, dms: (plan.dms || []).filter((p) => dmDone(normP(p))).length + " of " + (plan.dms || []).length, feeds: (plan.feeds || []).filter((p) => feedDone(normP(p))).length + " of " + (plan.feeds || []).length, home: (plan.home || []).filter(homeDone).length + " of " + (plan.home || []).length } };
     if (weak.length) out.not_accepted = weak.slice(0, 20).map((x) => `${x.platform || ""} ${x.id || ""}: "${String(x.reason || "no reason given").slice(0, 80)}" is not a reason to skip`.trim());
     const listed = missing.slice(0, 40).join("; ") + (missing.length > 40 ? `; and ${missing.length - 40} more (see missing)` : "");
     if (missing.length && calls < 3) {
       out.complete = false; out.missing = missing;
-      out.instruction = "Not finished. Still to do now: " + listed + ". Go and do them (if a page won't load as text, take a screenshot and read it, or reload once), then call chimein_today done again with everything you covered so far. Only if one truly can't be done (signed out or the wrong account, page unreachable after two tries, a platform warning, or the community's rules ban it), pass it in `skipped` with that reason; for DMs use id \"dms\", for a whole channel leave id empty. \"No time\", \"slow\" and \"covered earlier today\" are not reasons: there is no time limit. Don't send the final list yet.";
+      out.instruction = "Not finished. Still to do now: " + listed + ". Go and do them (if a page won't load as text, take a screenshot and read it, or reload once), then call chimein_today done again with everything you covered so far. Only if one truly can't be done (signed out or the wrong account, page unreachable after two tries, a platform warning, or the community's rules ban it), pass it in `skipped` with that reason; for DMs use id \"dms\", for a feed id \"feed\", for a whole channel leave id empty. \"No time\", \"slow\" and \"covered earlier today\" are not reasons: there is no time limit. Don't send the final list yet.";
     } else if (missing.length) {
       // Third call with things still open: never loop forever. Send the list, and say plainly what wasn't covered.
       out.complete = true; out.not_covered = missing;
@@ -475,7 +481,11 @@ async function todayPlan(env, m, a) {
   }
 
   const { settings: st } = await getSettings(env, m.id);
-  if (st.setup !== "complete") return { ready: false, note: "Setup isn't finished yet. Follow chimein_start." };
+  // Step 7 is creating the scheduled task and its first run. If everything before it is saved, run anyway
+  // (the first "Run now" used to fail because setup was only marked complete after it).
+  const nearlyDone = /^step\s*[67]\b/i.test(String(st.setup || "")) && Object.values(st.watch || {}).some((l) => Array.isArray(l) && l.length);
+  if (st.setup !== "complete" && !nearlyDone) return { ready: false, note: "Setup isn't finished yet (last saved: " + (st.setup || "nothing") + "). Follow chimein_start." };
+  if (nearlyDone) { try { await saveSettings(db, m.id, { ...st, setup: "complete" }); } catch (e) { /* best effort */ } }
   const tz = st.timezone || "Europe/Rome";
   let today, day;
   try {
@@ -553,7 +563,7 @@ async function todayPlan(env, m, a) {
 
   // Signed in as a different account than the one they chose as home (Instagram and LinkedIn switch easily).
   const wrong_account = [];
-  for (const p of ["instagram", "linkedin"]) {
+  for (const p of ["instagram", "linkedin", "youtube"]) {
     const accts = (((st.home || {})[p]) || []).map((x) => String(x).toLowerCase().trim()).filter((x) => /^(@|in\/)/.test(x));
     const got = String((ext.channels[p] || {}).home_id || "").toLowerCase().trim();
     if (active.includes(p) && got && accts.length && !accts.includes(got)) wrong_account.push({ platform: p, signed_in_as: (ext.channels[p] || {}).home_id, expected: accts[0] });
@@ -584,26 +594,30 @@ async function todayPlan(env, m, a) {
   }
 
   const dmsList = Object.entries(st.dms || {}).filter(([p, on]) => on && active.includes(p)).map(([p]) => p);
+  // Instagram and LinkedIn conversations mostly happen in the feed, not in groups: scan it every run.
+  // Substack's conversations are in Notes (its feed); YouTube's are under recent videos, covered by home and watched channels.
+  const feedsList = ["instagram", "linkedin", "substack"].filter((p) => active.includes(p));
   try {
-    await db.prepare("INSERT INTO sweep_plans (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(m.id, JSON.stringify({ date: today, done_calls: 0, new_groups: new_groups.map((g) => ({ platform: g.platform, id: g.id })), groups: check_today.map((g) => ({ platform: g.platform, id: g.id, name: g.name })), dms: dmsList, home: home.map((h) => ({ platform: h.platform, id: h.id, name: h.name })) }), now()).run();
+    await db.prepare("INSERT INTO sweep_plans (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(m.id, JSON.stringify({ date: today, done_calls: 0, new_groups: new_groups.map((g) => ({ platform: g.platform, id: g.id })), groups: check_today.map((g) => ({ platform: g.platform, id: g.id, name: g.name })), dms: dmsList, feeds: feedsList, home: home.map((h) => ({ platform: h.platform, id: h.id, name: h.name })) }), now()).run();
   } catch (e) { /* plan memory is best effort */ }
 
   const otherPool = otherAll.length;
   return {
     ready: true,
     date: today, day, timezone: tz,
-    checklist: "Required today: " + [].concat(home.map((h) => "home " + h.platform + " " + (h.name || h.id)), dmsList.map((p) => "DMs on " + p), check_today.map((g) => "group " + g.platform + " " + (g.name || g.id))).join("; ") + ". When done call chimein_today done with checked (groups), dms (channels), home (platforms or platform:id) and skipped; it tells you what is still missing." + (wrong_account.length ? " First: " + wrong_account.map((w) => `${w.platform} is signed in as ${w.signed_in_as}, not ${w.expected}`).join("; ") + " (see wrong_account)." : ""),
+    checklist: "Required today: " + [].concat(home.map((h) => "home " + h.platform + " " + (h.name || h.id)), dmsList.map((p) => "DMs on " + p), feedsList.map((p) => "feed on " + p), check_today.map((g) => "group " + g.platform + " " + (g.name || g.id))).join("; ") + ". When done call chimein_today done with checked (groups), dms (channels), feeds (channels), home (platforms or platform:id) and skipped; it tells you what is still missing." + (wrong_account.length ? " First: " + wrong_account.map((w) => `${w.platform} is signed in as ${w.signed_in_as}, not ${w.expected}`).join("; ") + " (see wrong_account)." : ""),
     skip, channels: active,
     wrong_account,
     home,
     dms: dmsList,
+    feeds: feedsList,
     promo_today: check_today.filter((g) => g.promo_today).map((g) => ({ platform: g.platform, id: g.id, name: g.name })),
     check_today,
     new_groups,
     rotation: { skool: skoolPicked.length + " of " + skoolAll.length + " watched Skool groups this run", others_per_run: per, other_groups_watched: otherPool, other_groups_all_covered_within_days: Math.max(1, Math.ceil(otherPool / per)) },
     threads_per_group: Number(st.threads_per_group) || 1,
     max_items: Number(st.max_items) || 15,
-    caps: st.caps || { skool: 15, facebook: 10, linkedin: 8, instagram: 8 },
+    caps: { skool: 15, facebook: 10, linkedin: 8, instagram: 8, youtube: 8, substack: 8, ...(st.caps || {}) },
     drafting: st.drafting || "draft",
     discovery: st.discovery || "off",
     promotion: st.promotion || "",

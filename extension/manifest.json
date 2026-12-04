@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Chime In",
-  "version": "0.4.1",
-  "description": "Connects your Skool, Facebook, Instagram and LinkedIn accounts to Chime In, so it can find conversations worth joining for you.",
+  "version": "0.5.0",
+  "description": "Connects your Skool, Facebook, Instagram, LinkedIn, YouTube and Substack accounts to Chime In, so it can find conversations worth joining for you.",
   "minimum_chrome_version": "116",
   "permissions": [
     "storage",
@@ -20,7 +20,9 @@
     "https://api2.skool.com/*",
     "https://www.facebook.com/*",
     "https://www.instagram.com/*",
-    "https://www.linkedin.com/*"
+    "https://www.linkedin.com/*",
+    "https://www.youtube.com/*",
+    "https://substack.com/*"
   ],
   "background": {
     "service_worker": "background.js",

@@ -1,3 +1,5 @@
+import { ICON_LINKS, iconResponse } from "./icon.js";
+import { handleAccount } from "./account.js";
 import { V4_MIGRATIONS, INSTRUCTIONS, TOOLS, ADMIN_TOOLS_V4, callToolV4, VERSION } from "./v4.js";
 import { COVER_URI, COVER_MIME, COVER_META, COVER_HTML } from "./cover.js";
 import { EXT_MIGRATIONS, EXT_ADMIN_TOOLS, handleExt, callExtAdmin, makeInstallLink } from "./ext.js";
@@ -323,7 +325,7 @@ async function handleWelcome(request, env, url) {
 // The extension-based setup (beta): connector, sign in, then "Set up Chime In" in any chat.
 const setupSteps = (origin, email) => [
   `Open your setup page in Chrome on your computer: ${origin}/setup. Sign in with ${email} (we'll email you a code).`,
-  `The page walks you through the rest: add the Chime In extension, choose your channels (Skool, Facebook, Instagram, LinkedIn), then add Chime In to Claude.`,
+  `The page walks you through the rest: add the Chime In extension, choose your channels (Skool, Facebook, Instagram, LinkedIn, YouTube, Substack), then add Chime In to Claude.`,
   `Last step: open a new chat in Claude and say: Set up Chime In.`,
 ];
 
@@ -363,7 +365,7 @@ const TOKEN_TTL = 90 * 24 * 3600 * 1000;
 
 function page(title, inner, status = 200, extraHeaders = {}) {
   return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)}</title><meta name="robots" content="noindex">
+<title>${esc(title)}</title><meta name="robots" content="noindex">${ICON_LINKS}
 <style>:root{color-scheme:light}body{font:16px/1.55 system-ui,-apple-system,Segoe UI,sans-serif;margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f6f3ee;color:#1c1b19}
 .card{background:#fff;width:min(420px,92vw);box-sizing:border-box;border:1px solid #e6e1d8;border-radius:16px;padding:28px;box-shadow:0 6px 28px rgba(0,0,0,.06)}
 .brand{font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:#8a8378;margin-bottom:6px}h1{font-size:22px;margin:0 0 10px}p{color:#4d4840;margin:8px 0}
@@ -372,7 +374,7 @@ input.code{letter-spacing:.4em;font-size:22px;text-align:center}button,.button{d
 .m{font-size:13px;color:#8a8378}.err{color:#a3361f;font-weight:600}a{color:#1c1b19}</style></head>
 <body><div class="card"><div class="brand">Chime In · by Dreamtech</div>${inner}</div></body></html>`,
     { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", "x-frame-options": "DENY",
-      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https:; frame-ancestors 'none'", ...extraHeaders } });
+      "content-security-policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self' https:; frame-ancestors 'none'", ...extraHeaders } });
 }
 
 function discoveryAS(origin) {
@@ -572,7 +574,7 @@ async function oauthVerify(request, env) {
   if (!m) return page("Chime In", "<h1>No active account</h1><p>This email's Chime In access is off.</p>", 403);
   if (web) {
     await env.DB.prepare("DELETE FROM oauth_pending WHERE id=?").bind(p.id).run();
-    if (p.params.setup) return startSetupSession(env, m.id, new URL(request.url).origin);
+    if (p.params.setup) return startSetupSession(env, m.id, new URL(request.url).origin, p.params.next);
     return startWebSession(env, m.id);
   }
   const authCode = "ac_" + rand(32);
@@ -628,15 +630,17 @@ async function setupMember(request, env) {
 const approveKey = async (pid, tok) => (await sha256hex(pid + ":" + tok)).slice(0, 32);
 async function handleSetup(request, env, url) {
   const m = await setupMember(request, env);
+  const next = url.searchParams.get("next") === "account" ? "account" : "";
+  if (m && next) return Response.redirect(url.origin + "/account", 302);
   if (m) return Response.redirect(await makeInstallLink(env, url.origin, m.id, false), 302);
   const pid = "p_" + rand(24);
-  await env.DB.prepare("INSERT INTO oauth_pending (id,params,expires) VALUES (?,?,?)").bind(pid, JSON.stringify({ web: true, setup: true }), Date.now() + 30 * 60 * 1000).run();
+  await env.DB.prepare("INSERT INTO oauth_pending (id,params,expires) VALUES (?,?,?)").bind(pid, JSON.stringify({ web: true, setup: true, ...(next ? { next } : {}) }), Date.now() + 30 * 60 * 1000).run();
   return page("Set up Chime In", emailForm(pid, "", "", true));
 }
-async function startSetupSession(env, memberId, origin) {
+async function startSetupSession(env, memberId, origin, next) {
   const tok = "ws_" + rand(32);
   await env.DB.prepare("INSERT INTO web_sessions (hash,member_id,kind,expires,created) VALUES (?,?,?,?,?)").bind(await sha256hex(tok), memberId, "setup", Date.now() + SETUP_TTL, now()).run();
-  return new Response(null, { status: 302, headers: { location: origin + "/setup", "set-cookie": `${SETUP_COOKIE}=${tok}; Path=/; Max-Age=${SETUP_TTL / 1000}; HttpOnly; Secure; SameSite=Lax`, "cache-control": "no-store" } });
+  return new Response(null, { status: 302, headers: { location: origin + (next === "account" ? "/account" : "/setup"), "set-cookie": `${SETUP_COOKIE}=${tok}; Path=/; Max-Age=${SETUP_TTL / 1000}; HttpOnly; Secure; SameSite=Lax`, "cache-control": "no-store" } });
 }
 
 // The member page (/app) was retired in v0.4. A sign-in that started from an old page link lands here.
@@ -793,6 +797,7 @@ export default {
     BETA_MODE = isBeta(env);
     await ensureSchema(env.DB);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+    if (path === "/favicon.ico" || path === "/icon.png") return iconResponse(path);
     // MCP clients POST JSON-RPC (or carry a Bearer token); a person's browser GETs the page. /app and / also accept the connector.
     const looksMcp = request.method === "POST" ? /json/i.test(s(request.headers.get("content-type"))) : /^Bearer\s/i.test(s(request.headers.get("authorization"))) || /text\/event-stream/i.test(s(request.headers.get("accept")));
     if (path === "/mcp" || (MCP_PATHS.includes(path) && looksMcp && request.method !== "OPTIONS")) return withCors(await handleMcp(request, env, url));
@@ -807,6 +812,7 @@ export default {
     if (path === "/stripe" && request.method === "POST") return handleStripe(request, env);
     if (path === "/welcome") return handleWelcome(request, env, url);
     if (path === "/setup" && request.method === "GET") return handleSetup(request, env, url);
+    if (BETA_MODE && (path === "/account" || path === "/account/save")) return handleAccount(request, env, url, path, await setupMember(request, env));
     if (path === "/install" || path === "/privacy" || path.startsWith("/ext/")) { const r = await handleExt(request, env, url, path); if (r) return path.startsWith("/ext/") ? withCors(r) : r; }
     if (path === "/" || path === "/buy") return env.BUY_URL ? Response.redirect(env.BUY_URL, 302) : new Response("Chime In by Dreamtech", { status: 200 });
     return new Response("Not found", { status: 404 });

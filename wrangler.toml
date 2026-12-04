@@ -51,6 +51,7 @@ database_id = "a2663be8-1258-4c5a-863c-61bf03281e21"
 
 [env.beta.vars]
 BETA = "1"
+EXT_STORE_URL = "https://chromewebstore.google.com/detail/chime-in/pcljlaeloeledcfelicfoopdpgebpgff"
 BETA_EMAILS = ""
 OWNER_EMAILS = "christopher@dreamtechbff.com"
 MAIL_FROM = "Chime In <signin@dreamtechbff.com>"

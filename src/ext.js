@@ -1,3 +1,4 @@
+import { ICON_LINKS } from "./icon.js";
 // Chime In extension: server side (install link, pairing, channels, heartbeat).
 //
 // The extension is thin: it reads posts as plain data and posts what it is told. Everything
@@ -15,7 +16,7 @@
 // Vars: EXT_STORE_URL (Chrome Web Store listing; unset = dev build, the page shows Load unpacked steps)
 
 const LINK_TTL = 30 * 60 * 1000;
-const CHANNELS = ["skool", "facebook", "instagram", "linkedin"];
+const CHANNELS = ["skool", "facebook", "instagram", "linkedin", "youtube", "substack"];
 const STATES = ["ready", "signed_out", "no_permission", "off", "error"];
 
 export const EXT_MIGRATIONS = [
@@ -96,7 +97,7 @@ const LOGO = `<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"
 
 function installShell(title, body, nonce) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)}</title><meta name="robots" content="noindex">
+<title>${esc(title)}</title><meta name="robots" content="noindex">${ICON_LINKS}
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
 <style>
 :root{--ink:#1C1A17;--body:#45403A;--mute:#6B645B;--line:#E9E3DA;--soft:#F7F3ED;--acc:#C2410C;--acc-d:#9A3412;--tint:#FDF0E7}
@@ -113,6 +114,8 @@ h1{font-size:clamp(34px,5vw,52px);line-height:1.05}.big{font-size:19px;color:var
 aside{flex:1 1 380px;background:var(--soft);border-radius:20px;padding:32px;display:flex;flex-direction:column;gap:22px}
 .st{display:flex;gap:14px}.n{flex:0 0 32px;height:32px;border-radius:999px;background:#fff;border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px}.st p:first-child{font-weight:600}.st p+p{font-size:15px;color:var(--body)}
 .dev{border:1px dashed var(--acc);border-radius:14px;padding:16px 18px;background:var(--tint);font-size:15px;color:var(--body)}.dev ol{margin:8px 0 0;padding-left:20px}
+[hidden]{display:none!important}
+.share{display:flex;gap:10px;align-items:flex-start;max-width:560px;font-size:14px;line-height:1.45;color:#45403A;cursor:pointer}.share input{margin-top:3px;width:18px;height:18px;accent-color:#C2410C;flex:none}
 .ok{display:inline-flex;align-items:center;gap:10px;padding:10px 16px;border-radius:12px;background:#ECFDF3;color:#166534;font-weight:600;font-size:15px}
 .card{max-width:460px;margin:12vh auto;padding:0 24px;display:flex;flex-direction:column;gap:18px}
 code{font:14px ui-monospace,Menlo,monospace;background:#fff;padding:2px 6px;border-radius:6px;word-break:break-all}
@@ -121,6 +124,7 @@ code{font:14px ui-monospace,Menlo,monospace;background:#fff;padding:2px 6px;bord
 function connected(){return document.documentElement.getAttribute('data-chimein-ext')==='1'}
 function show(){var w=document.getElementById('ci-wait');if(connected()&&w){w.hidden=false;var a=document.getElementById('ci-add');if(a)a.hidden=true}}
 new MutationObserver(show).observe(document.documentElement,{attributes:true});show();
+var sh=document.getElementById('ci-share');if(sh)sh.addEventListener('change',function(){fetch(el.getAttribute('data-api')+'/ext/share',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token:el.getAttribute('data-token'),on:sh.checked})}).catch(function(){})});
 document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible'&&!connected())setTimeout(function(){if(!connected())location.reload()},1500)});
 })();</script>` : ""}</body></html>`;
 }
@@ -130,13 +134,13 @@ function htmlResponse(html, nonce, status = 200) {
     status,
     headers: {
       "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", "x-frame-options": "DENY",
-      "content-security-policy": `default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; script-src ${nonce ? `'nonce-${nonce}'` : "'none'"}; frame-ancestors 'none'; base-uri 'none'`,
+      "content-security-policy": `default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; script-src ${nonce ? `'nonce-${nonce}'` : "'none'"}; frame-ancestors 'none'; base-uri 'none'`,
     },
   });
 }
 
 function header(email) {
-  return `<header><div class="brand">${LOGO}<span>Chime In</span></div>${email ? `<span class="who">Signed in as <b>${esc(email)}</b></span>` : ""}</header>`;
+  return `<header><div class="brand">${LOGO}<span>Chime In</span></div>${email ? `<span class="who">Signed in as <b>${esc(email)}</b> · <a href="/account">Your settings</a></span>` : ""}</header>`;
 }
 
 async function installPage(request, env, url) {
@@ -145,8 +149,9 @@ async function installPage(request, env, url) {
   if (!row) {
     return htmlResponse(installShell("Link expired", `${header("")}<div class="card" id="ci-expired"><h1 style="font-size:34px">Let&#39;s pick up where you left off</h1><p class="big">This page needs a refresh.</p><p><a class="btn" href="/setup">Continue setup</a></p></div>`), "", 410);
   }
-  const m = await env.DB.prepare("SELECT email FROM members WHERE id=?").bind(row.member_id).first();
+  const m = await env.DB.prepare("SELECT email, share_rules FROM members WHERE id=?").bind(row.member_id).first();
   const email = m ? m.email : "";
+  const shareOn = !(m && (m.share_rules === 0 || m.share_rules === "0"));
   const b = browserOf(request.headers.get("user-agent"));
   if (!b.ok) {
     const where = b.why === "phone" ? "on a phone" : b.why === "safari" ? "in Safari" : "in Firefox";
@@ -167,14 +172,26 @@ async function installPage(request, env, url) {
 <p class="big">A small extension that reads your groups and, soon, finds posts worth replying to and sends the replies you approve. It works in your own browser, with your own logins. Nothing posts without your OK.</p>
 ${addBtn}
 <p class="ok" id="ci-wait" hidden>Extension found. Connecting…</p>
+<label class="share"><input type="checkbox" id="ci-share"${shareOn ? " checked" : ""}> <span>Share the community rules Chime In reads with other Chime In members, so everyone follows them. Never your posts, DMs or anything about you.</span></label>
 <p class="m">Works in Chrome, Edge, Brave and Arc on a computer.</p></section>
 <aside><h3 style="font-size:20px">What happens next</h3>
 <div class="st"><span class="n">2</span><div><p>Add the extension</p><p>Click <b>Add extension</b>. This tab then connects it to your account by itself.</p></div></div>
-<div class="st"><span class="n">3</span><div><p>Choose your channels</p><p>Skool, Facebook, Instagram, LinkedIn: one click each.</p></div></div>
+<div class="st"><span class="n">3</span><div><p>Choose your channels</p><p>Skool, Facebook, Instagram, LinkedIn, YouTube, Substack: one click each.</p></div></div>
 <div class="st"><span class="n">4</span><div><p>Add Chime In to Claude</p><p>One custom connector in Claude's settings. We show you exactly what to paste.</p></div></div>
 <div class="st"><span class="n">5</span><div><p>Set up Chime In</p><p>Open a new chat in Claude and say <b>Set up Chime In</b>.</p></div></div></aside>
 </main>`;
   return htmlResponse(installShell("Install Chime In", body, nonce), nonce);
+}
+
+// The "share community rules" box on the install page. The page's own link token says who it is;
+// it may already be used for pairing, so only its expiry counts here.
+async function saveShare(request, env) {
+  let b; try { b = await request.json(); } catch { return json({ error: "bad_request" }, 400); }
+  if (!/^cl_[a-z0-9]{12,32}$/.test(s(b.token))) return json({ error: "bad_request" }, 400);
+  const row = await env.DB.prepare("SELECT member_id, expires FROM ext_links WHERE hash=?").bind(await sha256hex(b.token)).first();
+  if (!row || row.expires < Date.now()) return json({ error: "link_expired" }, 410);
+  await env.DB.prepare("UPDATE members SET share_rules=? WHERE id=?").bind(b.on ? 1 : 0, row.member_id).run();
+  return json({ ok: true, share_rules: b.on ? "on" : "off" });
 }
 
 // ---------- API for the extension ----------
@@ -255,9 +272,9 @@ function privacyPage() {
 <h1 style="font-size:34px">Chime In: privacy</h1>
 <p class="m">Chime In is made by Dreamtech for members of Tech Mastery for Entrepreneurs. Last updated 3 December 2026.</p>
 <h3>What the Chime In browser extension reads</h3>
-<p class="big">Only on the sites you switch on (Skool, Facebook, Instagram, LinkedIn), and only while you're signed in to them in your own browser:</p>
+<p class="big">Only on the sites you switch on (Skool, Facebook, Instagram, LinkedIn, YouTube, Substack), and only while you're signed in to them in your own browser:</p>
 <ul class="big"><li>whether you're signed in (by checking that the site's login cookie exists);</li>
-<li>your account name or @handle on that site, and on Instagram and LinkedIn your follower, following and connection counts, so you can see which account Chime In is using;</li>
+<li>your account name or @handle on that site, and on Instagram and LinkedIn your follower, following and connection counts, so you can see which account Chime In is using (on YouTube, also the names of the other channels on the same Google sign-in, so you can pick the right one);</li>
 <li>the list of communities and groups you're in (name, link, member count).</li></ul>
 <h3>How often it runs</h3>
 <p class="big">Every 6 hours it re-checks that you're still signed in to the channels you switched on. Every minute it asks Chime In whether a fresh check has been requested from Claude; that request contains only a random device token, no personal content. It reads your account names and group lists again only when a check is asked for: by you in the extension, or by Claude during your Chime In setup and daily run.</p>
@@ -282,6 +299,7 @@ export async function handleExt(request, env, url, path) {
   if (path === "/install" && request.method === "GET") return installPage(request, env, url);
   if (!path.startsWith("/ext/")) return null;
   if (path === "/ext/pair" && request.method === "POST") return pair(request, env);
+  if (path === "/ext/share" && request.method === "POST") return saveShare(request, env);
   const who = await deviceFromRequest(request, env);
   if (!who) return json({ error: "not_connected" }, 401);
   const { d, m } = who;
@@ -318,7 +336,7 @@ export async function callExtAdmin(env, origin, m, name, a) {
   if (a.action === "link") {
     const test = target.access === "owner" || a.reusable === true;
     const link = await makeInstallLink(env, origin, target.id, test);
-    return { install_url: link, for: target.email, reusable: test, expires: test ? "in 30 days (test link, works every time)" : "in 30 minutes, one use", note: "Open it on the computer where the extension will run. Test build: the page shows the Load unpacked steps until EXT_STORE_URL is set." };
+    return { install_url: link, for: target.email, reusable: test, expires: test ? "in 30 days (test link, works every time)" : "in 30 minutes, one use", note: env.EXT_STORE_URL ? "Open it on the computer where the extension will run. The page has an Add to Chrome button (Chrome Web Store)." : "Open it on the computer where the extension will run. Test build: the page shows the Load unpacked steps until EXT_STORE_URL is set." };
   }
   if (a.action === "status") {
     const devices = (await env.DB.prepare("SELECT id,browser,version,created,last_seen FROM devices WHERE member_id=? ORDER BY created DESC").bind(target.id).all()).results;
