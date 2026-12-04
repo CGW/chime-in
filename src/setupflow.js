@@ -133,11 +133,7 @@ ${steps(5)}
 <ol class="big">
 <li>Copy this address: <code id="mcp">${esc(mcp)}</code><button class="copy" type="button" id="cp">Copy</button></li>
 <li>Open <a href="https://claude.ai/settings/connectors" target="_blank" rel="noopener">Claude → Settings → Connectors</a> and click <b>Add custom connector</b>.</li>
-<li>In <b>Name</b>, type <b>Chime In</b> (don't leave it empty). Paste the address, then click <b>Add</b>.</li>
-<li>Click <b>Connect</b> and sign in with <b>${esc(m.email)}</b>.</li>
 </ol>
-<div class="box"><h3>Step 6: Set up Chime In</h3>
-<p class="big" style="font-size:17px">Open a new chat in Claude (choose <b>Sonnet</b>), turn on Chime In in the chat's connector menu, and say <b>Set up Chime In</b>. Claude uses what it already knows about your business, themes and voice, so it's a few quick confirmations.</p></div>
 <p class="m">Change anything later on <a href="/account">your settings page</a>.</p></section>
 <aside><h3 style="font-size:20px">Done so far</h3>
 <div class="st"><span class="n">✓</span><div><p>Extension and channels</p><p>Connected in this browser.</p></div></div>
