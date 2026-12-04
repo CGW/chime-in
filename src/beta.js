@@ -29,7 +29,7 @@ export function betaAllowed(env, m) {
   return list.includes(String(m.email || "").toLowerCase());
 }
 
-export const BETA_INSTRUCTIONS = `Chime In BETA (by Dreamtech): daily social listening across Skool, Facebook, Instagram, LinkedIn, YouTube and Substack, with the Chime In browser extension. Before doing anything else for Chime In, call chimein_start and follow the playbook it returns. This person's settings and notes (SOT, Drafts, History) are stored on this connector (chimein_my_setup, chimein_notes), not in project files; no Claude project or folder is needed. Triggers: "Set up Chime In", "Chime In, go", "Run my Chime In daily sweep", "Chime In: my browser extension is connected", or any request about their Chime In setup, communities or drafts.`;
+export const BETA_INSTRUCTIONS = `Chime In BETA (by Dreamtech): daily social listening across Skool, Facebook, Instagram, LinkedIn, YouTube and Substack, with the Chime In browser extension. Before doing anything else for Chime In, call chimein_start and follow the playbook it returns. This person's settings and notes (SOT, Drafts, History) are stored on this connector (chimein_my_setup, chimein_notes), not in project files; no Claude project or folder is needed. Triggers: "Start Chime In", "Set up Chime In", "Chime In, go", "Run my Chime In daily sweep", "Chime In: my browser extension is connected", or any request about their Chime In setup, communities or drafts.`;
 
 // ---------- the playbook, served a piece at a time ----------
 // Nothing hands Claude the whole method at once: chimein_start gives what's needed now, chimein_step the rest.

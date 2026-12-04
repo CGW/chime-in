@@ -364,7 +364,8 @@ const esc = (x) => s(x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;",
 const CODE_TTL = 10 * 60 * 1000;
 const TOKEN_TTL = 90 * 24 * 3600 * 1000;
 
-function page(title, inner, status = 200, extraHeaders = {}) {
+function page(title, inner, status = 200, extraHeaders = {}, script = "") {
+  const nonce = script ? rand(16) : "";
   return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title><meta name="robots" content="noindex">${ICON_LINKS}
 <style>:root{color-scheme:light}body{font:16px/1.55 system-ui,-apple-system,Segoe UI,sans-serif;margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f6f3ee;color:#1c1b19}
@@ -373,9 +374,9 @@ function page(title, inner, status = 200, extraHeaders = {}) {
 label{display:block;font-size:14px;font-weight:600;margin:16px 0 6px}input{width:100%;box-sizing:border-box;padding:12px;font-size:16px;border:1px solid #cfc8bc;border-radius:10px}
 input.code{letter-spacing:.4em;font-size:22px;text-align:center}button,.button{display:block;text-align:center;text-decoration:none;box-sizing:border-box;width:100%;margin-top:16px;padding:12px;border:0;border-radius:10px;background:#1c1b19;color:#fff;font-size:16px;font-weight:600;cursor:pointer}
 .m{font-size:13px;color:#8a8378}.err{color:#a3361f;font-weight:600}a{color:#1c1b19}</style></head>
-<body><div class="card"><div class="brand">Chime In · by Dreamtech</div>${inner}</div></body></html>`,
+<body><div class="card"><div class="brand">Chime In · by Dreamtech</div>${inner}</div>${script ? `<script nonce="${nonce}">${script}</script>` : ""}</body></html>`,
     { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", "x-frame-options": "DENY",
-      "content-security-policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self' https:; frame-ancestors 'none'", ...extraHeaders } });
+      "content-security-policy": `default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self' https:; frame-ancestors 'none'${script ? `; script-src 'nonce-${nonce}'` : ""}`, ...extraHeaders } });
 }
 
 function discoveryAS(origin) {
@@ -479,10 +480,13 @@ async function oauthAuthorize(env, url, request) {
   env.DB.prepare("DELETE FROM oauth_pending WHERE expires < ?").bind(Date.now()).run().catch(() => {});
   // Already signed in on this browser (from the setup page)? One click instead of a second email code.
   const known = request && !url.searchParams.get("other") ? await setupMember(request, env) : null;
-  if (known) return page("Connect Chime In", `<h1>Connect Chime In to ${esc(client.client_name || "Claude")}</h1>
+  if (known) {
+    const opens = await opensSetupChat(env, known.id);
+    return page("Connect Chime In", `<h1>Connect Chime In to ${esc(client.client_name || "Claude")}</h1>
 <p>You're signed in as <b>${esc(known.email)}</b>.</p>
-<p><a class="btn" href="/oauth/approve?pid=${esc(pid)}&k=${await approveKey(pid, known._setupTok)}" style="display:block;text-align:center;background:#1C1A17;color:#fff;padding:14px;border-radius:12px;text-decoration:none;font-weight:600">Approve and connect</a></p>
-<p class="m"><a href="${esc(url.pathname + url.search + "&other=1")}">Use a different email</a></p>${nextStepNote()}`);
+<p><a class="btn" id="approve" href="/oauth/approve?pid=${esc(pid)}&k=${await approveKey(pid, known._setupTok)}" style="display:block;text-align:center;background:#1C1A17;color:#fff;padding:14px;border-radius:12px;text-decoration:none;font-weight:600">Approve and connect</a></p>
+<p class="m"><a href="${esc(url.pathname + url.search + "&other=1")}">Use a different email</a></p>${opens ? nextStepNote() : ""}`, 200, {}, opens ? openChatScript("approve", "click") : "");
+  }
   return page("Sign in to Chime In", emailForm(pid));
 }
 
@@ -549,21 +553,31 @@ async function oauthEmail(request, env) {
   const what = web
     ? `Entering the code opens your Chime In setup page. This browser stays signed in, so the same link works next time.`
     : `Entering the code connects Chime In to <b>${esc(app)}</b> as ${esc(email)}. You can disconnect it any time in Claude's settings.`;
+  const opens = !web && (await opensSetupChat(env, m.id));
   return page("Check your email", `<h1>Check your email</h1>
 <p>We sent a 6-digit code to <b>${esc(email)}</b>.</p>${devNote}
-<form method="POST" action="/oauth/verify"><input type="hidden" name="pid" value="${esc(p.id)}">
+<form method="POST" action="/oauth/verify" id="verify"><input type="hidden" name="pid" value="${esc(p.id)}">
 <label for="c">Code</label><input id="c" class="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required autofocus>
 <p class="m">${what}</p>
-<button type="submit">${web ? "Continue" : "Approve and connect"}</button></form>${web ? "" : nextStepNote()}`);
+<button type="submit">${web ? "Continue" : "Approve and connect"}</button></form>${opens ? nextStepNote() : ""}`, 200, {}, opens ? openChatScript("verify", "submit") : "");
+}
+
+// Should approving open a new Claude chat with the setup message? Only while their setup isn't finished.
+async function opensSetupChat(env, memberId) {
+  if (!BETA_MODE) return false;
+  try { const { settings: st } = await getSettings(env, memberId); return st.setup !== "complete"; } catch (e) { return false; }
+}
+// Approving also opens a new Claude chat with "Start Chime In" typed in, while this window finishes connecting.
+function openChatScript(id, ev) {
+  return `(function(){var el=document.getElementById(${JSON.stringify(id)});if(!el)return;el.addEventListener(${JSON.stringify(ev)},function(){try{window.open(${JSON.stringify(START_SETUP_URL)},'_blank','noopener');}catch(e){}});})();`;
 }
 
 // What to do after connecting, on the last page people see before they land back in Claude.
-const START_SETUP_URL = "https://claude.ai/new?q=" + encodeURIComponent("Set up Chime In");
+const START_SETUP_URL = "https://claude.ai/new?q=" + encodeURIComponent("Start Chime In");
 function nextStepNote() {
   if (!BETA_MODE) return "";
   return `<div style="margin-top:22px;padding:16px 18px;border-radius:12px;background:#FDF0E7">
-<p style="margin:0 0 8px"><b>Next, after you approve:</b> start a new chat in Claude and say <b>Set up Chime In</b>.</p>
-<p style="margin:0"><a href="${START_SETUP_URL}" target="_blank" rel="noopener" style="color:#9A3412;font-weight:600">Start setup in Claude →</a></p></div>`;
+<p style="margin:0"><b>Approving opens a new Claude chat</b> with <b>Start Chime In</b> typed in. Press Enter there to finish setting up (choose Sonnet first to save allowance).</p></div>`;
 }
 
 // Once, the first time a member's Claude connects while setup isn't finished: an email with the next step,
@@ -583,8 +597,8 @@ async function connectedEmail(env, memberId) {
       from: env.MAIL_FROM || "Chime In <onboarding@resend.dev>",
       to: [m.email],
       subject: "Chime In is connected to Claude: one last step",
-      text: `Chime In is now connected to your Claude.\n\nOne last step: open a new chat in Claude and say "Set up Chime In". Claude uses what it already knows about your business, so it's a few quick confirmations.\n\nStart setup: ${START_SETUP_URL}\n\nTip: choose Sonnet in the model menu first. It uses much less of your Claude allowance.\n\nChime In by Dreamtech`,
-      html: `<p>Chime In is now connected to your Claude.</p><p><b>One last step:</b> open a new chat in Claude and say <b>Set up Chime In</b>. Claude uses what it already knows about your business, so it's a few quick confirmations.</p><p><a href="${START_SETUP_URL}" style="display:inline-block;background:#B54A22;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:600">Start setup in Claude</a></p><p style="color:#6B645B">Tip: choose Sonnet in the model menu first. It uses much less of your Claude allowance.</p><p style="color:#888">Chime In by Dreamtech</p>`,
+      text: `Chime In is now connected to your Claude.\n\nOne last step: open a new chat in Claude and say "Start Chime In". Claude uses what it already knows about your business, so it's a few quick confirmations.\n\nStart setup: ${START_SETUP_URL}\n\nTip: choose Sonnet in the model menu first. It uses much less of your Claude allowance.\n\nChime In by Dreamtech`,
+      html: `<p>Chime In is now connected to your Claude.</p><p><b>One last step:</b> open a new chat in Claude and say <b>Start Chime In</b>. Claude uses what it already knows about your business, so it's a few quick confirmations.</p><p><a href="${START_SETUP_URL}" style="display:inline-block;background:#B54A22;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:600">Start setup in Claude</a></p><p style="color:#6B645B">Tip: choose Sonnet in the model menu first. It uses much less of your Claude allowance.</p><p style="color:#888">Chime In by Dreamtech</p>`,
     }),
   });
 }
