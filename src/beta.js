@@ -378,7 +378,7 @@ export async function callBeta(env, origin, m, name, a) {
 }
 
 // Instagram / LinkedIn watch ids aren't imported groups: build their links. @handle, #tag, in/x, company/x, groups/123.
-function linkFor(platform, id) {
+export function linkFor(platform, id) {
   id = String(id || "").trim();
   if (/^https:\/\//.test(id)) return id;
   if (platform === "instagram") return id.startsWith("#") ? "https://www.instagram.com/explore/tags/" + encodeURIComponent(id.slice(1)) + "/" : "https://www.instagram.com/" + encodeURIComponent(id.replace(/^@/, "")) + "/";

@@ -4,7 +4,8 @@
 // and a change made in chat shows up here. Signed in with the same browser sign-in as /setup.
 
 import { ICON_LINKS } from "./icon.js";
-import { getSettings, cleanSettings, extStatus } from "./beta.js";
+import { getSettings, cleanSettings, extStatus, linkFor } from "./beta.js";
+import { communityKey } from "./v4.js";
 
 const s = (v) => (v === undefined || v === null ? "" : String(v));
 const esc = (x) => s(x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -71,6 +72,7 @@ async function accountPage(env, url, m) {
   const groups = (await db.prepare("SELECT channel, group_id, name, url, members FROM member_groups WHERE member_id=? ORDER BY channel, members DESC, name").bind(m.id).all()).results;
   const notes = (await db.prepare("SELECT file, content, updated FROM member_notes WHERE member_id=?").bind(m.id).all()).results;
   const share = !(m.share_rules === 0 || m.share_rules === "0");
+  const targets = await buildTargets(db, m, st, groups);
   const nonce = rand(16);
   const csrf = await csrfFor(m._setupTok);
 
@@ -138,7 +140,14 @@ ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser |
 
 <section><h2>Your own spaces</h2><p class="m">Communities, pages and accounts you run. Chime In checks these first every run.</p><div class="lists">${listBlock("home", "Home", HINTS)}</div></section>
 
-<section><h2>Where Chime In listens</h2><p class="m">Watch as many as you like: Chime In checks them in rotation, so every one is covered every few days.</p><div class="lists">${listBlock("watch", "Watch", HINTS)}</div></section>
+<section id="targets"><h2>Where Chime In listens</h2>
+<p class="m">Every community, group, account and hashtag Chime In knows for you. Tick the ones to watch: as many as you like, they're checked in rotation so every one is covered every few days. Rules come from what Chime In has read on each community's page.</p>
+<div class="tbar"><select id="t-p" aria-label="Platform"><option value="">All platforms</option>${PLATFORMS.map((p) => `<option value="${p}">${LABEL[p]}</option>`).join("")}</select>
+<input type="search" id="t-q" placeholder="Search names" aria-label="Search targets"><label class="sw"><input type="checkbox" id="t-w"> Watching only</label>
+<span class="m" id="t-n"></span></div>
+<div class="tw tt"><table><thead><tr><th>Watch</th><th>Platform</th><th>Name</th><th>Members</th><th>Rules</th><th>Last checked</th></tr></thead><tbody id="t-body">${targets.map(targetRow).join("")}</tbody></table></div>
+<div class="add tadd"><select id="t-addp" aria-label="Platform to add to">${PLATFORMS.map((p) => `<option value="${p}">${LABEL[p]}</option>`).join("")}</select><input type="text" id="t-addid" placeholder="@handle, #hashtag, in/name, community slug or link" aria-label="Add a target"><button type="button" class="btn2" id="t-add">Add</button></div>
+</section>
 
 <section><h2>Sharing</h2><label class="sw"><input type="checkbox" data-k="share_rules"${share ? " checked" : ""}> Share the community rules Chime In reads with other Chime In members, so everyone follows them. Never your posts, DMs or anything about you.</label></section>
 
@@ -152,6 +161,60 @@ ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser |
       "content-security-policy": `default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
     },
   });
+}
+
+// Every target: watched ids (imported or typed, e.g. @handle, #tag), home spaces, and every group the
+// extension imported. Watched first, then the biggest. Rules from the shared rules book; last checked
+// from the rotation record.
+async function buildTargets(db, m, st, groups) {
+  const rows = new Map();
+  const put = (p, id, g, flags) => {
+    const k = p + "|" + id;
+    const r = rows.get(k) || { p, id: String(id), name: (g && g.name) || String(id), url: (g && g.url) || linkFor(p, String(id)), members: (g && g.members) || 0, watch: false, home: false };
+    Object.assign(r, flags); rows.set(k, r);
+  };
+  const byKey = new Map(groups.map((g) => [g.channel + "|" + g.group_id, g]));
+  for (const g of groups) put(g.channel, g.group_id, g, {});
+  for (const [p, ids] of Object.entries(st.watch || {})) for (const id of ids || []) put(p, id, byKey.get(p + "|" + id), { watch: true });
+  for (const [p, ids] of Object.entries(st.home || {})) for (const id of ids || []) put(p, id, byKey.get(p + "|" + id), { home: true });
+  const list = [...rows.values()].filter((r) => PLATFORMS.includes(r.p));
+  for (const r of list) { try { r.key = r.url ? communityKey(r.p, r.url).key : ""; } catch (e) { r.key = ""; } }
+  const rules = new Map();
+  const keys = [...new Set(list.map((r) => r.key).filter(Boolean))];
+  for (let i = 0; i < keys.length && i < 1600; i += 80) {
+    const part = keys.slice(i, i + 80);
+    try { for (const x of (await db.prepare(`SELECT key, fields, last_verified FROM community_rules WHERE key IN (${part.map(() => "?").join(",")})`).bind(...part).all()).results) rules.set(x.key, x); } catch (e) { /* rules stay unknown */ }
+  }
+  const swept = new Map((await db.prepare("SELECT platform, group_id, last_swept FROM member_sweeps WHERE member_id=?").bind(m.id).all()).results.map((x) => [x.platform + "|" + x.group_id, x.last_swept]));
+  for (const r of list) {
+    const x = rules.get(r.key);
+    let f = {}; try { f = x ? JSON.parse(x.fields || "{}") || {} : {}; } catch (e) { f = {}; }
+    r.rules = x ? ruleSummary(f) : "";
+    r.last = swept.get(r.p + "|" + r.id) || "";
+  }
+  return list.sort((a, b) => (b.home - a.home) || (b.watch - a.watch) || (b.members - a.members) || a.name.localeCompare(b.name));
+}
+
+function ruleSummary(f) {
+  const v = (k) => s(f[k]).trim();
+  const parts = [];
+  if (v("level")) parts.push(v("level"));
+  const pa = v("promo_allowed").toLowerCase();
+  if (pa) parts.push(/^(no|none)\b/.test(pa) ? "no promo" : "promo: " + v("promo_allowed") + (v("promo_days") && !/^(none|unknown|n\/a)$/i.test(v("promo_days")) ? " (" + v("promo_days") + ")" : ""));
+  if (v("links_allowed")) parts.push("links: " + v("links_allowed"));
+  if (/ban|no ai|not allowed/i.test(v("ai_policy"))) parts.push("bans AI posts");
+  return parts.join(" · ").slice(0, 220);
+}
+
+// Groups and communities have their own rules; accounts, channels, writers and hashtags don't.
+const isCommunity = (r) => r.p === "skool" || r.p === "facebook" || (r.p === "linkedin" && /^groups\//.test(r.id));
+
+function targetRow(r) {
+  const name = r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.name)}</a>` : esc(r.name);
+  const last = r.last ? esc(s(r.last).slice(0, 10)) : r.watch ? "not yet" : "";
+  return `<tr data-p="${r.p}" data-id="${esc(r.id)}" data-s="${esc((r.name + " " + r.id).toLowerCase())}"><td>${r.home ? "" : `<input type="checkbox" aria-label="Watch ${esc(r.name)}"${r.watch ? " checked" : ""}>`}</td>
+<td>${esc(LABEL[r.p])}</td><td>${name}${r.home ? '<span class="tag home">Yours</span>' : ""}${r.name !== r.id && !/^\d+$/.test(r.id) ? ` <span class="m">${esc(r.id)}</span>` : ""}</td>
+<td>${r.members ? Number(r.members).toLocaleString("en-US") : ""}</td><td class="r">${r.home ? '<span class="m">your own space</span>' : r.rules ? esc(r.rules) : isCommunity(r) ? '<span class="m">rules not read yet</span>' : '<span class="m">account or hashtag: no group rules</span>'}</td><td class="m">${last}</td></tr>`;
 }
 
 const LOGO = `<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="5" fill="#C2410C"/><circle cx="14" cy="14" r="9.5" fill="none" stroke="#C2410C" stroke-width="1.6" stroke-opacity=".45"/><circle cx="14" cy="14" r="13" fill="none" stroke="#C2410C" stroke-width="1.2" stroke-opacity=".2"/></svg>`;
@@ -177,13 +240,17 @@ h2{font:600 21px 'Space Grotesk',Inter,sans-serif;margin:0 0 6px}h4{margin:0 0 6
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin:12px 0}
 label{display:flex;flex-direction:column;gap:5px;font-size:13.5px;font-weight:600;color:#45403A;margin:8px 0}
 label.sw,label.chip{flex-direction:row;align-items:center;gap:8px;font-weight:500}
-input[type=text],input[type=time],input[type=number],select,textarea{font:inherit;font-weight:400;padding:9px 11px;border:1px solid #DDD5C9;border-radius:10px;background:#fff;color:#1C1A17;width:100%}
+input[type=text],input[type=search],input[type=time],input[type=number],select,textarea{font:inherit;font-weight:400;padding:9px 11px;border:1px solid #DDD5C9;border-radius:10px;background:#fff;color:#1C1A17;width:100%}
 input.num{width:72px}textarea{resize:vertical}input[type=checkbox]{width:17px;height:17px;accent-color:#C2410C}
 .days{display:flex;flex-wrap:wrap;gap:8px}.chip{border:1px solid #DDD5C9;border-radius:999px;padding:4px 12px;margin:0}
 .lists{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-top:10px}
 .plist{border:1px solid #F0EBE3;border-radius:12px;padding:12px 14px}.plist ul{list-style:none;margin:0 0 8px;padding:0;max-height:260px;overflow:auto}
 .plist li{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid #F6F2EC;font-size:14px}
 .x{border:none;background:none;color:#9A3412;font-size:18px;cursor:pointer;padding:0 6px}.add{display:flex;flex-wrap:wrap;gap:6px}.add select{flex:1 1 100%}.add input{flex:1}
+.tbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0}.tbar select,.tbar input[type=search]{width:auto;min-width:180px}.tbar label{margin:0}
+.tt{max-height:560px;overflow:auto;border:1px solid #F0EBE3;border-radius:12px}.tt table{margin:0}.tt thead th{position:sticky;top:0;background:#fff;z-index:1}
+.tt td{font-size:13.5px}.tt td.r{color:#45403A;max-width:300px}.tag{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 8px;border-radius:999px;background:#F3F0EB;color:#6B645B;margin-left:6px}.tag.home{background:#FDF0E7;color:#9A3412}
+.tadd{margin-top:10px;max-width:640px}.tadd select{flex:0 0 140px}
 .btn{background:#B54A22;color:#fff;border:none;border-radius:12px;padding:12px 22px;font:600 15px Inter,sans-serif;cursor:pointer}.btn:disabled{opacity:.45;cursor:default}
 .btn2{background:#fff;border:1px solid #DDD5C9;border-radius:10px;padding:8px 14px;font:600 14px Inter,sans-serif;cursor:pointer}
 details{border-top:1px solid #F0EBE3;padding:10px 0}summary{cursor:pointer}pre{white-space:pre-wrap;word-break:break-word;background:#FAF8F5;border-radius:10px;padding:14px;font:13px/1.5 ui-monospace,Menlo,monospace;max-height:480px;overflow:auto}
@@ -215,7 +282,23 @@ function collect(){
     else if(el.type==='checkbox'){o[k]=el.checked;}
     else{o[k]=el.value;}});
   q('.plist').forEach(function(box){o[box.dataset.kind][box.dataset.p]=Array.prototype.map.call(box.querySelectorAll('li'),function(li){return li.dataset.id});});
+  delete o.watch;o.watch={};
+  q('#t-body tr').forEach(function(tr){var p=tr.dataset.p;o.watch[p]=o.watch[p]||[];var c=tr.querySelector('input[type=checkbox]');if(c&&c.checked)o.watch[p].push(tr.dataset.id);});
   return o;}
+var tp=document.getElementById('t-p'),tq=document.getElementById('t-q'),tw=document.getElementById('t-w'),tn=document.getElementById('t-n'),tb=document.getElementById('t-body');
+function filt(){var p=tp.value,s=tq.value.toLowerCase().trim(),w=tw.checked,n=0,wn=0;
+  Array.prototype.forEach.call(tb.rows,function(tr){var c=tr.querySelector('input[type=checkbox]');var on=c&&c.checked;if(on)wn++;
+    var show=(!p||tr.dataset.p===p)&&(!s||tr.dataset.s.indexOf(s)>=0)&&(!w||on);tr.hidden=!show;if(show)n++;});
+  tn.textContent=n+' shown · '+wn+' watched';}
+[tp,tq,tw].forEach(function(el){el.addEventListener('input',filt);el.addEventListener('change',filt);});
+tb.addEventListener('change',filt);
+document.getElementById('t-add').addEventListener('click',function(){var p=document.getElementById('t-addp').value,inp=document.getElementById('t-addid'),id=inp.value.trim();if(!id)return;
+  var ex=Array.prototype.find.call(tb.rows,function(tr){return tr.dataset.p===p&&tr.dataset.id===id});
+  if(ex){ex.querySelector('input').checked=true;}else{var tr=document.createElement('tr');tr.dataset.p=p;tr.dataset.id=id;tr.dataset.s=id.toLowerCase();
+    var td=function(t){var x=document.createElement('td');x.textContent=t;return x};var c=document.createElement('td');var cb=document.createElement('input');cb.type='checkbox';cb.checked=true;c.appendChild(cb);
+    tr.appendChild(c);tr.appendChild(td(tp.querySelector('option[value="'+p+'"]').textContent));tr.appendChild(td(id));tr.appendChild(td(''));tr.appendChild(td('rules not read yet'));tr.appendChild(td('never'));tb.insertBefore(tr,tb.firstChild);}
+  inp.value='';mark();filt();});
+filt();
 save.addEventListener('click',function(){save.disabled=true;msg.textContent='Saving…';
   fetch('/account/save',{method:'POST',headers:{'content-type':'application/json','x-ci-csrf':root.dataset.csrf},body:JSON.stringify(collect())})
   .then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j}})})
