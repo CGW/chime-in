@@ -133,7 +133,6 @@ async function accountPage(env, url, m) {
     return `<tr data-ch="${p}"><td class="chn"><img src="${ICON[p]}" alt="" width="22" height="22" referrerpolicy="no-referrer"><b>${esc(LABEL[p])}</b></td>
 <td><div class="state ${sl.cls}" data-f="state">${esc(sl.text)}</div><div class="m" data-f="id">${c.home_id ? esc(c.home_id) : ""}</div>${on ? `<div class="m">Not you? <a href="${SWITCH[p]}" target="_blank" rel="noopener">Switch account on ${esc(LABEL[p])}</a>, then Recheck.</div>` : ""}</td>
 <td class="swc"></td><td class="acts">${on ? `<button type="button" class="btn3" data-act="recheck">Recheck</button><button type="button" class="btn3 rm" data-act="remove">Remove</button>` : `<button type="button" class="btn3 addc" data-act="add">Add</button>`}</td>
-<td><label class="sw"><input type="checkbox" data-k="channels" value="${p}"${chOn.has(p) ? " checked" : ""}> Use</label></td>
 <td><label class="sw"><input type="checkbox" data-k="dms" value="${p}"${(st.dms || {})[p] ? " checked" : ""}${p === "youtube" ? " disabled title=\"YouTube has no DMs\"" : ""}> DMs</label></td>
 <td><input type="number" min="0" max="50" data-k="caps" data-p="${p}" value="${esc(caps[p])}" class="num" aria-label="${esc(LABEL[p])} daily cap"></td></tr>`;
   }).join("");
@@ -161,9 +160,9 @@ async function accountPage(env, url, m) {
 <p class="m">Setup: <b>${esc(st.setup || "not started")}</b>${updated ? " · last changed " + esc(s(updated).slice(0, 16).replace("T", " ")) + " UTC" : ""}</p></section>
 
 <section><h2>Channels</h2>
-<p class="m">Your channels, as the Chime In extension sees them in this browser. Flip a switch to turn a channel on (Chrome asks you to Allow the site the first time) or off. Recheck after signing in or switching accounts. "Use" decides whether the daily run includes a channel; caps are the most items posted per day on that site.</p>
+<p class="m">Your channels, as the Chime In extension sees them in this browser. A channel that's on is one Chime In uses. Flip a switch to turn it on (Chrome asks you to Allow the site the first time) or off. Recheck after signing in or switching accounts. Caps are the most items posted per day on that site.</p>
 <div class="tbar"><button type="button" class="btn3 addc" id="ch-addall" hidden>Switch on all</button><button type="button" class="btn2" id="ch-all">Recheck all</button><button type="button" class="btn2" id="ch-groups">Re-read my groups</button><span class="m" id="ch-msg" role="status"></span></div>
-<div class="tw"><table><thead><tr><th>Channel</th><th>Account</th><th>On</th><th></th><th>Daily run</th><th>DMs</th><th>Cap</th></tr></thead><tbody id="ch-body">${chRows}</tbody></table></div>
+<div class="tw"><table><thead><tr><th>Channel</th><th>Account</th><th>On</th><th></th><th>DMs</th><th>Cap</th></tr></thead><tbody id="ch-body">${chRows}</tbody></table></div>
 ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser || "")} · extension ${esc((ext.browsers[0] || {}).version || "")} · last seen ${esc(s((ext.browsers[0] || {}).last_seen).slice(0, 16).replace("T", " "))} UTC</p>` : `<p class="warn">No browser connected yet. <a href="/setup">Set up the extension</a>.</p>`}</section>
 
 <section><h2>Daily run</h2><div class="grid">
@@ -322,9 +321,9 @@ q('.plist').forEach(function(box){
   if(sel)sel.addEventListener('change',function(){if(sel.value){add(sel.value,sel.options[sel.selectedIndex].text);sel.querySelector('option[value="'+CSS.escape(sel.value)+'"]').remove();sel.value='';}});
 });
 function collect(){
-  var o={channels:[],run_days:[],dms:{},caps:{},home:{},watch:{}};
+  var o={run_days:[],dms:{},caps:{},home:{},watch:{}};
   q('[data-k]').forEach(function(el){var k=el.dataset.k;
-    if(k==='channels'||k==='run_days'){if(el.checked)o[k].push(el.value);}
+    if(k==='run_days'){if(el.checked)o[k].push(el.value);}
     else if(k==='dms'){if(!el.disabled)o.dms[el.value]=el.checked;}
     else if(k==='caps'){o.caps[el.dataset.p]=Number(el.value);}
     else if(el.type==='checkbox'){o[k]=el.checked;}

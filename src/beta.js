@@ -494,7 +494,10 @@ async function todayPlan(env, m, a) {
   } catch { today = new Date().toISOString().slice(0, 10); day = DAYS[new Date().getDay()]; }
 
   const ext = await extStatus(env, m);
-  const wanted = Array.isArray(st.channels) && st.channels.length ? st.channels : Object.keys(ext.channels);
+  // The extension's on/off switch decides which channels Chime In uses. Without a connected browser, fall
+  // back to the channels saved in settings.
+  const switchedOn = Object.keys(ext.channels).filter((c) => ext.channels[c] && ext.channels[c].enabled);
+  const wanted = ext.connected && switchedOn.length ? switchedOn : Array.isArray(st.channels) && st.channels.length ? st.channels : Object.keys(ext.channels);
   const skip = wanted.filter((c) => ext.channels[c] && ext.channels[c].enabled && ext.channels[c].state !== "ready");
   const active = wanted.filter((c) => !skip.includes(c));
 
