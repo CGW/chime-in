@@ -292,38 +292,29 @@ export async function whoAmI(id) {
       return m ? { name: unescapeJson(m[1]), handle: "" } : null;
     }
     if (id === "instagram") {
-      const csrf = await cookieVal("https://www.instagram.com", "csrftoken");
-      try {
-        const r0 = await fetch("https://www.instagram.com/api/v1/accounts/edit/web_form_data/", { credentials: "include", headers: { "x-ig-app-id": "936619743392459", "x-csrftoken": csrf, "x-requested-with": "XMLHttpRequest" } });
-        const j0 = await r0.json().catch(() => null);
-        const f = j0 && j0.form_data;
-        if (f && f.username) {
-          const extra = await igCounts(f.username);
-          return { name: f.first_name || f.username, handle: "@" + f.username, extra };
-        }
-      } catch (e) {}
-      // Instagram often doesn't answer these reads when they come from the extension in the background
-      // (seen 4 Dec 2026 on the store build), but the same read works inside an Instagram page. Do it there.
-      try {
-        const f = await harvestInTab("https://www.instagram.com/accounts/edit/", async () => {
-          const csrf = (document.cookie.match(/csrftoken=([^;]+)/) || [])[1] || "";
+      // Instagram's own "who am I" reads. Since Dec 2026 accounts/edit/web_form_data no longer includes the
+      // username, so accounts/current_user comes first. Tried from the background, then inside an Instagram
+      // tab (Instagram sometimes answers only there).
+      const read = async () => {
+        const csrf = (typeof document !== "undefined" && (document.cookie.match(/csrftoken=([^;]+)/) || [])[1]) || "";
+        const H = { "x-ig-app-id": "936619743392459", "x-requested-with": "XMLHttpRequest", ...(csrf ? { "x-csrftoken": csrf } : {}) };
+        const base = typeof location !== "undefined" && /instagram\.com$/.test(location.hostname) ? "" : "https://www.instagram.com";
+        for (const u of ["/api/v1/accounts/current_user/?edit=true", "/api/v1/accounts/edit/web_form_data/"]) {
           try {
-            const r = await fetch("/api/v1/accounts/edit/web_form_data/", { credentials: "include", headers: { "x-ig-app-id": "936619743392459", "x-csrftoken": csrf, "x-requested-with": "XMLHttpRequest" } });
+            const r = await fetch(base + u, { credentials: "include", headers: H });
             const j = await r.json();
-            return j && j.form_data ? { username: j.form_data.username || "", first_name: j.form_data.first_name || "" } : null;
-          } catch (e) { return null; }
-        }, 30000);
-        if (f && f.username) {
-          const extra = await igCounts(f.username);
-          return { name: f.first_name || f.username, handle: "@" + f.username, extra };
+            const x = (j && (j.user || j.form_data)) || {};
+            if (x.username) return { username: x.username, name: x.full_name || x.first_name || "" };
+          } catch (e) { /* try the next one */ }
         }
-      } catch (e) {}
-      const uid = await cookieVal("https://www.instagram.com", "ds_user_id");
-      if (!uid) return null;
-      const r = await fetch("https://www.instagram.com/api/v1/users/" + uid + "/info/", { credentials: "include", headers: { "x-ig-app-id": "936619743392459", "x-csrftoken": csrf } });
-      const j = await r.json().catch(() => null);
-      const u = j && j.user;
-      return u ? { name: u.full_name || u.username, handle: u.username ? "@" + u.username : "", extra: countsText(u) } : null;
+        return null;
+      };
+      let u = null;
+      try { u = await read(); } catch (e) {}
+      if (!u) { try { u = await harvestInTab("https://www.instagram.com/accounts/edit/", read, 30000); } catch (e) { u = null; } }
+      if (!u || !u.username) return null;
+      const extra = await igCounts(u.username);
+      return { name: u.name || u.username, handle: "@" + u.username, extra };
     }
     if (id === "youtube") {
       // YouTube's own account switcher lists the channels on this Google sign-in; the one in use is "isSelected".
