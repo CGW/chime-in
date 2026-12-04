@@ -173,12 +173,15 @@ async function harvestSkoolCommunities() {
 async function harvestInTab(url, func, maxMs = 60000, visible = false, world = "ISOLATED") {
   let win = null, tab;
   if (visible) {
-    // Tucked into the bottom-right corner of the current window.
-    const W = 560, H = 820; // 380x460 read only 30 of 354; this size read them all
+    // A small window in the bottom-right corner, with the page zoomed out to 35%. Facebook only lists
+    // everything when the page is big (a 380x460 window read 30 of 354 groups; 560x820 read all), and at 35%
+    // zoom this small window shows Facebook a page of about 800x1000. Tested sizes: see the SOT.
+    const W = 280, H = 360, ZOOM = 0.35;
     const cur = await chrome.windows.getLastFocused().catch(() => null);
-    const pos = cur && cur.width ? { left: Math.max(0, cur.left + cur.width - W - 16), top: Math.max(0, cur.top + cur.height - H - 16) } : {};
+    const pos = cur && cur.width ? { left: Math.max(0, cur.left + cur.width - W - 8), top: Math.max(0, cur.top + cur.height - H - 8) } : {};
     win = await chrome.windows.create({ url, type: "popup", width: W, height: H, focused: true, ...pos });
     tab = win.tabs[0];
+    try { await chrome.tabs.setZoomSettings(tab.id, { mode: "automatic", scope: "per-tab" }); await chrome.tabs.setZoom(tab.id, ZOOM); } catch (e) { /* zoom is a nicety; the read still works */ }
   } else {
     tab = await chrome.tabs.create({ url, active: false });
   }
