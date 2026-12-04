@@ -443,6 +443,7 @@ export const COMPUTER_CHECKLIST = [
   ["The Claude desktop app is open", "Signed in to the same Claude account. It can sit in the background."],
   ["Chrome is open", "With the Chime In extension and the Claude extension (Claude in Chrome) both on."],
   ["You're signed in to your channels in Chrome", "Skool, Facebook, Instagram, LinkedIn, YouTube, Substack: whichever you use. The Chime In extension shows a ! if you've been signed out."],
+  ["Chime In is set to Always allow in Claude", "Once is enough: Claude's connector settings (https://claude.ai/customize/connectors) → Chime In → Always allow. Otherwise your morning run stops and waits for you."],
 ];
 
 async function readyEmail(env, m, st, nextRun) {

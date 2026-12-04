@@ -121,6 +121,7 @@ Beta: until the extension finds posts by itself, the daily sweep still runs in C
    2. **The Claude desktop app is open.** It can sit in the background.
    3. **Chrome is open,** with the Chime In extension and the Claude extension both on.
    4. **You're signed in** to your sites in Chrome (Skool, Facebook and the others you use).
+   5. **Chime In is set to Always allow in Claude** (once is enough): [Claude's connector settings](https://claude.ai/customize/connectors) → **Chime In** → **Always allow**. Otherwise your morning run stops and waits for you.
    <if `ready_mail_sent`: "I've emailed you this too.">
    **Want to see your first list now?** I can do your first run right here while you watch (about 10 minutes). Claude will ask your OK a few times, like opening Skool or Facebook in Chrome: click **Always allow** each time, so your morning runs don't have to ask. Reply **go** or **tomorrow**."
    Put the "One setting so your morning runs don't wait for you" line (step 2) just above "Want to see your first list now?", only if the task's approval setting isn't automatic.

@@ -29,6 +29,7 @@ select,input[type=time],input[type=text],input[type=number]{font:inherit;font-si
 .caps{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.caps label{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:15px}.caps input{width:72px}
 .risk{background:var(--soft);border-radius:14px;padding:18px 20px;font-size:15px;color:var(--body)}.risk ul{margin:8px 0;padding-left:20px}.risk li{margin:4px 0}
 .ack{display:flex;gap:10px;align-items:flex-start;font-weight:600}
+.two{margin:4px 0 0;padding-left:22px;display:flex;flex-direction:column;gap:18px;font-size:16px}.two li p{margin:0 0 8px}.btn.ghost{background:transparent;color:var(--acc);border:1.5px solid var(--acc)}
 .promise{display:flex;gap:12px;align-items:center;background:#EAF6EE;border:1.5px solid #2E7D4F;color:#1E5C38;border-radius:14px;padding:14px 18px;font-size:17px;font-weight:700;max-width:640px}.promise .i{font-size:22px;line-height:1}
 .err{background:#FDF0E7;color:#9A3412;border-radius:12px;padding:12px 16px;font-weight:600}
 ol.big{line-height:1.7;padding-left:22px;margin:0}
@@ -171,9 +172,14 @@ ${steps(6)}
 <section class="lead"><div class="eye">Step 6 of 6</div>
 <h1>You're ready</h1>
 <p class="ok" style="align-self:flex-start">✓ Chime In is connected to Claude</p>
-<p class="big">Start Chime In in Claude. It sets up your daily run for you, with nothing to fill in. Your first run then finds where to listen and learns how you write.</p>
+<p class="big">Two quick things in Claude, and you're done. Your first run then finds where to listen and learns how you write.</p>
 <p class="promise" role="note"><span class="i" aria-hidden="true">🔒</span><span>Chime In will NEVER post without your explicit approval.</span></p>
-<div class="row"><a class="btn" href="${START_SETUP}" target="_blank" rel="noopener">Start Chime In in Claude</a></div>
+<ol class="two">
+<li><p><b>Let Chime In work while you sleep.</b> Your morning run can't stop to ask you. In Claude's connector settings, click <b>Chime In</b>, and set its tools to <b>Always allow</b>.</p>
+<p><a class="btn ghost" href="https://claude.ai/customize/connectors" target="_blank" rel="noopener">Open connector settings</a></p></li>
+<li><p><b>Start Chime In.</b> Claude sets up your daily run for you.</p>
+<div class="row"><a class="btn" href="${START_SETUP}" target="_blank" rel="noopener">Start Chime In in Claude</a></div></li>
+</ol>
 <p class="m" style="max-width:560px"><b>Claude will ask for your OK a few times</b> (to create your daily run, and to open your sites in Chrome during your first run). Click <b>Allow</b> or <b>Always allow</b> each time. It only asks during setup.</p>
 <p class="m" style="max-width:560px">Opens a new chat with <b>Start Chime In</b> typed in: press Enter. Tip: choose <b>Sonnet</b> in the model menu first. It uses much less of your Claude allowance.</p>
 <p class="m">Change anything later on <a href="/account">your settings page</a>.</p></section>
