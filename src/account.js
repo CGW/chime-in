@@ -349,12 +349,16 @@ filt();
 q('.chn img').forEach(function(img){function swap(){var s=document.createElement('span');s.className='mk';s.textContent=(img.closest('tr').dataset.ch||'?').slice(0,2).toUpperCase();img.replaceWith(s);}
   if(img.complete&&!img.naturalWidth)swap();else img.addEventListener('error',swap);});
 var chMsg=document.getElementById('ch-msg'),chBody=document.getElementById('ch-body'),poller=null;
+// While a recheck runs, the row's Account cell shows only "Checking…"; paint() puts the content back.
+function checking(tr){var s=tr.querySelector('[data-f=state]');if(!s)return;s.textContent='Checking\u2026'+(tr.dataset.ch==='facebook'?' (Facebook takes a minute or two)':'');s.className='state';
+  Array.prototype.forEach.call(s.parentNode.children,function(el){if(el!==s)el.hidden=true;});}
 function hdr(){return {'content-type':'application/json','x-ci-csrf':root.dataset.csrf};}
 function paint(st){var ch=(st&&st.channels)||{};
   Array.prototype.forEach.call(chBody.rows,function(tr){var c=ch[tr.dataset.ch]||{},r=c.row||{};
     var stt=r.status||'Off',txt,cls;
     if(stt==='Off'){txt='Off';cls='off';}else if(stt==='Ready'){txt=[r.account,r.found].filter(Boolean).join(' \u00b7 ')||'Connected';cls='ok';}else{txt=stt+(r.account?' ('+r.account+')':'')+(stt==='Signed out'?': sign in on the site, then Recheck':'');cls='warn';}
-    var s=tr.querySelector('[data-f=state]');s.textContent=txt;s.className='state '+cls;tr.querySelector('[data-f=id]').textContent=c.home_id||'';
+    var s=tr.querySelector('[data-f=state]');s.textContent=txt;s.className='state '+cls;
+    Array.prototype.forEach.call(s.parentNode.children,function(el){el.hidden=false;});tr.querySelector('[data-f=id]').textContent=c.home_id||'';
     var acts=tr.querySelector('.acts');if(panelOn&&acts){acts.innerHTML=c.enabled?'<button type="button" class="btn3" data-act="recheck">Recheck</button>':'';}
     else if(acts&&!acts.querySelector('.addnote')){var on=!!c.enabled;
       acts.innerHTML=on?'<button type="button" class="btn3" data-act="recheck">Recheck</button><button type="button" class="btn3 rm" data-act="remove">Remove</button>':'<button type="button" class="btn3 addc" data-act="add">Add</button>';}});
@@ -382,7 +386,7 @@ function showPanel(){var r=document.documentElement,id=r.getAttribute('data-chim
   fetch('/account/status').then(function(x){return x.json()}).then(paint).catch(function(){});}
 window.addEventListener('message',function(e){var d=e.data||{};if(!d.chimein||String(e.origin).indexOf('chrome-extension://')!==0)return;
   var row=d.only?chBody.querySelector('tr[data-ch="'+d.only+'"]'):null,st=row&&row.querySelector('[data-f=state]');
-  if(st&&d.chimein==='checking'){st.textContent='Checking\u2026'+(d.only==='facebook'?' (Facebook takes a minute or two)':'');st.className='state';}
+  if(st&&d.chimein==='checking')checking(row);
   if(st&&d.chimein==='stopping'){st.textContent='Switching off\u2026';st.className='state off';}
   if(d.chimein==='changed'){setTimeout(function(){fetch('/account/status').then(function(x){return x.json()}).then(function(st){paint(st);chMsg.textContent='Updated.';}).catch(function(){});},1500);}});
 function connect(){if(pairing)return;pairing=true;chMsg.textContent='Connecting this browser to your account…';
@@ -405,10 +409,10 @@ document.getElementById('ch-addall').addEventListener('click',function(){
   var list=(used.length?used:ids).join(',');if(!list)return;
   document.documentElement.setAttribute('data-chimein-open',list);window.dispatchEvent(new Event('chimein-open'));
   chMsg.textContent='In the Chime In tab that just opened: press Switch on all, then Allow. It closes by itself and this page updates.';watch(new Date().toISOString(),'Switching on your channels.');});
-document.getElementById('ch-all').addEventListener('click',function(){ask({},'Rechecking every channel.');});
+document.getElementById('ch-all').addEventListener('click',function(){Array.prototype.forEach.call(chBody.rows,function(tr){if(tr.querySelector('[data-act=recheck]'))checking(tr);});ask({},'Rechecking every channel.');});
 document.getElementById('ch-groups').addEventListener('click',function(){ask({groups:true},'Re-reading your communities and groups (Facebook takes a minute or two and opens a small window).');});
 chBody.addEventListener('click',function(e){var b=e.target.closest('button[data-act]');if(!b)return;var tr=b.closest('tr'),p=tr.dataset.ch,name=tr.querySelector('b').textContent;
-  if(b.dataset.act==='recheck')ask({channels:[p]},'Rechecking '+name+'.');
+  if(b.dataset.act==='recheck'){checking(tr);ask({channels:[p]},'Rechecking '+name+'.');}
   else if(b.dataset.act==='remove'){if(!window.confirm('Remove '+name+' from Chime In? You can add it back any time.'))return;
     ask({disable:[p]},'Switching '+name+' off.').then(function(ok){if(!ok)return;var u=tr.querySelector('input[data-k=channels]');if(u)u.checked=false;b.parentNode.innerHTML='<span class="m">Removed</span>';});}
   else if(b.dataset.act==='add'&&document.documentElement.getAttribute('data-chimein-connected')==='0'){chMsg.textContent='Connecting this browser first… then press Add again.';connect();}
