@@ -133,7 +133,7 @@ async function accountPage(env, url, m) {
     return `<tr data-ch="${p}"><td class="chn"><img src="${ICON[p]}" alt="" width="22" height="22" referrerpolicy="no-referrer"><b>${esc(LABEL[p])}</b></td>
 <td><div class="state ${sl.cls}" data-f="state">${esc(sl.text)}</div><div class="m" data-f="id">${c.home_id ? esc(c.home_id) : ""}</div>${on ? `<div class="m">Not you? <a href="${SWITCH[p]}" target="_blank" rel="noopener">Switch account on ${esc(LABEL[p])}</a>, then Recheck.</div>` : ""}</td>
 <td class="swc"></td><td class="acts">${on ? `<button type="button" class="btn3" data-act="recheck">Recheck</button><button type="button" class="btn3 rm" data-act="remove">Remove</button>` : `<button type="button" class="btn3 addc" data-act="add">Add</button>`}</td>
-<td><label class="sw"><input type="checkbox" data-k="dms" value="${p}"${(st.dms || {})[p] ? " checked" : ""}${p === "youtube" ? " disabled title=\"YouTube has no DMs\"" : ""}> DMs</label></td>
+<td>${p === "youtube" ? `<span class="m" title="YouTube has no DMs">–</span>` : `<input type="checkbox" data-k="dms" value="${p}" aria-label="${esc(LABEL[p])} DMs"${(st.dms || {})[p] ? " checked" : ""}>`}</td>
 <td><input type="number" min="0" max="50" data-k="caps" data-p="${p}" value="${esc(caps[p])}" class="num" aria-label="${esc(LABEL[p])} daily cap"></td></tr>`;
   }).join("");
 
