@@ -129,6 +129,7 @@ async function toggle(ch, on) {
     }
     state.channels[ch.id] = { ...(state.channels[ch.id] || {}), enabled: true };
     busy.add(ch.id); render();
+    tellPage("checking");
     const r = await send({ type: "check", id: ch.id, groups: true });
     busy.delete(ch.id);
     if (r && r.channel) state.channels[ch.id] = r.channel;
@@ -137,6 +138,7 @@ async function toggle(ch, on) {
     tellPage("changed");
     if (!EMBED && focusCh === ch.id && r && r.channel && r.channel.state === "ready") setTimeout(() => send({ type: "backToAccount" }), 900);
   } else {
+    tellPage("stopping");
     try { await chrome.permissions.remove({ origins: ch.origins }); } catch (e) {}
     const r = await send({ type: "disable", id: ch.id });
     if (r && r.channel) state.channels[ch.id] = r.channel;
@@ -147,6 +149,7 @@ async function toggle(ch, on) {
 
 async function recheck(ch) {
   busy.add(ch.id); render();
+  tellPage("checking");
   const r = await send({ type: "check", id: ch.id, groups: true });
   busy.delete(ch.id);
   if (r && r.channel) state.channels[ch.id] = r.channel;
