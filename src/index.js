@@ -4,7 +4,7 @@ import { handleSetupFlow } from "./setupflow.js";
 import { V4_MIGRATIONS, INSTRUCTIONS, TOOLS, ADMIN_TOOLS_V4, callToolV4, VERSION } from "./v4.js";
 import { COVER_URI, COVER_MIME, COVER_META, COVER_HTML } from "./cover.js";
 import { EXT_MIGRATIONS, EXT_ADMIN_TOOLS, handleExt, callExtAdmin, makeInstallLink } from "./ext.js";
-import { BETA_MIGRATIONS, BETA_TOOLS, BETA_INSTRUCTIONS, isBeta, betaAllowed, callBeta } from "./beta.js";
+import { BETA_MIGRATIONS, BETA_TOOLS, BETA_INSTRUCTIONS, isBeta, betaAllowed, callBeta, getSettings } from "./beta.js";
 
 // Set per request from env.BETA: the beta Worker (wrangler --env beta) serves the extension-based setup.
 let BETA_MODE = false;
@@ -482,7 +482,7 @@ async function oauthAuthorize(env, url, request) {
   if (known) return page("Connect Chime In", `<h1>Connect Chime In to ${esc(client.client_name || "Claude")}</h1>
 <p>You're signed in as <b>${esc(known.email)}</b>.</p>
 <p><a class="btn" href="/oauth/approve?pid=${esc(pid)}&k=${await approveKey(pid, known._setupTok)}" style="display:block;text-align:center;background:#1C1A17;color:#fff;padding:14px;border-radius:12px;text-decoration:none;font-weight:600">Approve and connect</a></p>
-<p class="m"><a href="${esc(url.pathname + url.search + "&other=1")}">Use a different email</a></p>`);
+<p class="m"><a href="${esc(url.pathname + url.search + "&other=1")}">Use a different email</a></p>${nextStepNote()}`);
   return page("Sign in to Chime In", emailForm(pid));
 }
 
@@ -554,7 +554,39 @@ async function oauthEmail(request, env) {
 <form method="POST" action="/oauth/verify"><input type="hidden" name="pid" value="${esc(p.id)}">
 <label for="c">Code</label><input id="c" class="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required autofocus>
 <p class="m">${what}</p>
-<button type="submit">${web ? "Continue" : "Approve and connect"}</button></form>`);
+<button type="submit">${web ? "Continue" : "Approve and connect"}</button></form>${web ? "" : nextStepNote()}`);
+}
+
+// What to do after connecting, on the last page people see before they land back in Claude.
+const START_SETUP_URL = "https://claude.ai/new?q=" + encodeURIComponent("Set up Chime In");
+function nextStepNote() {
+  if (!BETA_MODE) return "";
+  return `<div style="margin-top:22px;padding:16px 18px;border-radius:12px;background:#FDF0E7">
+<p style="margin:0 0 8px"><b>Next, after you approve:</b> start a new chat in Claude and say <b>Set up Chime In</b>.</p>
+<p style="margin:0"><a href="${START_SETUP_URL}" target="_blank" rel="noopener" style="color:#9A3412;font-weight:600">Start setup in Claude →</a></p></div>`;
+}
+
+// Once, the first time a member's Claude connects while setup isn't finished: an email with the next step,
+// so people who don't come back to the setup page still know what to do.
+async function connectedEmail(env, memberId) {
+  if (!BETA_MODE || !env.RESEND_API_KEY) return;
+  const { settings: st } = await getSettings(env, memberId);
+  if (st.setup === "complete" || st.connected_mail) return;
+  const m = await env.DB.prepare("SELECT email FROM members WHERE id=?").bind(memberId).first();
+  if (!m || !m.email) return;
+  await env.DB.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated")
+    .bind(memberId, JSON.stringify({ ...st, connected_mail: now().slice(0, 10) }), now()).run();
+  await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json" },
+    body: JSON.stringify({
+      from: env.MAIL_FROM || "Chime In <onboarding@resend.dev>",
+      to: [m.email],
+      subject: "Chime In is connected to Claude: one last step",
+      text: `Chime In is now connected to your Claude.\n\nOne last step: open a new chat in Claude and say "Set up Chime In". Claude uses what it already knows about your business, so it's a few quick confirmations.\n\nStart setup: ${START_SETUP_URL}\n\nTip: choose Sonnet in the model menu first. It uses much less of your Claude allowance.\n\nChime In by Dreamtech`,
+      html: `<p>Chime In is now connected to your Claude.</p><p><b>One last step:</b> open a new chat in Claude and say <b>Set up Chime In</b>. Claude uses what it already knows about your business, so it's a few quick confirmations.</p><p><a href="${START_SETUP_URL}" style="display:inline-block;background:#B54A22;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:600">Start setup in Claude</a></p><p style="color:#6B645B">Tip: choose Sonnet in the model menu first. It uses much less of your Claude allowance.</p><p style="color:#888">Chime In by Dreamtech</p>`,
+    }),
+  });
 }
 
 // Step 3: right code → one-time authorization code back to Claude (or, for the page, a browser session).
@@ -606,6 +638,7 @@ async function oauthToken(request, env) {
   const token = "ci_" + rand(48);
   await env.DB.prepare("INSERT INTO oauth_tokens (hash,member_id,client_id,expires,created) VALUES (?,?,?,?,?)")
     .bind(await sha256hex(token), c.member_id, c.client_id, Date.now() + TOKEN_TTL, now()).run();
+  try { await connectedEmail(env, c.member_id); } catch (e) { /* the email is a nicety; connecting must not fail */ }
   return json({ access_token: token, token_type: "Bearer", expires_in: TOKEN_TTL / 1000, scope: "chimein" });
 }
 

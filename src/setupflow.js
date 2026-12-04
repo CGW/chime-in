@@ -11,6 +11,7 @@ import { PLATFORMS, LABEL, DEFAULT_CAPS, PLANS, csrfFor } from "./account.js";
 const s = (v) => (v === undefined || v === null ? "" : String(v));
 const esc = (x) => s(x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const rand = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("");
+const START_SETUP = "https://claude.ai/new?q=" + encodeURIComponent("Set up Chime In");
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const PLAN_NOTE = { "Pro": "up to 15 replies a day", "Max 5x": "up to 30 a day", "Max 20x": "up to 60 a day", "Team": "as Pro", "Enterprise": "as Pro", "Free": "run by hand only" };
 
@@ -41,6 +42,11 @@ export async function handleSetupFlow(request, env, url, path, m) {
   if (path === "/setup/run" && request.method === "POST") return saveRun(request, env, url, m);
   if (path === "/setup/run") return runPage(env, url, m, "");
   if (path === "/setup/claude") return claudePage(env, url, m);
+  if (path === "/setup/status") {
+    // Has this member's Claude connected yet? (Claude gets a token when they approve.)
+    const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM oauth_tokens WHERE member_id=?").bind(m.id).first();
+    return new Response(JSON.stringify({ connected: !!(row && row.n) }), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
+  }
   return new Response("Not found", { status: 404 });
 }
 
@@ -135,11 +141,20 @@ ${steps(5)}
 <p class="big">One custom connector, so Claude can find conversations and draft replies for you.</p>
 <div class="row"><a class="btn" href="${esc(addLink)}" target="_blank" rel="noopener">Add Chime In to Claude</a></div>
 <p class="m" style="max-width:560px">Claude opens with the name and address filled in: click <b>Add</b>, then <b>Connect</b>. If it opens empty, paste this address: <code id="mcp">${esc(mcp)}</code><button class="copy" type="button" id="cp">Copy</button></p>
+<div class="box" id="nextbox"><h3 id="nexth">Then: set up Chime In in Claude</h3>
+<p id="nextp" class="m" style="max-width:560px">Waiting for Claude to connect… Click <b>Add</b>, then <b>Connect</b> and approve. Don't see Connect? It's under Customize → Connectors → Chime In.</p>
+<div class="row"><a class="btn" id="startbtn" href="${START_SETUP}" target="_blank" rel="noopener" hidden>Start setup in Claude</a></div>
+<p class="m">Tip: choose <b>Sonnet</b> in the model menu before you send. It uses much less of your Claude allowance.</p></div>
+
 <p class="m">Change anything later on <a href="/account">your settings page</a>.</p></section>
 <aside><h3 style="font-size:20px">Done so far</h3>
 <div class="st"><span class="n">✓</span><div><p>Extension and channels</p><p>Connected in this browser.</p></div></div>
 <div class="st"><span class="n">✓</span><div><p>Your daily run</p><p>Plan, times, caps and the account note are saved.</p></div></div></aside>
 </main>${EXTRA_CSS}`;
-  const js = `(function(){var b=document.getElementById('cp');if(b)b.addEventListener('click',function(){navigator.clipboard.writeText(document.getElementById('mcp').textContent).then(function(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy'},1500)})});})();`;
+  const js = `(function(){
+function done(){document.getElementById('nexth').textContent='\u2713 Chime In is connected to Claude';document.getElementById('nextp').textContent='One last step: start a new chat in Claude and say Set up Chime In. Claude uses what it already knows about your business, so it is a few quick confirmations.';document.getElementById('startbtn').hidden=false;}
+var n=0;function poll(){fetch('/setup/status').then(function(r){return r.json()}).then(function(j){if(j.connected)done();else if(++n<400)setTimeout(poll,3000);}).catch(function(){if(++n<400)setTimeout(poll,5000);});}poll();
+})();
+(function(){var b=document.getElementById('cp');if(b)b.addEventListener('click',function(){navigator.clipboard.writeText(document.getElementById('mcp').textContent).then(function(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy'},1500)})});})();`;
   return htmlResponse(installShell("Add Chime In to Claude", body, nonce, js), nonce);
 }

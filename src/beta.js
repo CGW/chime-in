@@ -96,6 +96,7 @@ const SETTING_KEYS = {
   known_groups: "object",    // { platform: [ids] } groups already seen/offered, so only newly joined ones are suggested
   own_names: "array",
   risk_ok: "string",
+  connected_mail: "string",  // date the "connected, one last step" email went out (once)
   schedule_dirty: "boolean", // run days/time changed on the settings page; the scheduled task in Claude still has the old ones         // date they agreed to the account-risk note (setup step 4 on the web)        // their business, community, product and website names (for the rules check)
 };
 

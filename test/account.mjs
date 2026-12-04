@@ -84,3 +84,12 @@ r = await worker.fetch(new Request(O + "/setup/run", { method: "POST", headers: 
 ok("step 4 accepts Chrome's 'null' origin (no-referrer pages) with the page token", r.status === 303);
 r = await worker.fetch(new Request(O + "/setup/run", { method: "POST", headers: { ...ck, origin: "https://evil.example", "content-type": "application/x-www-form-urlencoded" }, body: form({ csrf: runCsrf, plan: "Pro", day: ["Tue"], run_time: "06:00", timezone: "Europe/Rome", risk_ok: "1" }) }), env);
 ok("step 4 refuses another site", r.status === 403);
+r = await worker.fetch(new Request(O + "/setup/status", { headers: ck }), env);
+ok("step 5 sees Claude isn't connected yet", (await r.json()).connected === false);
+await DB.prepare("INSERT INTO oauth_tokens (hash,member_id,client_id,expires,created) VALUES ('h1','m1','c1',?,?)").bind(Date.now() + 1e9, new Date().toISOString()).run();
+r = await worker.fetch(new Request(O + "/setup/status", { headers: ck }), env);
+ok("step 5 sees Claude connected", (await r.json()).connected === true);
+r = await worker.fetch(new Request(O + "/setup/claude", { headers: ck }), env);
+const cl = await r.text();
+if (process.env.DUMP4) (await import("node:fs")).writeFileSync(process.env.DUMP4, cl);
+ok("step 5 has the start-setup button (new chat with 'Set up Chime In')", cl.includes("https://claude.ai/new?q=Set%20up%20Chime%20In") && /Waiting for Claude to connect/.test(cl));
