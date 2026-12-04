@@ -170,7 +170,7 @@ async function harvestSkoolCommunities() {
 
 // Background tabs aren't drawn by Chrome, so pages that load more as you scroll (Facebook) stop early.
 // visible: true opens a small window in front instead (used while the member is watching setup).
-async function harvestInTab(url, func, maxMs = 60000, visible = false) {
+async function harvestInTab(url, func, maxMs = 60000, visible = false, world = "ISOLATED") {
   let win = null, tab;
   if (visible) {
     // Tucked into the bottom-right corner of the current window.
@@ -188,7 +188,7 @@ async function harvestInTab(url, func, maxMs = 60000, visible = false) {
   try {
     await waitForLoad(tab.id, 25000);
     const [res] = await Promise.race([
-      chrome.scripting.executeScript({ target: { tabId: tab.id }, func }),
+      chrome.scripting.executeScript({ target: { tabId: tab.id }, func, world }),
       new Promise((_, rej) => setTimeout(() => rej(new Error("reading the list took too long")), maxMs)),
     ]);
     return (res && res.result) || [];
@@ -292,6 +292,8 @@ export async function whoAmI(id) {
       return m ? { name: unescapeJson(m[1]), handle: "" } : null;
     }
     if (id === "instagram") {
+      // Inside the tab the read runs in the page's own context ("MAIN"): Instagram answers the extension's
+      // separate context with a web page instead of data (seen 4 Dec 2026).
       // Instagram's own "who am I" reads. Since Dec 2026 accounts/edit/web_form_data no longer includes the
       // username, so accounts/current_user comes first. Tried from the background, then inside an Instagram
       // tab (Instagram sometimes answers only there).
@@ -317,7 +319,7 @@ export async function whoAmI(id) {
       try { u = await read(); } catch (e) { u = { why: String(e && e.message) }; }
       if (!u || !u.username) {
         why.push("background: " + ((u && u.why) || "nothing"));
-        try { u = await harvestInTab("https://www.instagram.com/accounts/edit/", read, 30000); } catch (e) { u = { why: String((e && e.message) || e) }; }
+        try { u = await harvestInTab("https://www.instagram.com/accounts/edit/", read, 30000, false, "MAIN"); } catch (e) { u = { why: String((e && e.message) || e) }; }
         if (!u || !u.username) why.push("tab: " + ((u && u.why) || "nothing"));
       }
       // Say why in the Account column instead of a silent blank, so it can be fixed.
