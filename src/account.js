@@ -132,7 +132,7 @@ async function accountPage(env, url, m) {
     const sl = stateLine(c);
     return `<tr data-ch="${p}"><td class="chn"><img src="${ICON[p]}" alt="" width="22" height="22" referrerpolicy="no-referrer"><b>${esc(LABEL[p])}</b></td>
 <td><div class="state ${sl.cls}" data-f="state">${esc(sl.text)}</div><div class="m" data-f="id">${c.home_id ? esc(c.home_id) : ""}</div>${on ? `<div class="m">Not you? <a href="${SWITCH[p]}" target="_blank" rel="noopener">Switch account on ${esc(LABEL[p])}</a>, then Recheck.</div>` : ""}</td>
-<td class="acts">${on ? `<button type="button" class="btn3" data-act="recheck">Recheck</button><button type="button" class="btn3 rm" data-act="remove">Remove</button>` : `<button type="button" class="btn3 addc" data-act="add">Add</button>`}</td>
+<td class="swc"></td><td class="acts">${on ? `<button type="button" class="btn3" data-act="recheck">Recheck</button><button type="button" class="btn3 rm" data-act="remove">Remove</button>` : `<button type="button" class="btn3 addc" data-act="add">Add</button>`}</td>
 <td><label class="sw"><input type="checkbox" data-k="channels" value="${p}"${chOn.has(p) ? " checked" : ""}> Use</label></td>
 <td><label class="sw"><input type="checkbox" data-k="dms" value="${p}"${(st.dms || {})[p] ? " checked" : ""}${p === "youtube" ? " disabled title=\"YouTube has no DMs\"" : ""}> DMs</label></td>
 <td><input type="number" min="0" max="50" data-k="caps" data-p="${p}" value="${esc(caps[p])}" class="num" aria-label="${esc(LABEL[p])} daily cap"></td></tr>`;
@@ -161,10 +161,9 @@ async function accountPage(env, url, m) {
 <p class="m">Setup: <b>${esc(st.setup || "not started")}</b>${updated ? " · last changed " + esc(s(updated).slice(0, 16).replace("T", " ")) + " UTC" : ""}</p></section>
 
 <section><h2>Channels</h2>
-<p class="m">Your channels, as the Chime In extension sees them in this browser. Recheck after signing in or switching accounts; it takes up to a minute. "Use" decides whether the daily run includes a channel; caps are the most items posted per day on that site.</p>
+<p class="m">Your channels, as the Chime In extension sees them in this browser. Flip a switch to turn a channel on (Chrome asks you to Allow the site the first time) or off. Recheck after signing in or switching accounts. "Use" decides whether the daily run includes a channel; caps are the most items posted per day on that site.</p>
 <div class="tbar"><button type="button" class="btn3 addc" id="ch-addall" hidden>Switch on all</button><button type="button" class="btn2" id="ch-all">Recheck all</button><button type="button" class="btn2" id="ch-groups">Re-read my groups</button><span class="m" id="ch-msg" role="status"></span></div>
-<div id="ch-panel" hidden><p class="m"><b>Switch channels on or off in this browser.</b> Chrome asks you to Allow each site the first time.</p><iframe id="ch-frame" title="Chime In channels" style="width:100%;height:520px;border:1px solid #F0EBE3;border-radius:12px;background:#fff"></iframe></div>
-<div class="tw"><table><thead><tr><th>Channel</th><th>Account</th><th></th><th>Daily run</th><th>DMs</th><th>Cap</th></tr></thead><tbody id="ch-body">${chRows}</tbody></table></div>
+<div class="tw"><table><thead><tr><th>Channel</th><th>Account</th><th>On</th><th></th><th>Daily run</th><th>DMs</th><th>Cap</th></tr></thead><tbody id="ch-body">${chRows}</tbody></table></div>
 ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser || "")} · extension ${esc((ext.browsers[0] || {}).version || "")} · last seen ${esc(s((ext.browsers[0] || {}).last_seen).slice(0, 16).replace("T", " "))} UTC</p>` : `<p class="warn">No browser connected yet. <a href="/setup">Set up the extension</a>.</p>`}</section>
 
 <section><h2>Daily run</h2><div class="grid">
@@ -298,7 +297,7 @@ input.num{width:72px}textarea{resize:vertical}input[type=checkbox]{width:17px;he
 .tt td{font-size:13.5px}.tt td.r{color:#45403A;max-width:300px}.tag{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 8px;border-radius:999px;background:#F3F0EB;color:#6B645B;margin-left:6px}.tag.home{background:#FDF0E7;color:#9A3412}
 .tadd{margin-top:10px;max-width:640px}.tadd select{flex:0 0 140px}
 .btn3{background:#fff;border:1px solid #DDD5C9;border-radius:8px;padding:5px 10px;font:600 12.5px Inter,sans-serif;cursor:pointer;margin-right:4px}.btn3.rm{color:#9A3412}.btn3.addc{background:#B54A22;color:#fff;border-color:#B54A22}.btn3:disabled{opacity:.5}
-.acts{white-space:nowrap}.addnote{white-space:normal;max-width:240px;margin-top:6px;color:#9A3412}.chn{white-space:nowrap}.chn img{vertical-align:middle;margin-right:10px;border-radius:5px}.mk{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;margin-right:10px;border-radius:5px;background:#F3F0EB;color:#6B645B;font-size:10px;font-weight:700;vertical-align:middle}
+.acts{white-space:nowrap}.swc{width:76px}.swc iframe{width:72px;height:44px;border:0;display:block;background:transparent}.addnote{white-space:normal;max-width:240px;margin-top:6px;color:#9A3412}.chn{white-space:nowrap}.chn img{vertical-align:middle;margin-right:10px;border-radius:5px}.mk{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;margin-right:10px;border-radius:5px;background:#F3F0EB;color:#6B645B;font-size:10px;font-weight:700;vertical-align:middle}
 .state{font-weight:600}.state.ok{color:#166534}.state.off{color:#6B645B}.state.warn{color:#9A3412}
 .btn{background:#B54A22;color:#fff;border:none;border-radius:12px;padding:12px 22px;font:600 15px Inter,sans-serif;cursor:pointer}.btn:disabled{opacity:.45;cursor:default}
 .btn2{background:#fff;border:1px solid #DDD5C9;border-radius:10px;padding:8px 14px;font:600 14px Inter,sans-serif;cursor:pointer}
@@ -378,10 +377,11 @@ function ask(body,label){var before=new Date().toISOString();chMsg.textContent='
 var pairing=false,pairedNow=false,panelOn=false;
 // The extension's own channel switches, shown right here (Chrome only lets the extension ask to Allow a site).
 function showPanel(){var r=document.documentElement,id=r.getAttribute('data-chimein-id');if(panelOn||!id||!/^[a-p]{32}$/.test(id))return;
-  panelOn=true;var f=document.getElementById('ch-frame');f.src='chrome-extension://'+id+'/welcome.html?embed=1';document.getElementById('ch-panel').hidden=false;
+  panelOn=true;
+  Array.prototype.forEach.call(chBody.rows,function(tr){var cell=tr.querySelector('.swc');if(!cell)return;var f=document.createElement('iframe');
+    f.title=tr.querySelector('b').textContent+' on or off';f.src='chrome-extension://'+id+'/welcome.html?embed=1&only='+tr.dataset.ch;cell.appendChild(f);});
   fetch('/account/status').then(function(x){return x.json()}).then(paint).catch(function(){});}
 window.addEventListener('message',function(e){var d=e.data||{};if(!d.chimein||String(e.origin).indexOf('chrome-extension://')!==0)return;
-  var f=document.getElementById('ch-frame');if(d.h)f.style.height=Math.min(Math.max(d.h,120),1400)+'px';
   if(d.chimein==='changed'){setTimeout(function(){fetch('/account/status').then(function(x){return x.json()}).then(function(st){paint(st);chMsg.textContent='Updated.';}).catch(function(){});},1500);}});
 function connect(){if(pairing)return;pairing=true;chMsg.textContent='Connecting this browser to your account…';
   fetch('/account/pair',{method:'POST',headers:hdr(),body:'{}'}).then(function(r){return r.json()}).then(function(j){

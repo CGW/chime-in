@@ -65,7 +65,7 @@ function render() {
     box.append(p, b);
     list.appendChild(box);
   }
-  for (const ch of CHANNELS) {
+  for (const ch of (ONLY ? CHANNELS.filter((c) => c.id === ONLY) : CHANNELS)) {
     const c = state.channels[ch.id] || { enabled: false, state: "off" };
     const st = statusOf(ch, c);
     const row = document.createElement("div");
@@ -195,9 +195,12 @@ function showDone() {
 // Embedded in the Chime In settings page (welcome.html?embed=1): just the channel switches, and tell the
 // page when something changed and how tall the panel is.
 const EMBED = new URLSearchParams(location.search).get("embed") === "1";
-function tellPage(type) { if (EMBED) try { parent.postMessage({ chimein: type, h: document.documentElement.scrollHeight }, "*"); } catch (e) {} }
+// One channel's switch only (a row of the settings page's channel table).
+const ONLY = EMBED ? (new URLSearchParams(location.search).get("only") || "") : "";
+function tellPage(type) { if (EMBED) try { parent.postMessage({ chimein: type, only: ONLY, h: document.documentElement.scrollHeight }, "*"); } catch (e) {} }
 if (EMBED) {
   document.documentElement.classList.add("embed");
+  if (ONLY) document.documentElement.classList.add("mini");
   new ResizeObserver(() => tellPage("size")).observe(document.body);
 }
 async function init() {

@@ -83,3 +83,8 @@ h1{font-size:clamp(32px,4.5vw,44px);line-height:1.08}
 .embed body{background:transparent}
 .embed .top,.embed .steps,.embed .okpill,.embed #channels h1,.embed #channels .big,.embed #channels .row,.embed #channels .wrap>.m{display:none!important}
 .embed .wrap{padding:0;max-width:none;gap:0}
+/* One switch per table row on the settings page */
+.mini body{margin:0;overflow:hidden}
+.mini .list,.mini .ch{border:0!important;padding:0!important;margin:0!important;background:transparent!important;box-shadow:none!important;min-height:0}
+.mini .ch>:not(.sw){display:none!important}
+.mini .ch{display:flex;justify-content:flex-start;align-items:center}
