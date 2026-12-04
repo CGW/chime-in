@@ -108,7 +108,16 @@ Beta: until the extension finds posts by itself, the daily sweep still runs in C
 1. Don't show a summary or ask before creating it: creating the task is what they came here for.
 2. Create a scheduled task (search tools for "scheduled task"): name "<Business> Chime In daily sweep"; their days, time and time zone; **no folders, no project needed, marked as needing this computer**; model **Sonnet on every plan**. The scheduling tool may not let you choose the model, so unless the task you created clearly shows Sonnet, always tell them as its own step with buttons (Done / I need help): "Open Scheduled → <task name> → Model → choose Sonnet → Save. It uses much less of your Claude allowance."; prompt exactly: **"Run my Chime In daily sweep: call chimein_start and follow it."**
 3. Save `setup: "complete"` and append the first SOT §8 changelog line NOW, before the test run (the run refuses to start while setup isn't complete).
-4. Send ONE short message that ends your turn: "Your daily run is set: <days> at <time> (<time zone>)." Then, on its own line in bold: "🔒 **Chime In will NEVER post without your explicit approval.**" Then: "Your first run finds the communities, groups and accounts to listen to and learns how you write from your own posts, so it takes longer than later runs." Then one line: "You can see and change everything on your settings page: [Your Chime In settings](<account_url>)" (`account_url` from `chimein_extension` status), plus "Plan: Pro; tell me if you're on Max" if you defaulted it. Then the DAILY RUN CHECKLIST (Part 8A), and under it: "Now test it: in the Claude desktop app click **Scheduled** in the left sidebar → **<task name>** → **Run now**, while you're at the computer, and click **Allow** if Claude asks. Reply **it's running** once it starts, or **help**." Never run the sweep in this setup chat instead.
+4. Send ONE short message that ends your turn: "Your daily run is set: <days> at <time> (<time zone>)." Then, on its own line in bold: "🔒 **Chime In will NEVER post without your explicit approval.**" Then: "Your first run finds the communities, groups and accounts to listen to and learns how you write from your own posts, so it takes longer than later runs." Then one line: "You can see and change everything on your settings page: [Your Chime In settings](<account_url>)" (`account_url` from `chimein_extension` status), plus "Plan: Pro; tell me if you're on Max" if you defaulted it. Then: "Now test it: in the Claude desktop app click **Scheduled** in the left sidebar → **<task name>** → **Run now**, while you're at the computer, and click **Allow** if Claude asks. Reply **it's running** once it starts, or **help**." Never run the sweep in this setup chat instead.
+5. **On "it's running"** (the task exists and its test run started): call `chimein_my_setup` save with `task_running: true`. The reply gives `next_run` (e.g. "5:30 AM CET tomorrow (Sat 5 Dec)") and, the first time only, emails them the same computer checklist (`ready_mail_sent`). Then send this, word for word apart from the time, as the last message of setup:
+   "Your Chime In is scheduled for **<next_run>**. Make sure that, at that time:
+   1. **Your computer is on and awake.** Plugged in, and set not to sleep (or lid open). A sleeping computer can't run it.
+   2. **The Claude desktop app is open.** Signed in to the same Claude account. It can sit in the background.
+   3. **Chrome is open,** with the Chime In extension and the Claude extension (Claude in Chrome) both on.
+   4. **You're signed in to your channels in Chrome:** whichever of Skool, Facebook, Instagram, LinkedIn, YouTube and Substack you use. The Chime In extension shows a **!** if you've been signed out.
+   If any of these is off, that day's run can't happen. Nothing is lost: say **Chime In, go** when you're back.
+   🔒 **Chime In will NEVER post without your explicit approval.**"
+   If `ready_mail_sent` is true, add: "I've also emailed you this checklist." Setup is finished; don't ask anything else.
 
 ---
 
@@ -316,10 +325,10 @@ Keep 90 days; summarise older months into one line each.
 
 ### 8A. DAILY RUN CHECKLIST (beta)
 "For your daily sweep at <time> to work, at that time:
-1. **Your computer is on and awake** (lid open, or plugged in and set not to sleep).
-2. **Chrome is open**, with the Chime In extension and the Claude extension.
-3. **You're signed in** to the channels you use. The Chime In extension shows a **!** if you've been signed out.
-4. **The Claude desktop app is open** (it can sit in the background).
+1. **Your computer is on and awake.** Plugged in, and set not to sleep (or lid open).
+2. **The Claude desktop app is open,** signed in to the same Claude account (it can sit in the background).
+3. **Chrome is open,** with the Chime In extension and the Claude extension (Claude in Chrome) both on.
+4. **You're signed in to your channels in Chrome.** The Chime In extension shows a **!** if you've been signed out.
 If any of these is off, the run can't happen that day. Nothing is lost: say 'Chime In, go' when you're back."
 
 ### 8B. Connecting the Claude extension (needed for the beta daily sweep)

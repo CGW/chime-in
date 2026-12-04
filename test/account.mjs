@@ -98,3 +98,8 @@ ok("step 5 moves on to step 6 once Claude is connected", r.status === 302 && /\/
 r = await worker.fetch(new Request(O + "/setup/start", { headers: ck }), env);
 const s6 = await r.text();
 ok("step 6 opens a new Claude chat with 'Start Chime In'", r.status === 200 && s6.includes("https://claude.ai/new?q=Start%20Chime%20In") && /6\. Start Chime In/.test(s6));
+ok("setup pages promise no posting without approval", /NEVER post without your explicit approval/.test(s6));
+const { nextRunText } = await import(SRC + "/beta.js");
+const fri = new Date("2026-12-04T16:50:00Z");
+ok("next run: tomorrow 5:30 AM CET", nextRunText({ run_time: "05:30", timezone: "Europe/Rome" }, fri) === "5:30 AM CET tomorrow (Sat 5 Dec)", nextRunText({ run_time: "05:30", timezone: "Europe/Rome" }, fri));
+ok("next run skips days off", /on Monday \(Mon 7 Dec\)$/.test(nextRunText({ run_time: "05:30", timezone: "Europe/Rome", run_days: ["Mon"] }, fri)));

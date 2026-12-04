@@ -97,7 +97,9 @@ const SETTING_KEYS = {
   own_names: "array",
   risk_ok: "string",
   connected_mail: "string",  // date the "connected, one last step" email went out (once)
-  schedule_dirty: "boolean", // run days/time changed on the settings page; the scheduled task in Claude still has the old ones         // date they agreed to the account-risk note (setup step 4 on the web)        // their business, community, product and website names (for the rules check)
+  schedule_dirty: "boolean",
+  task_running: "boolean",   // Claude confirmed their scheduled task is created and its test run started
+  ready_mail: "string",      // date the "your Chime In is scheduled, make sure that..." email went out (once) // run days/time changed on the settings page; the scheduled task in Claude still has the old ones         // date they agreed to the account-risk note (setup step 4 on the web)        // their business, community, product and website names (for the rules check)
 };
 
 export function cleanSettings(input) {
@@ -310,7 +312,20 @@ export async function callBeta(env, origin, m, name, a) {
         const json = JSON.stringify(merged);
         if (json.length > 200000) throw new Error("Settings too large.");
         await db.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(m.id, json, now()).run();
-        return { ok: true, settings: merged };
+        const out = { ok: true, settings: merged };
+        if (merged.task_running) {
+          out.next_run = nextRunText(merged);
+          if (!merged.ready_mail) {
+            try {
+              if (await readyEmail(env, m, merged, out.next_run)) {
+                merged.ready_mail = now().slice(0, 10);
+                await db.prepare("UPDATE member_settings SET json=?, updated=? WHERE member_id=?").bind(JSON.stringify(merged), now(), m.id).run();
+                out.ready_mail_sent = true;
+              }
+            } catch (e) { /* the email is a nicety */ }
+          }
+        }
+        return out;
       }
       throw new Error("action must be get or save");
     }
@@ -395,6 +410,60 @@ export function linkFor(platform, id) {
 
 // ---------- today's plan (rotation and rules decided here, not in the instructions) ----------
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+// "5:30 AM CET tomorrow (Sat 5 Dec)": the next time their daily run is due, in their time zone.
+export function nextRunText(st, from = new Date()) {
+  const tz = st.timezone || "Europe/Rome";
+  const [hh, mm] = String(st.run_time || "05:30").split(":").map((x) => parseInt(x, 10) || 0);
+  const days = Array.isArray(st.run_days) && st.run_days.length ? st.run_days : DAYS;
+  let zone = tz;
+  const part = (opts, d, loc = "en-US") => { try { return new Intl.DateTimeFormat(loc, { timeZone: tz, ...opts }).format(d); } catch { return new Intl.DateTimeFormat(loc, opts).format(d); } };
+  for (const loc of ["en-GB", "en-US"]) {
+    try {
+      const z = new Intl.DateTimeFormat(loc, { timeZone: tz, timeZoneName: "short" }).formatToParts(from).find((x) => x.type === "timeZoneName");
+      if (z && !/^(GMT|UTC)/.test(z.value)) { zone = z.value; break; }
+    } catch { /* keep the IANA name */ }
+  }
+  const nowMin = (() => { const t = part({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" }, from).split(":"); return +t[0] * 60 + +t[1]; })();
+  const runMin = hh * 60 + mm;
+  for (let i = 0; i < 8; i++) {
+    const d = new Date(from.getTime() + i * 86400000);
+    const wd = part({ weekday: "short" }, d);
+    if (!days.includes(wd)) continue;
+    if (i === 0 && runMin <= nowMin) continue;
+    const time = (((hh + 11) % 12) + 1) + ":" + String(mm).padStart(2, "0") + (hh < 12 ? " AM" : " PM");
+    const when = i === 0 ? "today" : i === 1 ? "tomorrow" : "on " + part({ weekday: "long" }, d);
+    return `${time} ${zone} ${when} (${wd} ${part({ day: "numeric" }, d)} ${part({ month: "short" }, d)})`;
+  }
+  return `${st.run_time || "05:30"} ${zone}`;
+}
+
+export const COMPUTER_CHECKLIST = [
+  ["Your computer is on and awake", "Plugged in, and set not to sleep (or lid open). A sleeping computer can't run it."],
+  ["The Claude desktop app is open", "Signed in to the same Claude account. It can sit in the background."],
+  ["Chrome is open", "With the Chime In extension and the Claude extension (Claude in Chrome) both on."],
+  ["You're signed in to your channels in Chrome", "Skool, Facebook, Instagram, LinkedIn, YouTube, Substack: whichever you use. The Chime In extension shows a ! if you've been signed out."],
+];
+
+async function readyEmail(env, m, st, nextRun) {
+  if (!env.RESEND_API_KEY || !m.email) return false;
+  const origin = env.PUBLIC_ORIGIN || "https://chime-in-beta.christopher-ee2.workers.dev";
+  const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const text = `Your Chime In is scheduled for ${nextRun}.\n\nMake sure that, at that time:\n` +
+    COMPUTER_CHECKLIST.map(([a, b], i) => `${i + 1}. ${a}. ${b}`).join("\n") +
+    `\n\nIf any of these is off, that day's run can't happen. Nothing is lost: open Claude and say "Chime In, go" when you're back.\n\nChime In will NEVER post without your explicit approval. Your list of drafts waits for your yes.\n\nYour settings: ${origin}/account\n\nChime In by Dreamtech`;
+  const html = `<p style="font-size:17px">Your Chime In is scheduled for <b>${esc(nextRun)}</b>.</p><p><b>Make sure that, at that time:</b></p><ol>` +
+    COMPUTER_CHECKLIST.map(([a, b]) => `<li style="margin:6px 0"><b>${esc(a)}.</b> ${esc(b)}</li>`).join("") +
+    `</ol><p>If any of these is off, that day's run can't happen. Nothing is lost: open Claude and say <b>Chime In, go</b> when you're back.</p>` +
+    `<p style="background:#EAF6EE;border:1.5px solid #2E7D4F;color:#1E5C38;border-radius:12px;padding:12px 16px;font-weight:700">🔒 Chime In will NEVER post without your explicit approval.</p>` +
+    `<p><a href="${origin}/account">Your Chime In settings</a></p><p style="color:#888">Chime In by Dreamtech</p>`;
+  const r = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json" },
+    body: JSON.stringify({ from: env.MAIL_FROM || "Chime In <onboarding@resend.dev>", to: [m.email], subject: "Chime In runs " + nextRun.replace(/ \(.*\)$/, "") + ": make sure your computer is ready", text, html }),
+  });
+  return r.ok;
+}
 // Ids arrive in many spellings (a link, "@handle", "#tag", "company/x", a name) and platforms as "FB" or "Skool". Compare loosely.
 const P_ALIAS = { fb: "facebook", ig: "instagram", insta: "instagram", li: "linkedin", "linked in": "linkedin", yt: "youtube", "you tube": "youtube", ss: "substack" };
 const normP = (x) => { const p = String(x || "").toLowerCase().trim(); return P_ALIAS[p] || p; };
