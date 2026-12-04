@@ -78,3 +78,8 @@ h1{font-size:clamp(32px,4.5vw,44px);line-height:1.08}
 
 /* A channel opened from the settings page's "Add" button */
 .ch.focus{outline:2px solid #C2410C;outline-offset:4px;border-radius:12px}
+
+/* Embedded in the Chime In settings page: only the channel list */
+.embed body{background:transparent}
+.embed .top,.embed .steps,.embed .okpill,.embed #channels h1,.embed #channels .big,.embed #channels .row,.embed #channels .wrap>.m{display:none!important}
+.embed .wrap{padding:0;max-width:none;gap:0}

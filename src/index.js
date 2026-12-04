@@ -797,7 +797,7 @@ export default {
     BETA_MODE = isBeta(env);
     await ensureSchema(env.DB);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
-    if (path === "/favicon.ico" || path === "/icon.png") return iconResponse(path);
+    if (path === "/favicon.ico" || path === "/icon.png" || path === "/icons/instagram.png") return iconResponse(path);
     // MCP clients POST JSON-RPC (or carry a Bearer token); a person's browser GETs the page. /app and / also accept the connector.
     const looksMcp = request.method === "POST" ? /json/i.test(s(request.headers.get("content-type"))) : /^Bearer\s/i.test(s(request.headers.get("authorization"))) || /text\/event-stream/i.test(s(request.headers.get("accept")));
     if (path === "/mcp" || (MCP_PATHS.includes(path) && looksMcp && request.method !== "OPTIONS")) return withCors(await handleMcp(request, env, url));

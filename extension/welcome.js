@@ -46,7 +46,8 @@ async function switchOnAll(chs) {
     if (r && r.channel) state.channels[ch.id] = r.channel;
     render();
   }
-  setTimeout(() => send({ type: "backToAccount" }), 900);
+  tellPage("changed");
+  if (!EMBED) setTimeout(() => send({ type: "backToAccount" }), 900);
 }
 function render() {
   const list = $("list");
@@ -133,12 +134,14 @@ async function toggle(ch, on) {
     if (r && r.channel) state.channels[ch.id] = r.channel;
     render();
     // Opened from the settings page for this channel: done, go back there (it updates by itself).
-    if (focusCh === ch.id && r && r.channel && r.channel.state === "ready") setTimeout(() => send({ type: "backToAccount" }), 900);
+    tellPage("changed");
+    if (!EMBED && focusCh === ch.id && r && r.channel && r.channel.state === "ready") setTimeout(() => send({ type: "backToAccount" }), 900);
   } else {
     try { await chrome.permissions.remove({ origins: ch.origins }); } catch (e) {}
     const r = await send({ type: "disable", id: ch.id });
     if (r && r.channel) state.channels[ch.id] = r.channel;
     render();
+    tellPage("changed");
   }
 }
 
@@ -148,6 +151,7 @@ async function recheck(ch) {
   busy.delete(ch.id);
   if (r && r.channel) state.channels[ch.id] = r.channel;
   render();
+  tellPage("changed");
 }
 
 function showDone() {
@@ -188,9 +192,18 @@ function showDone() {
 
 // "Return to Claude": bring the Claude desktop app forward (it reopens the chat they were in), then close
 // this tab. No new chat is started. In the browser, closing the tab returns them to their Claude tab.
+// Embedded in the Chime In settings page (welcome.html?embed=1): just the channel switches, and tell the
+// page when something changed and how tall the panel is.
+const EMBED = new URLSearchParams(location.search).get("embed") === "1";
+function tellPage(type) { if (EMBED) try { parent.postMessage({ chimein: type, h: document.documentElement.scrollHeight }, "*"); } catch (e) {} }
+if (EMBED) {
+  document.documentElement.classList.add("embed");
+  new ResizeObserver(() => tellPage("size")).observe(document.body);
+}
 async function init() {
   state = await send({ type: "state" });
   if (!state.connected) {
+    if (EMBED) { tellPage("notconnected"); return; }
     $("notConnected").hidden = false;
     // Added again (or a fresh install): the settings page connects this browser by itself once signed in.
     // While Chime In is in beta, members are on the beta host.

@@ -18,7 +18,7 @@ export const PLATFORMS = ["skool", "facebook", "instagram", "linkedin", "youtube
 const LABEL = { skool: "Skool", facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn", youtube: "YouTube", substack: "Substack" };
 const DEFAULT_CAPS = { skool: 15, facebook: 10, linkedin: 8, instagram: 8, youtube: 8, substack: 8 };
 const SWITCH = { skool: "https://www.skool.com/settings", facebook: "https://www.facebook.com/", instagram: "https://www.instagram.com/", linkedin: "https://www.linkedin.com/feed/", youtube: "https://www.youtube.com/account", substack: "https://substack.com/settings" };
-const ICON = { skool: "https://www.skool.com/favicon.ico", facebook: "https://www.facebook.com/favicon.ico", instagram: "https://www.instagram.com/favicon.ico", linkedin: "https://www.linkedin.com/favicon.ico", youtube: "https://www.youtube.com/favicon.ico", substack: "https://substack.com/favicon.ico" };
+const ICON = { skool: "https://www.skool.com/favicon.ico", facebook: "https://www.facebook.com/favicon.ico", instagram: "/icons/instagram.png", linkedin: "https://www.linkedin.com/favicon.ico", youtube: "https://www.youtube.com/favicon.ico", substack: "https://substack.com/favicon.ico" };
 // The same sentence the extension's Channels screen shows: "Ready as <name> · <what it found>".
 export function stateLine(c) {
   const r = (c && c.row) || {};
@@ -163,6 +163,7 @@ async function accountPage(env, url, m) {
 <section><h2>Channels</h2>
 <p class="m">Your channels, as the Chime In extension sees them in this browser. Recheck after signing in or switching accounts; it takes up to a minute. "Use" decides whether the daily run includes a channel; caps are the most items posted per day on that site.</p>
 <div class="tbar"><button type="button" class="btn3 addc" id="ch-addall" hidden>Switch on all</button><button type="button" class="btn2" id="ch-all">Recheck all</button><button type="button" class="btn2" id="ch-groups">Re-read my groups</button><span class="m" id="ch-msg" role="status"></span></div>
+<div id="ch-panel" hidden><p class="m"><b>Switch channels on or off in this browser.</b> Chrome asks you to Allow each site the first time.</p><iframe id="ch-frame" title="Chime In channels" style="width:100%;height:520px;border:1px solid #F0EBE3;border-radius:12px;background:#fff"></iframe></div>
 <div class="tw"><table><thead><tr><th>Channel</th><th>Account</th><th></th><th>Daily run</th><th>DMs</th><th>Cap</th></tr></thead><tbody id="ch-body">${chRows}</tbody></table></div>
 ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser || "")} · extension ${esc((ext.browsers[0] || {}).version || "")} · last seen ${esc(s((ext.browsers[0] || {}).last_seen).slice(0, 16).replace("T", " "))} UTC</p>` : `<p class="warn">No browser connected yet. <a href="/setup">Set up the extension</a>.</p>`}</section>
 
@@ -203,7 +204,7 @@ ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser |
   return new Response(shell("Your Chime In", body, nonce), {
     headers: {
       "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", "x-frame-options": "DENY",
-      "content-security-policy": `default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self'; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+      "content-security-policy": `default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self'; frame-src chrome-extension:; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
     },
   });
 }
@@ -356,10 +357,11 @@ function paint(st){var ch=(st&&st.channels)||{};
     var stt=r.status||'Off',txt,cls;
     if(stt==='Off'){txt='Off';cls='off';}else if(stt==='Ready'){txt='Ready'+(r.account?' as '+r.account:'')+(r.found?' \u00b7 '+r.found:'');cls='ok';}else{txt=stt+(r.account?' ('+r.account+')':'')+(stt==='Signed out'?': sign in on the site, then Recheck':'');cls='warn';}
     var s=tr.querySelector('[data-f=state]');s.textContent=txt;s.className='state '+cls;tr.querySelector('[data-f=id]').textContent=c.home_id||'';
-    var acts=tr.querySelector('.acts');if(acts&&!acts.querySelector('.addnote')){var on=!!c.enabled;
+    var acts=tr.querySelector('.acts');if(panelOn&&acts){acts.innerHTML=c.enabled?'<button type="button" class="btn3" data-act="recheck">Recheck</button>':'';}
+    else if(acts&&!acts.querySelector('.addnote')){var on=!!c.enabled;
       acts.innerHTML=on?'<button type="button" class="btn3" data-act="recheck">Recheck</button><button type="button" class="btn3 rm" data-act="remove">Remove</button>':'<button type="button" class="btn3 addc" data-act="add">Add</button>';}});
   var offRows=Array.prototype.filter.call(chBody.rows,function(tr){var c=ch[tr.dataset.ch]||{};return !c.enabled;});
-  document.getElementById('ch-addall').hidden=!(offRows.length>1&&document.documentElement.getAttribute('data-chimein-connected')==='1');
+  document.getElementById('ch-addall').hidden=panelOn||!(offRows.length>1&&document.documentElement.getAttribute('data-chimein-connected')==='1');
   return Object.keys(ch).some(function(k){return ch[k].enabled;});}
 function watch(before,label){var n=0;clearInterval(poller);chMsg.textContent=label+' Waiting for your browser (up to a minute)…';
   poller=setInterval(function(){n++;fetch('/account/status').then(function(r){return r.json()}).then(function(st){
@@ -373,7 +375,14 @@ function ask(body,label){var before=new Date().toISOString();chMsg.textContent='
   return fetch('/account/recheck',{method:'POST',headers:hdr(),body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j}})})
   .then(function(x){if(!x.ok){chMsg.textContent=(x.j&&x.j.message)||'Could not send.';return false;}watch(before,label);return true;});}
 // The extension in this browser: connect it to this account if it isn't yet (no trip through /setup).
-var pairing=false,pairedNow=false;
+var pairing=false,pairedNow=false,panelOn=false;
+// The extension's own channel switches, shown right here (Chrome only lets the extension ask to Allow a site).
+function showPanel(){var r=document.documentElement,id=r.getAttribute('data-chimein-id');if(panelOn||!id||!/^[a-p]{32}$/.test(id))return;
+  panelOn=true;var f=document.getElementById('ch-frame');f.src='chrome-extension://'+id+'/welcome.html?embed=1';document.getElementById('ch-panel').hidden=false;
+  fetch('/account/status').then(function(x){return x.json()}).then(paint).catch(function(){});}
+window.addEventListener('message',function(e){var d=e.data||{};if(!d.chimein||String(e.origin).indexOf('chrome-extension://')!==0)return;
+  var f=document.getElementById('ch-frame');if(d.h)f.style.height=Math.min(Math.max(d.h,120),1400)+'px';
+  if(d.chimein==='changed'){setTimeout(function(){fetch('/account/status').then(function(x){return x.json()}).then(function(st){paint(st);chMsg.textContent='Updated.';}).catch(function(){});},1500);}});
 function connect(){if(pairing)return;pairing=true;chMsg.textContent='Connecting this browser to your account…';
   fetch('/account/pair',{method:'POST',headers:hdr(),body:'{}'}).then(function(r){return r.json()}).then(function(j){
     if(!j.token){pairing=false;chMsg.textContent='Could not connect this browser. Reload the page and try again.';return;}
@@ -385,6 +394,7 @@ function extChanged(){var r=document.documentElement;
   var c=r.getAttribute('data-chimein-connected');
   if(c==='0')connect();
   else if(c==='1'&&pairedNow){pairedNow=false;pairing=false;ask({},'This browser is connected (extension '+(r.getAttribute('data-chimein-version')||'')+'). Reading your channels.');}
+  if(c==='1')showPanel();
   if(c==='1')fetch('/account/status').then(function(x){return x.json()}).then(function(st){if(!paint(st))chMsg.textContent='No channels are switched on in this browser yet. Press Switch on all (one Allow), or Add on each channel you use.';}).catch(function(){});}
 new MutationObserver(extChanged).observe(document.documentElement,{attributes:true,attributeFilter:['data-chimein-ext','data-chimein-connected','data-chimein-pairerr']});extChanged();
 document.getElementById('ch-addall').addEventListener('click',function(){

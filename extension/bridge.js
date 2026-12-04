@@ -24,6 +24,7 @@
       if (chrome.runtime.lastError) return;
       const same = !!(st && st.connected && String(st.email || "").toLowerCase() === want);
       root.setAttribute("data-chimein-version", (st && st.version) || "");
+      root.setAttribute("data-chimein-id", chrome.runtime.id);
       root.setAttribute("data-chimein-connected", same ? "1" : "0");
       root.setAttribute("data-chimein-ext", "1");
     });

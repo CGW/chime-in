@@ -57,5 +57,21 @@
     "32": "icons/icon32.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
-  }
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "welcome.html",
+        "welcome.js",
+        "channels.js",
+        "config.js",
+        "ui.css",
+        "icons/*"
+      ],
+      "matches": [
+        "https://chime-in.christopher-ee2.workers.dev/*",
+        "https://chime-in-beta.christopher-ee2.workers.dev/*"
+      ]
+    }
+  ]
 }
