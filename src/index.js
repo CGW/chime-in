@@ -1,5 +1,6 @@
 import { ICON_LINKS, iconResponse } from "./icon.js";
 import { handleAccount } from "./account.js";
+import { handleSetupFlow } from "./setupflow.js";
 import { V4_MIGRATIONS, INSTRUCTIONS, TOOLS, ADMIN_TOOLS_V4, callToolV4, VERSION } from "./v4.js";
 import { COVER_URI, COVER_MIME, COVER_META, COVER_HTML } from "./cover.js";
 import { EXT_MIGRATIONS, EXT_ADMIN_TOOLS, handleExt, callExtAdmin, makeInstallLink } from "./ext.js";
@@ -812,6 +813,7 @@ export default {
     if (path === "/stripe" && request.method === "POST") return handleStripe(request, env);
     if (path === "/welcome") return handleWelcome(request, env, url);
     if (path === "/setup" && request.method === "GET") return handleSetup(request, env, url);
+    if (BETA_MODE && path.startsWith("/setup/")) return handleSetupFlow(request, env, url, path, await setupMember(request, env));
     if (BETA_MODE && (path === "/account" || path.startsWith("/account/"))) return handleAccount(request, env, url, path, await setupMember(request, env));
     if (path === "/install" || path === "/privacy" || path.startsWith("/ext/")) { const r = await handleExt(request, env, url, path); if (r) return path.startsWith("/ext/") ? withCors(r) : r; }
     if (path === "/" || path === "/buy") return env.BUY_URL ? Response.redirect(env.BUY_URL, 302) : new Response("Chime In by Dreamtech", { status: 200 });

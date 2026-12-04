@@ -60,3 +60,23 @@ const pj = await r.json();
 ok("settings page can connect this browser (one-time code)", r.status === 200 && /^cl_[a-z0-9]{12}$/.test(pj.token || ""), JSON.stringify(pj));
 r = await worker.fetch(new Request(O + "/account/pair", { method: "POST", headers: { ...ck, origin: O, "x-ci-csrf": "nope" }, body: "{}" }), env);
 ok("connect refuses a bad page token", r.status === 403);
+
+// Setup step 4 (daily run) and 5 (Add to Claude) on the web.
+r = await worker.fetch(new Request(O + "/setup/run"), env);
+ok("step 4 needs sign-in", r.status === 302 && /\/setup$/.test(r.headers.get("location")));
+r = await worker.fetch(new Request(O + "/setup/run", { headers: ck }), env);
+const runHtml = await r.text();
+if (process.env.DUMP3) (await import("node:fs")).writeFileSync(process.env.DUMP3, runHtml);
+ok("step 4 page shows plan, days, caps and the account note", r.status === 200 && /Your daily run/.test(runHtml) && /name="plan"/.test(runHtml) && /name="day"/.test(runHtml) && /cap_linkedin/.test(runHtml) && /name="risk_ok"/.test(runHtml) && /4\. Daily run/.test(runHtml));
+const runCsrf = (runHtml.match(/name="csrf" value="([a-f0-9]+)"/) || [])[1];
+const form = (o) => { const f = new URLSearchParams(); for (const [k, v] of Object.entries(o)) (Array.isArray(v) ? v : [v]).forEach((x) => f.append(k, x)); return f; };
+const postRun = (o) => worker.fetch(new Request(O + "/setup/run", { method: "POST", headers: { ...ck, origin: O, "content-type": "application/x-www-form-urlencoded" }, body: form(o) }), env);
+r = await postRun({ csrf: runCsrf, plan: "Max 5x", day: ["Mon", "Wed"], run_time: "05:30", timezone: "Europe/Rome", cap_linkedin: "5" });
+ok("step 4 refuses without the account note ticked", r.status === 400 && /tick the box/.test(await r.text()));
+r = await postRun({ csrf: runCsrf, plan: "Max 5x", day: ["Mon", "Wed"], run_time: "05:30", timezone: "Mars/Base", risk_ok: "1" });
+ok("step 4 refuses an unknown time zone", r.status === 400);
+r = await postRun({ csrf: runCsrf, plan: "Max 5x", day: ["Mon", "Wed"], run_time: "05:30", timezone: "Europe/Rome", cap_linkedin: "5", risk_ok: "1" });
+const st3 = JSON.parse((await DB.prepare("SELECT json FROM member_settings WHERE member_id='m1'").first()).json);
+ok("step 4 saves and moves on to Add to Claude", r.status === 303 && /\/setup\/claude$/.test(r.headers.get("location")) && st3.plan === "Max 5x" && st3.max_items === 30 && st3.run_days.join() === "Mon,Wed" && st3.caps.linkedin === 5 && st3.caps.skool === 15 && /^\d{4}-\d\d-\d\d$/.test(st3.risk_ok) && st3.watch.skool.length === 2, JSON.stringify(st3));
+r = await worker.fetch(new Request(O + "/setup/claude", { headers: ck }), env);
+ok("step 5 shows the connector address and the name to use", r.status === 200 && (await r.text()).includes(O + "/mcp"));

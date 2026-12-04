@@ -15,8 +15,8 @@ const sha256hex = async (x) => Array.from(new Uint8Array(await crypto.subtle.dig
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
 export const PLATFORMS = ["skool", "facebook", "instagram", "linkedin", "youtube", "substack"];
-const LABEL = { skool: "Skool", facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn", youtube: "YouTube", substack: "Substack" };
-const DEFAULT_CAPS = { skool: 15, facebook: 10, linkedin: 8, instagram: 8, youtube: 8, substack: 8 };
+export const LABEL = { skool: "Skool", facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn", youtube: "YouTube", substack: "Substack" };
+export const DEFAULT_CAPS = { skool: 15, facebook: 10, linkedin: 8, instagram: 8, youtube: 8, substack: 8 };
 const SWITCH = { skool: "https://www.skool.com/settings", facebook: "https://www.facebook.com/", instagram: "https://www.instagram.com/", linkedin: "https://www.linkedin.com/feed/", youtube: "https://www.youtube.com/account", substack: "https://substack.com/settings" };
 const ICON = { skool: "https://www.skool.com/favicon.ico", facebook: "https://www.facebook.com/favicon.ico", instagram: "/icons/instagram.png", linkedin: "https://www.linkedin.com/favicon.ico", youtube: "https://www.youtube.com/favicon.ico", substack: "https://substack.com/favicon.ico" };
 // The same sentence the extension's Channels screen shows: "Ready as <name> · <what it found>".
@@ -28,10 +28,10 @@ export function stateLine(c) {
   return { text: st + (r.account ? " (" + r.account + ")" : "") + (st === "Signed out" ? ": sign in on the site, then Recheck" : ""), cls: "warn" };
 }
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const PLANS = { "Pro": { groups_per_run: 5, threads_per_group: 1, max_items: 15 }, "Max 5x": { groups_per_run: 10, threads_per_group: 2, max_items: 30 }, "Max 20x": { groups_per_run: 18, threads_per_group: 3, max_items: 60 }, "Team": { groups_per_run: 5, threads_per_group: 1, max_items: 15 }, "Enterprise": { groups_per_run: 5, threads_per_group: 1, max_items: 15 }, "Free": { groups_per_run: 2, threads_per_group: 1, max_items: 5 } };
+export const PLANS = { "Pro": { groups_per_run: 5, threads_per_group: 1, max_items: 15 }, "Max 5x": { groups_per_run: 10, threads_per_group: 2, max_items: 30 }, "Max 20x": { groups_per_run: 18, threads_per_group: 3, max_items: 60 }, "Team": { groups_per_run: 5, threads_per_group: 1, max_items: 15 }, "Enterprise": { groups_per_run: 5, threads_per_group: 1, max_items: 15 }, "Free": { groups_per_run: 2, threads_per_group: 1, max_items: 5 } };
 const DRAFTING = { "draft": "Draft every reply for me", "draft-own-note-first-elsewhere": "Draft in my own communities, note-first elsewhere", "note-first": "Note-first everywhere (I write, Chime In tidies)" };
 const DISCOVERY = { "weekly": "Weekly", "daily": "Up to 3 a day", "off": "Off" };
-const csrfFor = async (tok) => (await sha256hex("account:" + tok)).slice(0, 32);
+export const csrfFor = async (tok) => (await sha256hex("account:" + tok)).slice(0, 32);
 
 export async function handleAccount(request, env, url, path, m) {
   if (!m) {
@@ -79,6 +79,10 @@ async function accountSave(request, env, url, m) {
   const next = { ...cur, ...clean };
   // Per-platform maps merge, so a platform the page didn't show keeps what it had.
   for (const k of ["caps", "dms", "home", "watch"]) if (clean[k]) next[k] = { ...(cur[k] || {}), ...clean[k] };
+  // The scheduled task in Claude has its own time: flag a change so Claude reminds them and can move it.
+  if ((clean.run_time && clean.run_time !== cur.run_time) || (clean.run_days && JSON.stringify(clean.run_days) !== JSON.stringify(cur.run_days || [])) || (clean.timezone && clean.timezone !== cur.timezone)) {
+    if (cur.setup === "complete") next.schedule_dirty = true;
+  }
   await env.DB.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(m.id, JSON.stringify(next), new Date().toISOString()).run();
   if (typeof b.share_rules === "boolean") await env.DB.prepare("UPDATE members SET share_rules=? WHERE id=?").bind(b.share_rules ? 1 : 0, m.id).run();
   return json({ ok: true, saved: new Date().toISOString() });

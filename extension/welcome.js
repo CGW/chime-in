@@ -221,7 +221,8 @@ async function init() {
   $("who").querySelector("b").textContent = state.email;
   $("channels").hidden = false;
   render();
-  $("continue").addEventListener("click", showDone);
+  // Next: step 4 (daily run) and 5 (Add to Claude) are pages on the Chime In site, signed in already.
+  $("continue").addEventListener("click", () => { if (state && state.api) location.href = state.api + "/setup/run"; else showDone(); });
   $("back").addEventListener("click", (e) => { e.preventDefault(); $("done").hidden = true; $("channels").hidden = false; });
 }
 init();

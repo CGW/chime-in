@@ -95,7 +95,7 @@ function browserOf(ua) {
 // ---------- install page (step 1 of the design) ----------
 const LOGO = `<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="5" fill="#C2410C"/><circle cx="14" cy="14" r="9.5" fill="none" stroke="#C2410C" stroke-width="1.6" stroke-opacity=".45"/><circle cx="14" cy="14" r="13" fill="none" stroke="#C2410C" stroke-width="1.2" stroke-opacity=".2"/></svg>`;
 
-function installShell(title, body, nonce) {
+export function installShell(title, body, nonce, extraScript = "") {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title><meta name="robots" content="noindex">${ICON_LINKS}
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
@@ -126,10 +126,10 @@ function show(){var w=document.getElementById('ci-wait');if(connected()&&w){w.hi
 new MutationObserver(show).observe(document.documentElement,{attributes:true});show();
 var sh=document.getElementById('ci-share');if(sh)sh.addEventListener('change',function(){fetch(el.getAttribute('data-api')+'/ext/share',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token:el.getAttribute('data-token'),on:sh.checked})}).catch(function(){})});
 document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible'&&!connected())setTimeout(function(){if(!connected())location.reload()},1500)});
-})();</script>` : ""}</body></html>`;
+})();${extraScript}</script>` : ""}</body></html>`;
 }
 
-function htmlResponse(html, nonce, status = 200) {
+export function htmlResponse(html, nonce, status = 200) {
   return new Response(html, {
     status,
     headers: {
@@ -139,7 +139,7 @@ function htmlResponse(html, nonce, status = 200) {
   });
 }
 
-function header(email) {
+export function header(email) {
   return `<header><div class="brand">${LOGO}<span>Chime In</span></div>${email ? `<span class="who">Signed in as <b>${esc(email)}</b> · <a href="/account">Your settings</a></span>` : ""}</header>`;
 }
 
@@ -166,7 +166,7 @@ async function installPage(request, env, url) {
     ? `<div class="row" id="ci-add"><a class="btn" href="${esc(store)}" target="_blank" rel="noopener"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add to ${esc(b.name === "Edge" ? "Edge" : "Chrome")}</a><span class="m">Free · takes about a minute</span></div>`
     : `<div class="dev" id="ci-add"><b>Test build (not in the Chrome Web Store yet)</b><ol><li>Open <code>chrome://extensions</code> and switch on <b>Developer mode</b> (top right).</li><li>Click <b>Load unpacked</b> and choose the <code>chime-in/extension</code> folder.</li><li>Come back to this tab. It connects by itself.</li></ol></div>`;
   const body = `${header(email)}
-<div class="steps"><span class="done">✓ 1. Sign in</span><span class="on">2. Install</span><span>3. Choose Channels</span><span>4. Add to Claude</span><span>5. Set up Chime In</span></div>
+<div class="steps"><span class="done">✓ 1. Sign in</span><span class="on">2. Install</span><span>3. Channels</span><span>4. Daily run</span><span>5. Add to Claude</span><span>6. Set up Chime In</span></div>
 <main id="ci-install" data-token="${esc(tok)}" data-api="${esc(url.origin)}">
 <section class="lead"><div class="eye">Step 2 of 5</div><h1>Add Chime In to your browser</h1>
 <p class="big">A small extension that reads your groups and, soon, finds posts worth replying to and sends the replies you approve. It works in your own browser, with your own logins. Nothing posts without your OK.</p>
@@ -177,8 +177,9 @@ ${addBtn}
 <aside><h3 style="font-size:20px">What happens next</h3>
 <div class="st"><span class="n">2</span><div><p>Add the extension</p><p>Click <b>Add extension</b>. This tab then connects it to your account by itself.</p></div></div>
 <div class="st"><span class="n">3</span><div><p>Choose your channels</p><p>Skool, Facebook, Instagram, LinkedIn, YouTube, Substack: one click each.</p></div></div>
-<div class="st"><span class="n">4</span><div><p>Add Chime In to Claude</p><p>One custom connector in Claude's settings. We show you exactly what to paste.</p></div></div>
-<div class="st"><span class="n">5</span><div><p>Set up Chime In</p><p>Open a new chat in Claude and say <b>Set up Chime In</b>.</p></div></div></aside>
+<div class="st"><span class="n">4</span><div><p>Your daily run</p><p>Your Claude plan, when Chime In runs, and how much it may post per site.</p></div></div>
+<div class="st"><span class="n">5</span><div><p>Add Chime In to Claude</p><p>One custom connector in Claude's settings. We show you exactly what to paste.</p></div></div>
+<div class="st"><span class="n">6</span><div><p>Set up Chime In</p><p>Open a new chat in Claude and say <b>Set up Chime In</b>. Claude uses what it already knows about your business.</p></div></div></aside>
 </main>`;
   return htmlResponse(installShell("Install Chime In", body, nonce), nonce);
 }

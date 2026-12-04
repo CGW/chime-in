@@ -94,7 +94,9 @@ const SETTING_KEYS = {
   push: "boolean",
   setup: "string",           // "step N done" | "complete"
   known_groups: "object",    // { platform: [ids] } groups already seen/offered, so only newly joined ones are suggested
-  own_names: "array",        // their business, community, product and website names (for the rules check)
+  own_names: "array",
+  risk_ok: "string",
+  schedule_dirty: "boolean", // run days/time changed on the settings page; the scheduled task in Claude still has the old ones         // date they agreed to the account-risk note (setup step 4 on the web)        // their business, community, product and website names (for the rules check)
 };
 
 export function cleanSettings(input) {
