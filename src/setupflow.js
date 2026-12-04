@@ -76,7 +76,7 @@ ${steps(4)}
 <p class="big">When Chime In looks for conversations, and how much it may post. You can change all of this later on your settings page.</p>
 ${error ? `<p class="err">${esc(error)}</p>` : ""}
 <div class="box"><h3>Your Claude plan</h3>
-<p class="m">It sets how many replies Chime In drafts for you each day. Not sure? It's in Claude under Settings → Billing.</p>
+<p class="m">It sets how many replies Chime In drafts for you each day. Not sure? Check <a href="https://claude.ai/settings/billing" target="_blank" rel="noopener">Claude → Settings → Billing</a> (opens in a new window).</p>
 <label class="f">Plan<select name="plan">${Object.keys(PLANS).map((p) => `<option value="${esc(p)}"${p === plan ? " selected" : ""}>${esc(p)} (${esc(PLAN_NOTE[p] || "")})</option>`).join("")}</select></label></div>
 <div class="box"><h3>When it runs</h3>
 <div class="days">${DAYS.map((d) => `<label class="chip"><input type="checkbox" name="day" value="${d}"${days.map((x) => s(x).slice(0, 3).toLowerCase()).includes(d.toLowerCase()) ? " checked" : ""}> ${d}</label>`).join("")}</div>
