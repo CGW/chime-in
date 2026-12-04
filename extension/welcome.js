@@ -1,4 +1,5 @@
 import { CHANNELS } from "./channels.js";
+import { APIS } from "./config.js";
 
 const $ = (id) => document.getElementById(id);
 const send = (msg) => chrome.runtime.sendMessage(msg);
@@ -160,7 +161,14 @@ function showDone() {
 // this tab. No new chat is started. In the browser, closing the tab returns them to their Claude tab.
 async function init() {
   state = await send({ type: "state" });
-  if (!state.connected) { $("notConnected").hidden = false; return; }
+  if (!state.connected) {
+    $("notConnected").hidden = false;
+    // Added again (or a fresh install): the settings page connects this browser by itself once signed in.
+    // While Chime In is in beta, members are on the beta host.
+    const api = APIS.includes(state.api) ? state.api : APIS[APIS.length - 1];
+    $("connectNow").addEventListener("click", () => chrome.tabs.update({ url: api + "/setup?next=account" }));
+    return;
+  }
   $("who").innerHTML = "Signed in as <b></b>";
   $("who").querySelector("b").textContent = state.email;
   $("channels").hidden = false;
