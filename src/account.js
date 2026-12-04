@@ -290,7 +290,7 @@ input.num{width:72px}textarea{resize:vertical}input[type=checkbox]{width:17px;he
 .tt td{font-size:13.5px}.tt td.r{color:#45403A;max-width:300px}.tag{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 8px;border-radius:999px;background:#F3F0EB;color:#6B645B;margin-left:6px}.tag.home{background:#FDF0E7;color:#9A3412}
 .tadd{margin-top:10px;max-width:640px}.tadd select{flex:0 0 140px}
 .btn3{background:#fff;border:1px solid #DDD5C9;border-radius:8px;padding:5px 10px;font:600 12.5px Inter,sans-serif;cursor:pointer;margin-right:4px}.btn3.rm{color:#9A3412}.btn3.addc{background:#B54A22;color:#fff;border-color:#B54A22}.btn3:disabled{opacity:.5}
-.acts{white-space:nowrap}.chn{white-space:nowrap}.chn img{vertical-align:middle;margin-right:10px;border-radius:5px}.mk{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;margin-right:10px;border-radius:5px;background:#F3F0EB;color:#6B645B;font-size:10px;font-weight:700;vertical-align:middle}
+.acts{white-space:nowrap}.addnote{white-space:normal;max-width:240px;margin-top:6px;color:#9A3412}.chn{white-space:nowrap}.chn img{vertical-align:middle;margin-right:10px;border-radius:5px}.mk{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;margin-right:10px;border-radius:5px;background:#F3F0EB;color:#6B645B;font-size:10px;font-weight:700;vertical-align:middle}
 .state{font-weight:600}.state.ok{color:#166534}.state.off{color:#6B645B}.state.warn{color:#9A3412}
 .btn{background:#B54A22;color:#fff;border:none;border-radius:12px;padding:12px 22px;font:600 15px Inter,sans-serif;cursor:pointer}.btn:disabled{opacity:.45;cursor:default}
 .btn2{background:#fff;border:1px solid #DDD5C9;border-radius:10px;padding:8px 14px;font:600 14px Inter,sans-serif;cursor:pointer}
@@ -363,8 +363,10 @@ chBody.addEventListener('click',function(e){var b=e.target.closest('button[data-
   if(b.dataset.act==='recheck')ask({channels:[p]},'Rechecking '+name+'.');
   else if(b.dataset.act==='remove'){if(!window.confirm('Remove '+name+' from Chime In? You can add it back any time.'))return;
     ask({disable:[p]},'Switching '+name+' off.').then(function(ok){if(!ok)return;var u=tr.querySelector('input[data-k=channels]');if(u)u.checked=false;b.parentNode.innerHTML='<span class="m">Removed</span>';});}
-  else if(b.dataset.act==='add'){if(document.documentElement.getAttribute('data-chimein-ext')==='1'){document.documentElement.setAttribute('data-chimein-open',p);window.dispatchEvent(new Event('chimein-open'));chMsg.textContent='Opened Chime In in a new tab. Switch on '+name+' there and click Allow, then come back and press Recheck all.';}
-    else chMsg.textContent='To add '+name+': click the Chime In icon in Chrome\u2019s toolbar, open Channels and switch on '+name+'. (Needs Chime In extension 0.5.0 or later in this browser.)';}});
+  else if(b.dataset.act==='add'){var note=document.createElement('div');note.className='m addnote';var old=tr.querySelector('.addnote');if(old)old.remove();
+    if(document.documentElement.getAttribute('data-chimein-ext')==='1'){document.documentElement.setAttribute('data-chimein-open',p);window.dispatchEvent(new Event('chimein-open'));note.textContent='Opened Chime In in a new tab: switch on '+name+' there and click Allow, then press Recheck all here.';}
+    else note.textContent='Your Chime In extension needs updating to add '+name+' from here. For now: click the Chime In icon in Chrome\u2019s toolbar, open Channels and switch on '+name+'. Older versions don\u2019t have '+name+' yet.';
+    b.parentNode.appendChild(note);}});
 save.addEventListener('click',function(){save.disabled=true;msg.textContent='Saving…';
   fetch('/account/save',{method:'POST',headers:{'content-type':'application/json','x-ci-csrf':root.dataset.csrf},body:JSON.stringify(collect())})
   .then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j}})})
