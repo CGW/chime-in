@@ -302,6 +302,21 @@ export async function whoAmI(id) {
         const H = { "x-ig-app-id": "936619743392459", "x-requested-with": "XMLHttpRequest", ...(csrf ? { "x-csrftoken": csrf } : {}) };
         const base = typeof location !== "undefined" && /instagram\.com$/.test(location.hostname) ? "" : "https://www.instagram.com";
         const why = [];
+        // 1) The signed-in viewer is embedded in Instagram's own page ("PolarisViewer"). Tested 4 Dec 2026.
+        try {
+          const r = await fetch(base + "/accounts/edit/", { credentials: "include" });
+          const html = await r.text();
+          const k = html.indexOf('"PolarisViewer",[],{"data":{');
+          if (k >= 0) {
+            const s = html.slice(k, k + 8000);
+            const un = (s.match(/"username":"([^"]+)"/) || [])[1];
+            const fn = (s.match(/"full_name":"((?:[^"\\]|\\.)*)"/) || [])[1];
+            let name = ""; try { name = fn ? JSON.parse('"' + fn + '"') : ""; } catch (e) { name = ""; }
+            if (un) return { username: un, name };
+            why.push("viewer without username");
+          } else why.push("page " + r.status + " without viewer");
+        } catch (e) { why.push("page " + String((e && e.message) || e).slice(0, 40)); }
+        // 2) The older data endpoints, in case Instagram brings them back.
         for (const u of ["/api/v1/accounts/current_user/?edit=true", "/api/v1/accounts/edit/web_form_data/"]) {
           const tag = u.includes("current_user") ? "current_user" : "web_form_data";
           try {
@@ -310,7 +325,7 @@ export async function whoAmI(id) {
             let j = null; try { j = JSON.parse(txt); } catch (e) { why.push(tag + " " + r.status + " not JSON"); continue; }
             const x = (j && (j.user || j.form_data)) || {};
             if (x.username) return { username: x.username, name: x.full_name || x.first_name || "" };
-            why.push(tag + " " + r.status + (j && j.message ? " " + String(j.message).slice(0, 40) : " no username"));
+            why.push(tag + " " + r.status + " no username");
           } catch (e) { why.push(tag + " " + String((e && e.message) || e).slice(0, 40)); }
         }
         return { why: why.join("; ") };
