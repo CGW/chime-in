@@ -15,7 +15,7 @@ const START_SETUP = "https://claude.ai/new?q=" + encodeURIComponent("Start Chime
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const PLAN_NOTE = { "Pro": "up to 15 replies a day", "Max 5x": "up to 30 a day", "Max 20x": "up to 60 a day", "Team": "as Pro", "Enterprise": "as Pro", "Free": "run by hand only" };
 
-const steps = (on) => `<div class="steps">${["Sign in", "Install", "Channels", "Daily run", "Add to Claude", "Set up Chime In"].map((t, i) => i + 1 < on ? `<span class="done">✓ ${i + 1}. ${t}</span>` : i + 1 === on ? `<span class="on">${i + 1}. ${t}</span>` : `<span>${i + 1}. ${t}</span>`).join("")}</div>`;
+const steps = (on) => `<div class="steps">${["Sign in", "Install", "Channels", "Daily run", "Add to Claude", "Start Chime In"].map((t, i) => i + 1 < on ? `<span class="done">✓ ${i + 1}. ${t}</span>` : i + 1 === on ? `<span class="on">${i + 1}. ${t}</span>` : `<span>${i + 1}. ${t}</span>`).join("")}</div>`;
 
 const EXTRA_CSS = `<style>
 .form{flex:999 1 520px;display:flex;flex-direction:column;gap:22px}
@@ -100,7 +100,7 @@ ${error ? `<p class="err">${esc(error)}</p>` : ""}
 </form>
 <aside><h3 style="font-size:20px">What happens next</h3>
 <div class="st"><span class="n">5</span><div><p>Add Chime In to Claude</p><p>One custom connector in Claude's settings.</p></div></div>
-<div class="st"><span class="n">6</span><div><p>Set up Chime In</p><p>Claude uses what it already knows about your business, so it's just a few quick confirmations.</p></div></div></aside>
+<div class="st"><span class="n">6</span><div><p>Start Chime In</p><p>Claude already knows your business, so it's a few quick confirmations and you're live.</p></div></div></aside>
 </main>${EXTRA_CSS}`;
   // Fill in the time zone from this browser if none is saved.
   const js = `(function(){var t=document.getElementById('tz');if(t&&!t.value){try{t.value=Intl.DateTimeFormat().resolvedOptions().timeZone||'';}catch(e){}}})();`;
@@ -171,9 +171,9 @@ async function startPage(env, url, m) {
 ${steps(6)}
 <main>
 <section class="lead"><div class="eye">Step 6 of 6</div>
-<h1>Set up Chime In</h1>
+<h1>You're ready</h1>
 <p class="ok" style="align-self:flex-start">✓ Chime In is connected to Claude</p>
-<p class="big">One last step, in Claude. It uses what it already knows about your business, your themes and your voice, so it's a few quick confirmations.</p>
+<p class="big">Start Chime In in Claude. It already knows your business, your themes and your voice, so it's a few quick confirmations and your first daily list is on its way.</p>
 <div class="row"><a class="btn" href="${START_SETUP}" target="_blank" rel="noopener">Start Chime In in Claude</a></div>
 <p class="m" style="max-width:560px">Opens a new chat with <b>Start Chime In</b> typed in: press Enter. Tip: choose <b>Sonnet</b> in the model menu first. It uses much less of your Claude allowance.</p>
 <p class="m">Change anything later on <a href="/account">your settings page</a>.</p></section>
@@ -182,5 +182,5 @@ ${steps(6)}
 <div class="st"><span class="n">✓</span><div><p>Your daily run</p><p>Plan, times, caps and the account note are saved.</p></div></div>
 <div class="st"><span class="n">✓</span><div><p>Chime In in Claude</p><p>Connected.</p></div></div></aside>
 </main>${EXTRA_CSS}`;
-  return htmlResponse(installShell("Set up Chime In", body, nonce, ""), nonce);
+  return htmlResponse(installShell("Start Chime In", body, nonce, ""), nonce);
 }

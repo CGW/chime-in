@@ -166,7 +166,7 @@ async function installPage(request, env, url) {
     ? `<div class="row" id="ci-add"><a class="btn" href="${esc(store)}" target="_blank" rel="noopener"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add to ${esc(b.name === "Edge" ? "Edge" : "Chrome")}</a><span class="m">Free · takes about a minute</span></div>`
     : `<div class="dev" id="ci-add"><b>Test build (not in the Chrome Web Store yet)</b><ol><li>Open <code>chrome://extensions</code> and switch on <b>Developer mode</b> (top right).</li><li>Click <b>Load unpacked</b> and choose the <code>chime-in/extension</code> folder.</li><li>Come back to this tab. It connects by itself.</li></ol></div>`;
   const body = `${header(email)}
-<div class="steps"><span class="done">✓ 1. Sign in</span><span class="on">2. Install</span><span>3. Channels</span><span>4. Daily run</span><span>5. Add to Claude</span><span>6. Set up Chime In</span></div>
+<div class="steps"><span class="done">✓ 1. Sign in</span><span class="on">2. Install</span><span>3. Channels</span><span>4. Daily run</span><span>5. Add to Claude</span><span>6. Start Chime In</span></div>
 <main id="ci-install" data-token="${esc(tok)}" data-api="${esc(url.origin)}">
 <section class="lead"><div class="eye">Step 2 of 5</div><h1>Add Chime In to your browser</h1>
 <p class="big">A small extension that reads your groups and, soon, finds posts worth replying to and sends the replies you approve. It works in your own browser, with your own logins. Nothing posts without your OK.</p>
@@ -179,7 +179,7 @@ ${addBtn}
 <div class="st"><span class="n">3</span><div><p>Choose your channels</p><p>Skool, Facebook, Instagram, LinkedIn, YouTube, Substack: one click each.</p></div></div>
 <div class="st"><span class="n">4</span><div><p>Your daily run</p><p>Your Claude plan, when Chime In runs, and how much it may post per site.</p></div></div>
 <div class="st"><span class="n">5</span><div><p>Add Chime In to Claude</p><p>One custom connector in Claude's settings. We show you exactly what to paste.</p></div></div>
-<div class="st"><span class="n">6</span><div><p>Set up Chime In</p><p>Open a new chat in Claude and say <b>Set up Chime In</b>. Claude uses what it already knows about your business.</p></div></div></aside>
+<div class="st"><span class="n">6</span><div><p>Start Chime In</p><p>Claude already knows your business, so it's a few quick confirmations and you're live.</p></div></div></aside>
 </main>`;
   return htmlResponse(installShell("Install Chime In", body, nonce), nonce);
 }
