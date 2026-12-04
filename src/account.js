@@ -382,7 +382,7 @@ function showPanel(){var r=document.documentElement,id=r.getAttribute('data-chim
   fetch('/account/status').then(function(x){return x.json()}).then(paint).catch(function(){});}
 window.addEventListener('message',function(e){var d=e.data||{};if(!d.chimein||String(e.origin).indexOf('chrome-extension://')!==0)return;
   var row=d.only?chBody.querySelector('tr[data-ch="'+d.only+'"]'):null,st=row&&row.querySelector('[data-f=state]');
-  if(st&&d.chimein==='checking'){st.textContent='Checking\u2026 (Facebook can take a minute or two)';st.className='state';}
+  if(st&&d.chimein==='checking'){st.textContent='Checking\u2026'+(d.only==='facebook'?' (Facebook takes a minute or two)':'');st.className='state';}
   if(st&&d.chimein==='stopping'){st.textContent='Switching off\u2026';st.className='state off';}
   if(d.chimein==='changed'){setTimeout(function(){fetch('/account/status').then(function(x){return x.json()}).then(function(st){paint(st);chMsg.textContent='Updated.';}).catch(function(){});},1500);}});
 function connect(){if(pairing)return;pairing=true;chMsg.textContent='Connecting this browser to your account…';
