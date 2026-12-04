@@ -33,6 +33,9 @@ ol.big{line-height:1.7;padding-left:22px;margin:0}
 .copy{border:1px solid #DDD5C9;background:#fff;border-radius:8px;padding:4px 10px;font:600 13px Inter,sans-serif;cursor:pointer;margin-left:6px}
 </style>`;
 
+// Same-site check. These pages send no referrer, so Chrome reports a form's origin as "null"; that's fine
+// because every write also needs the page's own token. A different site's origin is refused.
+const sameOrigin = (request, url) => { const o = request.headers.get("origin"); return !o || o === "null" || o === url.origin; };
 export async function handleSetupFlow(request, env, url, path, m) {
   if (!m) return Response.redirect(url.origin + "/setup", 302);
   if (path === "/setup/run" && request.method === "POST") return saveRun(request, env, url, m);
@@ -95,7 +98,7 @@ ${error ? `<p class="err">${esc(error)}</p>` : ""}
 }
 
 async function saveRun(request, env, url, m) {
-  if (request.headers.get("origin") !== url.origin) return new Response("Bad request", { status: 403 });
+  if (!sameOrigin(request, url)) return new Response("Bad request", { status: 403 });
   const f = await request.formData();
   if (s(f.get("csrf")) !== (await csrfFor(m._setupTok))) return Response.redirect(url.origin + "/setup/run", 303);
   const plan = PLANS[s(f.get("plan"))] ? s(f.get("plan")) : "Pro";

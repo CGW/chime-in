@@ -14,6 +14,9 @@ const rand = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) =>
 const sha256hex = async (x) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(x))), (b) => b.toString(16).padStart(2, "0")).join("");
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
+// Same-site check. These pages send no referrer, so Chrome reports a form's origin as "null"; that's fine
+// because every write also needs the page's own token. A different site's origin is refused.
+const sameOrigin = (request, url) => { const o = request.headers.get("origin"); return !o || o === "null" || o === url.origin; };
 export const PLATFORMS = ["skool", "facebook", "instagram", "linkedin", "youtube", "substack"];
 export const LABEL = { skool: "Skool", facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn", youtube: "YouTube", substack: "Substack" };
 export const DEFAULT_CAPS = { skool: 15, facebook: 10, linkedin: 8, instagram: 8, youtube: 8, substack: 8 };
@@ -44,7 +47,7 @@ export async function handleAccount(request, env, url, path, m) {
   if (path === "/account/recheck" && request.method === "POST") return accountRecheck(request, env, url, m);
   if (path === "/account/pair" && request.method === "POST") {
     // A one-time code so the extension in this browser can connect to the signed-in member, from this page.
-    if (request.headers.get("origin") !== url.origin || request.headers.get("x-ci-csrf") !== (await csrfFor(m._setupTok))) return json({ error: "bad_token" }, 403);
+    if (!sameOrigin(request, url) || request.headers.get("x-ci-csrf") !== (await csrfFor(m._setupTok))) return json({ error: "bad_token" }, 403);
     const link = await makeInstallLink(env, url.origin, m.id, false);
     return json({ token: new URL(link).searchParams.get("t") });
   }
@@ -52,7 +55,7 @@ export async function handleAccount(request, env, url, path, m) {
 }
 
 async function accountSave(request, env, url, m) {
-  if (request.headers.get("origin") !== url.origin) return json({ error: "bad_origin" }, 403);
+  if (!sameOrigin(request, url)) return json({ error: "bad_origin" }, 403);
   if (request.headers.get("x-ci-csrf") !== (await csrfFor(m._setupTok))) return json({ error: "bad_token", message: "This page is out of date. Reload it and try again." }, 403);
   let b; try { b = await request.json(); } catch { return json({ error: "bad_request" }, 400); }
   const errors = [];
@@ -90,7 +93,7 @@ async function accountSave(request, env, url, m) {
 
 // Recheck, re-read groups or switch a channel off, through the extension (it asks every minute).
 async function accountRecheck(request, env, url, m) {
-  if (request.headers.get("origin") !== url.origin) return json({ error: "bad_origin" }, 403);
+  if (!sameOrigin(request, url)) return json({ error: "bad_origin" }, 403);
   if (request.headers.get("x-ci-csrf") !== (await csrfFor(m._setupTok))) return json({ error: "bad_token", message: "This page is out of date. Reload it and try again." }, 403);
   let b; try { b = await request.json(); } catch { return json({ error: "bad_request" }, 400); }
   const db = env.DB;

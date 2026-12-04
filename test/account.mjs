@@ -80,3 +80,7 @@ const st3 = JSON.parse((await DB.prepare("SELECT json FROM member_settings WHERE
 ok("step 4 saves and moves on to Add to Claude", r.status === 303 && /\/setup\/claude$/.test(r.headers.get("location")) && st3.plan === "Max 5x" && st3.max_items === 30 && st3.run_days.join() === "Mon,Wed" && st3.caps.linkedin === 5 && st3.caps.skool === 15 && /^\d{4}-\d\d-\d\d$/.test(st3.risk_ok) && st3.watch.skool.length === 2, JSON.stringify(st3));
 r = await worker.fetch(new Request(O + "/setup/claude", { headers: ck }), env);
 ok("step 5 shows the connector address and the name to use", r.status === 200 && (await r.text()).includes(O + "/mcp"));
+r = await worker.fetch(new Request(O + "/setup/run", { method: "POST", headers: { ...ck, origin: "null", "content-type": "application/x-www-form-urlencoded" }, body: form({ csrf: runCsrf, plan: "Pro", day: ["Tue"], run_time: "06:00", timezone: "Europe/Rome", risk_ok: "1" }) }), env);
+ok("step 4 accepts Chrome's 'null' origin (no-referrer pages) with the page token", r.status === 303);
+r = await worker.fetch(new Request(O + "/setup/run", { method: "POST", headers: { ...ck, origin: "https://evil.example", "content-type": "application/x-www-form-urlencoded" }, body: form({ csrf: runCsrf, plan: "Pro", day: ["Tue"], run_time: "06:00", timezone: "Europe/Rome", risk_ok: "1" }) }), env);
+ok("step 4 refuses another site", r.status === 403);
