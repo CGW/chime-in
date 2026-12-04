@@ -161,7 +161,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         return { ok: true };
       }
       case "openChannels": if (sender && sender.tab && sender.tab.id) await chrome.storage.session.set({ backTab: sender.tab.id }).catch(() => {});
-        await chrome.tabs.create({ url: chrome.runtime.getURL("welcome.html") + (CHANNELS.some((c) => c.id === msg.channel) ? "#ch=" + msg.channel : "") }); return { ok: true };
+        { const ids = String(msg.channel || "").split(",").filter((id) => CHANNELS.some((c) => c.id === id));
+        await chrome.tabs.create({ url: chrome.runtime.getURL("welcome.html") + (ids.length ? "#ch=" + ids.join(",") : "") }); return { ok: true }; }
       case "openSetup": if (sender && sender.tab) chrome.tabs.update(sender.tab.id, { url: chrome.runtime.getURL("welcome.html") }); return { ok: true };
       case "setRunTime": await set({ runTime: String(msg.runTime || "07:30").slice(0, 5) }); return { ok: true };
       default: return { ok: false, message: "unknown" };

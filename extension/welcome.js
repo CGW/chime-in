@@ -30,11 +30,40 @@ export function markInto(el, ch) {
 }
 
 // Opened from the settings page's "Add" button: welcome.html#ch=<id> points at one channel.
-const focusCh = (location.hash.match(/^#ch=([a-z]+)$/) || [])[1] || "";
+const focusList = ((location.hash.match(/^#ch=([a-z,]+)$/) || [])[1] || "").split(",").filter((id) => CHANNELS.some((c) => c.id === id));
+const focusCh = focusList.length === 1 ? focusList[0] : "";
 let focused = false;
+// Several channels at once (after a reinstall): one Chrome prompt for all their sites.
+async function switchOnAll(chs) {
+  let granted = false;
+  try { granted = await chrome.permissions.request({ origins: chs.flatMap((ch) => ch.origins) }); } catch (e) { granted = false; }
+  if (!granted) return;
+  for (const ch of chs) { state.channels[ch.id] = { ...(state.channels[ch.id] || {}), enabled: true }; busy.add(ch.id); }
+  render();
+  for (const ch of chs) {
+    const r = await send({ type: "check", id: ch.id, groups: ch.id !== "facebook" });
+    busy.delete(ch.id);
+    if (r && r.channel) state.channels[ch.id] = r.channel;
+    render();
+  }
+  setTimeout(() => send({ type: "backToAccount" }), 900);
+}
 function render() {
   const list = $("list");
   list.textContent = "";
+  const pending = focusList.length > 1 ? CHANNELS.filter((ch) => focusList.includes(ch.id) && !(state.channels[ch.id] || {}).enabled) : [];
+  if (pending.length) {
+    const box = document.createElement("div");
+    box.className = "ch focus";
+    const p = document.createElement("p");
+    p.className = "name";
+    p.textContent = "Switch on " + pending.map((ch) => ch.label).join(", ") + " with one Allow";
+    const b = document.createElement("button");
+    b.className = "btn"; b.textContent = "Switch on all";
+    b.addEventListener("click", () => switchOnAll(pending));
+    box.append(p, b);
+    list.appendChild(box);
+  }
   for (const ch of CHANNELS) {
     const c = state.channels[ch.id] || { enabled: false, state: "off" };
     const st = statusOf(ch, c);

@@ -162,7 +162,7 @@ async function accountPage(env, url, m) {
 
 <section><h2>Channels</h2>
 <p class="m">Your channels, as the Chime In extension sees them in this browser. Recheck after signing in or switching accounts; it takes up to a minute. "Use" decides whether the daily run includes a channel; caps are the most items posted per day on that site.</p>
-<div class="tbar"><button type="button" class="btn2" id="ch-all">Recheck all</button><button type="button" class="btn2" id="ch-groups">Re-read my groups</button><span class="m" id="ch-msg" role="status"></span></div>
+<div class="tbar"><button type="button" class="btn3 addc" id="ch-addall" hidden>Switch on all</button><button type="button" class="btn2" id="ch-all">Recheck all</button><button type="button" class="btn2" id="ch-groups">Re-read my groups</button><span class="m" id="ch-msg" role="status"></span></div>
 <div class="tw"><table><thead><tr><th>Channel</th><th>Account</th><th></th><th>Daily run</th><th>DMs</th><th>Cap</th></tr></thead><tbody id="ch-body">${chRows}</tbody></table></div>
 ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser || "")} · extension ${esc((ext.browsers[0] || {}).version || "")} · last seen ${esc(s((ext.browsers[0] || {}).last_seen).slice(0, 16).replace("T", " "))} UTC</p>` : `<p class="warn">No browser connected yet. <a href="/setup">Set up the extension</a>.</p>`}</section>
 
@@ -355,11 +355,19 @@ function paint(st){var ch=(st&&st.channels)||{};
   Array.prototype.forEach.call(chBody.rows,function(tr){var c=ch[tr.dataset.ch]||{},r=c.row||{};
     var stt=r.status||'Off',txt,cls;
     if(stt==='Off'){txt='Off';cls='off';}else if(stt==='Ready'){txt='Ready'+(r.account?' as '+r.account:'')+(r.found?' \u00b7 '+r.found:'');cls='ok';}else{txt=stt+(r.account?' ('+r.account+')':'')+(stt==='Signed out'?': sign in on the site, then Recheck':'');cls='warn';}
-    var s=tr.querySelector('[data-f=state]');s.textContent=txt;s.className='state '+cls;tr.querySelector('[data-f=id]').textContent=c.home_id||'';});}
+    var s=tr.querySelector('[data-f=state]');s.textContent=txt;s.className='state '+cls;tr.querySelector('[data-f=id]').textContent=c.home_id||'';
+    var acts=tr.querySelector('.acts');if(acts&&!acts.querySelector('.addnote')){var on=!!c.enabled;
+      acts.innerHTML=on?'<button type="button" class="btn3" data-act="recheck">Recheck</button><button type="button" class="btn3 rm" data-act="remove">Remove</button>':'<button type="button" class="btn3 addc" data-act="add">Add</button>';}});
+  var offRows=Array.prototype.filter.call(chBody.rows,function(tr){var c=ch[tr.dataset.ch]||{};return !c.enabled;});
+  document.getElementById('ch-addall').hidden=!(offRows.length>1&&document.documentElement.getAttribute('data-chimein-connected')==='1');
+  return Object.keys(ch).some(function(k){return ch[k].enabled;});}
 function watch(before,label){var n=0;clearInterval(poller);chMsg.textContent=label+' Waiting for your browser (up to a minute)…';
   poller=setInterval(function(){n++;fetch('/account/status').then(function(r){return r.json()}).then(function(st){
     var seen=Object.keys(st.channels||{}).some(function(k){var c=st.channels[k];return c.checked_at&&c.checked_at>before;});
-    paint(st);if(seen){clearInterval(poller);chMsg.textContent='Updated.';}else if(n>=25){clearInterval(poller);chMsg.textContent='No answer yet. Is Chrome open on the computer with the extension? It will update when it next checks in.';}
+    var heard=((st.browsers||[])[0]||{}).last_seen>before;
+    var anyOn=paint(st);
+    if(!anyOn&&(seen||heard)){clearInterval(poller);chMsg.textContent='Your browser answered, but no channels are switched on in it yet. Press Switch on all (one Allow), or Add on each channel you use.';}
+    else if(seen){clearInterval(poller);chMsg.textContent='Updated.';}else if(n>=25){clearInterval(poller);chMsg.textContent='No answer yet. Is Chrome open on the computer with the extension? It will update when it next checks in.';}
   }).catch(function(){});},4000);}
 function ask(body,label){var before=new Date().toISOString();chMsg.textContent='Sending…';
   return fetch('/account/recheck',{method:'POST',headers:hdr(),body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j}})})
@@ -376,8 +384,15 @@ function extChanged(){var r=document.documentElement;
   if(r.getAttribute('data-chimein-ext')!=='1')return;
   var c=r.getAttribute('data-chimein-connected');
   if(c==='0')connect();
-  else if(c==='1'&&pairedNow){pairedNow=false;pairing=false;ask({},'This browser is connected (extension '+(r.getAttribute('data-chimein-version')||'')+'). Reading your channels.');}}
+  else if(c==='1'&&pairedNow){pairedNow=false;pairing=false;ask({},'This browser is connected (extension '+(r.getAttribute('data-chimein-version')||'')+'). Reading your channels.');}
+  if(c==='1')fetch('/account/status').then(function(x){return x.json()}).then(function(st){if(!paint(st))chMsg.textContent='No channels are switched on in this browser yet. Press Switch on all (one Allow), or Add on each channel you use.';}).catch(function(){});}
 new MutationObserver(extChanged).observe(document.documentElement,{attributes:true,attributeFilter:['data-chimein-ext','data-chimein-connected','data-chimein-pairerr']});extChanged();
+document.getElementById('ch-addall').addEventListener('click',function(){
+  var ids=Array.prototype.filter.call(chBody.rows,function(tr){return tr.querySelector('[data-act=add]');}).map(function(tr){return tr.dataset.ch;});
+  var used=ids.filter(function(p){var u=chBody.querySelector('tr[data-ch="'+p+'"] input[data-k=channels]');return u&&u.checked;});
+  var list=(used.length?used:ids).join(',');if(!list)return;
+  document.documentElement.setAttribute('data-chimein-open',list);window.dispatchEvent(new Event('chimein-open'));
+  chMsg.textContent='In the Chime In tab that just opened: press Switch on all, then Allow. It closes by itself and this page updates.';watch(new Date().toISOString(),'Switching on your channels.');});
 document.getElementById('ch-all').addEventListener('click',function(){ask({},'Rechecking every channel.');});
 document.getElementById('ch-groups').addEventListener('click',function(){ask({groups:true},'Re-reading your communities and groups (Facebook takes a minute or two and opens a small window).');});
 chBody.addEventListener('click',function(e){var b=e.target.closest('button[data-act]');if(!b)return;var tr=b.closest('tr'),p=tr.dataset.ch,name=tr.querySelector('b').textContent;
