@@ -299,20 +299,29 @@ export async function whoAmI(id) {
         const csrf = (typeof document !== "undefined" && (document.cookie.match(/csrftoken=([^;]+)/) || [])[1]) || "";
         const H = { "x-ig-app-id": "936619743392459", "x-requested-with": "XMLHttpRequest", ...(csrf ? { "x-csrftoken": csrf } : {}) };
         const base = typeof location !== "undefined" && /instagram\.com$/.test(location.hostname) ? "" : "https://www.instagram.com";
+        const why = [];
         for (const u of ["/api/v1/accounts/current_user/?edit=true", "/api/v1/accounts/edit/web_form_data/"]) {
+          const tag = u.includes("current_user") ? "current_user" : "web_form_data";
           try {
             const r = await fetch(base + u, { credentials: "include", headers: H });
-            const j = await r.json();
+            const txt = await r.text();
+            let j = null; try { j = JSON.parse(txt); } catch (e) { why.push(tag + " " + r.status + " not JSON"); continue; }
             const x = (j && (j.user || j.form_data)) || {};
             if (x.username) return { username: x.username, name: x.full_name || x.first_name || "" };
-          } catch (e) { /* try the next one */ }
+            why.push(tag + " " + r.status + (j && j.message ? " " + String(j.message).slice(0, 40) : " no username"));
+          } catch (e) { why.push(tag + " " + String((e && e.message) || e).slice(0, 40)); }
         }
-        return null;
+        return { why: why.join("; ") };
       };
-      let u = null;
-      try { u = await read(); } catch (e) {}
-      if (!u) { try { u = await harvestInTab("https://www.instagram.com/accounts/edit/", read, 30000); } catch (e) { u = null; } }
-      if (!u || !u.username) return null;
+      let u = null, why = [];
+      try { u = await read(); } catch (e) { u = { why: String(e && e.message) }; }
+      if (!u || !u.username) {
+        why.push("background: " + ((u && u.why) || "nothing"));
+        try { u = await harvestInTab("https://www.instagram.com/accounts/edit/", read, 30000); } catch (e) { u = { why: String((e && e.message) || e) }; }
+        if (!u || !u.username) why.push("tab: " + ((u && u.why) || "nothing"));
+      }
+      // Say why in the Account column instead of a silent blank, so it can be fixed.
+      if (!u || !u.username) return { name: "Account not read (" + why.join(" | ").slice(0, 160) + ")", handle: "" };
       const extra = await igCounts(u.username);
       return { name: u.name || u.username, handle: "@" + u.username, extra };
     }
