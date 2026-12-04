@@ -124,16 +124,17 @@ async function saveRun(request, env, url, m) {
 async function claudePage(env, url, m) {
   const nonce = rand(16);
   const mcp = url.origin + "/mcp";
+  // Claude's own link that opens "Add custom connector" with the name and address filled in
+  // (https://claude.com/docs/connectors/building/directory-vs-custom), so the connector is called "Chime In".
+  const addLink = "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=" + encodeURIComponent("Chime In") + "&connectorUrl=" + encodeURIComponent(mcp);
   const body = `${header(m.email)}
 ${steps(5)}
 <main>
 <section class="lead"><div class="eye">Step 5 of 6</div>
 <h1>Add Chime In to Claude</h1>
 <p class="big">One custom connector, so Claude can find conversations and draft replies for you.</p>
-<ol class="big">
-<li>Copy this address: <code id="mcp">${esc(mcp)}</code><button class="copy" type="button" id="cp">Copy</button></li>
-<li>Open <a href="https://claude.ai/settings/connectors" target="_blank" rel="noopener">Claude → Settings → Connectors</a> and click <b>Add custom connector</b>.</li>
-</ol>
+<div class="row"><a class="btn" href="${esc(addLink)}" target="_blank" rel="noopener">Add Chime In to Claude</a></div>
+<p class="m" style="max-width:560px">Claude opens with the name and address filled in: click <b>Add</b>, then <b>Connect</b>. If it opens empty, paste this address: <code id="mcp">${esc(mcp)}</code><button class="copy" type="button" id="cp">Copy</button></p>
 <p class="m">Change anything later on <a href="/account">your settings page</a>.</p></section>
 <aside><h3 style="font-size:20px">Done so far</h3>
 <div class="st"><span class="n">✓</span><div><p>Extension and channels</p><p>Connected in this browser.</p></div></div>
