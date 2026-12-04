@@ -28,6 +28,9 @@ export function markInto(el, ch) {
   el.appendChild(img);
 }
 
+// Opened from the settings page's "Add" button: welcome.html#ch=<id> points at one channel.
+const focusCh = (location.hash.match(/^#ch=([a-z]+)$/) || [])[1] || "";
+let focused = false;
 function render() {
   const list = $("list");
   list.textContent = "";
@@ -35,7 +38,8 @@ function render() {
     const c = state.channels[ch.id] || { enabled: false, state: "off" };
     const st = statusOf(ch, c);
     const row = document.createElement("div");
-    row.className = "ch" + (st.cls === "warn" && c.enabled ? " warn" : "");
+    row.className = "ch" + (st.cls === "warn" && c.enabled ? " warn" : "") + (focusCh === ch.id ? " focus" : "");
+    row.id = "ch-" + ch.id;
     row.innerHTML = `<span class="mark"></span><div class="txt"><p class="name"></p><p class="st"></p></div>`;
     markInto(row.querySelector(".mark"), ch);
     row.querySelector(".name").textContent = ch.label;
@@ -75,6 +79,7 @@ function render() {
     row.appendChild(sw);
     list.appendChild(row);
   }
+  if (focusCh && !focused) { const el = document.getElementById("ch-" + focusCh); if (el) { focused = true; el.scrollIntoView({ block: "center" }); } }
   const ready = CHANNELS.filter((ch) => (state.channels[ch.id] || {}).enabled && state.channels[ch.id].state === "ready");
   const btn = $("continue");
   btn.disabled = ready.length === 0;

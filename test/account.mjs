@@ -39,3 +39,19 @@ r = await post({ timezone: "Mars/Base" }); ok("bad tz rejected", r.status === 40
 r = await post({ run_time: "07:00" }, { "x-ci-csrf": "nope" }); ok("bad csrf rejected", r.status === 403);
 r = await post({ run_time: "07:00" }, { origin: "https://evil.example" }); ok("other origin rejected", r.status === 403);
 r = await worker.fetch(new Request(O + "/setup?next=account", { headers: ck }), env); ok("signed in /setup?next=account → /account", r.status === 302 && /\/account$/.test(r.headers.get("location")));
+
+// Channel actions from the settings page go to the extension through devices.recheck.
+await DB.prepare("INSERT INTO devices (id,member_id,token_hash,browser,version,created,last_seen) VALUES ('d1','m1','h','Chrome','0.5.0',?,?)").bind(new Date().toISOString(), new Date().toISOString()).run();
+await DB.prepare("INSERT INTO device_channels (device_id,channel,enabled,state,account,checked_at,home_id) VALUES ('d1','linkedin',1,'ready','Test User · 1,431 followers · 500+ connections',?, 'in/testuser')").bind(new Date().toISOString()).run();
+const page2 = await (await worker.fetch(new Request(O + "/account", { headers: ck }), env)).text();
+if (process.env.DUMP2) (await import("node:fs")).writeFileSync(process.env.DUMP2, page2);
+ok("channel line reads like the extension", /Ready as Test User · 1,431 followers · 500\+ connections/.test(page2) && /Switch account on LinkedIn/.test(page2) && /data-act="recheck"/.test(page2) && /data-act="add"/.test(page2));
+const rc = (body) => worker.fetch(new Request(O + "/account/recheck", { method: "POST", headers: { ...ck, origin: O, "content-type": "application/json", "x-ci-csrf": csrf }, body: JSON.stringify(body) }), env);
+r = await rc({ channels: ["linkedin"], groups: false });let dv = JSON.parse((await DB.prepare("SELECT recheck FROM devices WHERE id='d1'").first()).recheck);
+ok("recheck queued for the extension", r.status === 200 && dv.channels[0] === "linkedin" && dv.groups === false);
+r = await rc({ disable: ["youtube"] });
+dv = JSON.parse((await DB.prepare("SELECT recheck FROM devices WHERE id='d1'").first()).recheck);
+const st2 = JSON.parse((await DB.prepare("SELECT json FROM member_settings WHERE member_id='m1'").first()).json);
+ok("remove switches it off in settings and asks the extension", r.status === 200 && dv.disable[0] === "youtube" && !st2.channels.includes("youtube"), JSON.stringify(st2.channels));
+r = await worker.fetch(new Request(O + "/account/status", { headers: ck }), env);
+ok("status for live updates", r.status === 200 && (await r.json()).channels.linkedin.row.status === "Ready");

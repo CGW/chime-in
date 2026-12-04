@@ -1,4 +1,4 @@
-// Runs on the Chime In /install page. Reads the one-time link token from the page and asks the
+// Runs on the Chime In /install and /account pages. Reads the one-time link token from the page and asks the
 // extension to connect. Marks the page so it can show "Extension found. Connecting…".
 (function () {
   if (window.__chimeInBridge) return;
@@ -11,6 +11,16 @@
       gone.innerHTML = '<h1 style="font-size:34px">You\'re already connected</h1><p class="big">This browser is connected to Chime In as <b></b>. Open Chime In from the toolbar to change your channels.</p><p><button class="btn" type="button">Open Chime In setup</button></p>';
       gone.querySelector("b").textContent = st.email || "";
       gone.querySelector("button").addEventListener("click", () => chrome.runtime.sendMessage({ type: "openSetup" }));
+    });
+    return;
+  }
+  // The Chime In settings page (/account): tell it the extension is here, and open the Channels
+  // screen when its "Add" button is pressed.
+  if (document.getElementById("acct")) {
+    document.documentElement.setAttribute("data-chimein-ext", "1");
+    window.addEventListener("chimein-open", () => {
+      const ch = document.documentElement.getAttribute("data-chimein-open") || "";
+      try { chrome.runtime.sendMessage({ type: "openChannels", channel: ch }); } catch (e) {}
     });
     return;
   }

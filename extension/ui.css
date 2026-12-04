@@ -75,3 +75,6 @@ h1{font-size:clamp(32px,4.5vw,44px);line-height:1.08}
 .prow .who2 .n{font-size:14px}
 .prow .who2 .a{font-size:13px}
 .prow .cnt{font-size:12px;max-width:120px;white-space:normal;line-height:1.3}
+
+/* A channel opened from the settings page's "Add" button */
+.ch.focus{outline:2px solid #C2410C;outline-offset:4px;border-radius:12px}

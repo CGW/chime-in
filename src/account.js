@@ -16,6 +16,16 @@ const json = (o, status = 200) => new Response(JSON.stringify(o), { status, head
 export const PLATFORMS = ["skool", "facebook", "instagram", "linkedin", "youtube", "substack"];
 const LABEL = { skool: "Skool", facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn", youtube: "YouTube", substack: "Substack" };
 const DEFAULT_CAPS = { skool: 15, facebook: 10, linkedin: 8, instagram: 8, youtube: 8, substack: 8 };
+const SWITCH = { skool: "https://www.skool.com/settings", facebook: "https://www.facebook.com/", instagram: "https://www.instagram.com/", linkedin: "https://www.linkedin.com/feed/", youtube: "https://www.youtube.com/account", substack: "https://substack.com/settings" };
+const ICON = { skool: "https://www.skool.com/favicon.ico", facebook: "https://www.facebook.com/favicon.ico", instagram: "https://www.instagram.com/favicon.ico", linkedin: "https://www.linkedin.com/favicon.ico", youtube: "https://www.youtube.com/favicon.ico", substack: "https://substack.com/favicon.ico" };
+// The same sentence the extension's Channels screen shows: "Ready as <name> · <what it found>".
+export function stateLine(c) {
+  const r = (c && c.row) || {};
+  const st = r.status || "Off";
+  if (st === "Off") return { text: "Off", cls: "off" };
+  if (st === "Ready") return { text: "Ready" + (r.account ? " as " + r.account : "") + (r.found ? " · " + r.found : ""), cls: "ok" };
+  return { text: st + (r.account ? " (" + r.account + ")" : "") + (st === "Signed out" ? ": sign in on the site, then Recheck" : ""), cls: "warn" };
+}
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const PLANS = { "Pro": { groups_per_run: 5, threads_per_group: 1, max_items: 15 }, "Max 5x": { groups_per_run: 10, threads_per_group: 2, max_items: 30 }, "Max 20x": { groups_per_run: 18, threads_per_group: 3, max_items: 60 }, "Team": { groups_per_run: 5, threads_per_group: 1, max_items: 15 }, "Enterprise": { groups_per_run: 5, threads_per_group: 1, max_items: 15 }, "Free": { groups_per_run: 2, threads_per_group: 1, max_items: 5 } };
 const DRAFTING = { "draft": "Draft every reply for me", "draft-own-note-first-elsewhere": "Draft in my own communities, note-first elsewhere", "note-first": "Note-first everywhere (I write, Chime In tidies)" };
@@ -29,6 +39,8 @@ export async function handleAccount(request, env, url, path, m) {
   }
   if (path === "/account" && request.method === "GET") return accountPage(env, url, m);
   if (path === "/account/save" && request.method === "POST") return accountSave(request, env, url, m);
+  if (path === "/account/status" && request.method === "GET") return json(await extStatus(env, m));
+  if (path === "/account/recheck" && request.method === "POST") return accountRecheck(request, env, url, m);
   return new Response("Not found", { status: 404 });
 }
 
@@ -65,6 +77,26 @@ async function accountSave(request, env, url, m) {
   return json({ ok: true, saved: new Date().toISOString() });
 }
 
+// Recheck, re-read groups or switch a channel off, through the extension (it asks every minute).
+async function accountRecheck(request, env, url, m) {
+  if (request.headers.get("origin") !== url.origin) return json({ error: "bad_origin" }, 403);
+  if (request.headers.get("x-ci-csrf") !== (await csrfFor(m._setupTok))) return json({ error: "bad_token", message: "This page is out of date. Reload it and try again." }, 403);
+  let b; try { b = await request.json(); } catch { return json({ error: "bad_request" }, 400); }
+  const db = env.DB;
+  const devs = (await db.prepare("SELECT id FROM devices WHERE member_id=?").bind(m.id).all()).results;
+  if (!devs.length) return json({ error: "no_browser", message: "No browser is connected yet. Set up the extension first." }, 409);
+  const channels = Array.isArray(b.channels) ? b.channels.filter((p) => PLATFORMS.includes(p)) : [];
+  const disable = Array.isArray(b.disable) ? b.disable.filter((p) => PLATFORMS.includes(p)) : [];
+  const req = JSON.stringify({ channels: disable.length ? [] : channels.length ? channels : null, groups: b.groups === true, disable, at: new Date().toISOString() });
+  await db.batch(devs.map((d) => db.prepare("UPDATE devices SET recheck=? WHERE id=?").bind(req, d.id)));
+  if (disable.length) {
+    const { settings: cur } = await getSettings(env, m.id);
+    const next = { ...cur, channels: (Array.isArray(cur.channels) ? cur.channels : []).filter((p) => !disable.includes(p)) };
+    await db.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(m.id, JSON.stringify(next), new Date().toISOString()).run();
+  }
+  return json({ ok: true, queued: true });
+}
+
 async function accountPage(env, url, m) {
   const db = env.DB;
   const { settings: st, updated } = await getSettings(env, m.id);
@@ -79,8 +111,9 @@ async function accountPage(env, url, m) {
   const names = {};
   for (const g of groups) names[g.channel + "|" + g.group_id] = g.name;
   const caps = { ...DEFAULT_CAPS, ...(st.caps || {}) };
-  const chOn = new Set(Array.isArray(st.channels) ? st.channels : []);
   const extCh = ext.channels || {};
+  // Nothing saved yet (new or reset setup): the channels switched on in the extension are the ones in use.
+  const chOn = new Set(Array.isArray(st.channels) ? st.channels : PLATFORMS.filter((p) => extCh[p] && extCh[p].enabled));
   const shown = PLATFORMS.filter((p) => chOn.has(p) || extCh[p] || ((st.watch || {})[p] || []).length || ((st.home || {})[p] || []).length);
   const platformsShown = shown.length ? shown : PLATFORMS.slice(0, 4);
 
@@ -88,7 +121,11 @@ async function accountPage(env, url, m) {
   const chRows = PLATFORMS.map((p) => {
     const c = extCh[p] || {};
     const row = c.row || { channel: LABEL[p], account: "", status: "Off", found: "" };
-    return `<tr><td><b>${esc(LABEL[p])}</b></td><td>${esc(row.account || "")}${c.home_id ? ` <span class="m">${esc(c.home_id)}</span>` : ""}</td><td><span class="pill ${row.status === "Ready" ? "ok" : row.status === "Off" ? "off" : "warn"}">${esc(row.status)}</span></td><td class="m">${esc(row.found || "")}</td>
+    const on = !!c.enabled;
+    const sl = stateLine(c);
+    return `<tr data-ch="${p}"><td class="chn"><img src="${ICON[p]}" alt="" width="22" height="22" referrerpolicy="no-referrer"><b>${esc(LABEL[p])}</b></td>
+<td><div class="state ${sl.cls}" data-f="state">${esc(sl.text)}</div><div class="m" data-f="id">${c.home_id ? esc(c.home_id) : ""}</div>${on ? `<div class="m">Not you? <a href="${SWITCH[p]}" target="_blank" rel="noopener">Switch account on ${esc(LABEL[p])}</a>, then Recheck.</div>` : ""}</td>
+<td class="acts">${on ? `<button type="button" class="btn3" data-act="recheck">Recheck</button><button type="button" class="btn3 rm" data-act="remove">Remove</button>` : `<button type="button" class="btn3 addc" data-act="add">Add</button>`}</td>
 <td><label class="sw"><input type="checkbox" data-k="channels" value="${p}"${chOn.has(p) ? " checked" : ""}> Use</label></td>
 <td><label class="sw"><input type="checkbox" data-k="dms" value="${p}"${(st.dms || {})[p] ? " checked" : ""}${p === "youtube" ? " disabled title=\"YouTube has no DMs\"" : ""}> DMs</label></td>
 <td><input type="number" min="0" max="50" data-k="caps" data-p="${p}" value="${esc(caps[p])}" class="num" aria-label="${esc(LABEL[p])} daily cap"></td></tr>`;
@@ -117,8 +154,9 @@ async function accountPage(env, url, m) {
 <p class="m">Setup: <b>${esc(st.setup || "not started")}</b>${updated ? " · last changed " + esc(s(updated).slice(0, 16).replace("T", " ")) + " UTC" : ""}</p></section>
 
 <section><h2>Channels</h2>
-<p class="m">Sign-ins and accounts come from the Chime In extension in your browser (toolbar icon → Channels). "Use" decides whether the daily run includes the channel. Caps are the most items posted per day on that site.</p>
-<div class="tw"><table><thead><tr><th>Channel</th><th>Account</th><th>Status</th><th>Found</th><th>Daily run</th><th>DMs</th><th>Cap</th></tr></thead><tbody>${chRows}</tbody></table></div>
+<p class="m">Your channels, as the Chime In extension sees them in this browser. Recheck after signing in or switching accounts; it takes up to a minute. "Use" decides whether the daily run includes a channel; caps are the most items posted per day on that site.</p>
+<div class="tbar"><button type="button" class="btn2" id="ch-all">Recheck all</button><button type="button" class="btn2" id="ch-groups">Re-read my groups</button><span class="m" id="ch-msg" role="status"></span></div>
+<div class="tw"><table><thead><tr><th>Channel</th><th>Account</th><th></th><th>Daily run</th><th>DMs</th><th>Cap</th></tr></thead><tbody id="ch-body">${chRows}</tbody></table></div>
 ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser || "")} · extension ${esc((ext.browsers[0] || {}).version || "")} · last seen ${esc(s((ext.browsers[0] || {}).last_seen).slice(0, 16).replace("T", " "))} UTC</p>` : `<p class="warn">No browser connected yet. <a href="/setup">Set up the extension</a>.</p>`}</section>
 
 <section><h2>Daily run</h2><div class="grid">
@@ -158,7 +196,7 @@ ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser |
   return new Response(shell("Your Chime In", body, nonce), {
     headers: {
       "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", "x-frame-options": "DENY",
-      "content-security-policy": `default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+      "content-security-policy": `default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self'; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
     },
   });
 }
@@ -251,6 +289,9 @@ input.num{width:72px}textarea{resize:vertical}input[type=checkbox]{width:17px;he
 .tt{max-height:560px;overflow:auto;border:1px solid #F0EBE3;border-radius:12px}.tt table{margin:0}.tt thead th{position:sticky;top:0;background:#fff;z-index:1}
 .tt td{font-size:13.5px}.tt td.r{color:#45403A;max-width:300px}.tag{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 8px;border-radius:999px;background:#F3F0EB;color:#6B645B;margin-left:6px}.tag.home{background:#FDF0E7;color:#9A3412}
 .tadd{margin-top:10px;max-width:640px}.tadd select{flex:0 0 140px}
+.btn3{background:#fff;border:1px solid #DDD5C9;border-radius:8px;padding:5px 10px;font:600 12.5px Inter,sans-serif;cursor:pointer;margin-right:4px}.btn3.rm{color:#9A3412}.btn3.addc{background:#B54A22;color:#fff;border-color:#B54A22}.btn3:disabled{opacity:.5}
+.acts{white-space:nowrap}.chn{white-space:nowrap}.chn img{vertical-align:middle;margin-right:10px;border-radius:5px}.mk{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;margin-right:10px;border-radius:5px;background:#F3F0EB;color:#6B645B;font-size:10px;font-weight:700;vertical-align:middle}
+.state{font-weight:600}.state.ok{color:#166534}.state.off{color:#6B645B}.state.warn{color:#9A3412}
 .btn{background:#B54A22;color:#fff;border:none;border-radius:12px;padding:12px 22px;font:600 15px Inter,sans-serif;cursor:pointer}.btn:disabled{opacity:.45;cursor:default}
 .btn2{background:#fff;border:1px solid #DDD5C9;border-radius:10px;padding:8px 14px;font:600 14px Inter,sans-serif;cursor:pointer}
 details{border-top:1px solid #F0EBE3;padding:10px 0}summary{cursor:pointer}pre{white-space:pre-wrap;word-break:break-word;background:#FAF8F5;border-radius:10px;padding:14px;font:13px/1.5 ui-monospace,Menlo,monospace;max-height:480px;overflow:auto}
@@ -299,6 +340,31 @@ document.getElementById('t-add').addEventListener('click',function(){var p=docum
     tr.appendChild(c);tr.appendChild(td(tp.querySelector('option[value="'+p+'"]').textContent));tr.appendChild(td(id));tr.appendChild(td(''));tr.appendChild(td('rules not read yet'));tr.appendChild(td('never'));tb.insertBefore(tr,tb.firstChild);}
   inp.value='';mark();filt();});
 filt();
+q('.chn img').forEach(function(img){function swap(){var s=document.createElement('span');s.className='mk';s.textContent=(img.closest('tr').dataset.ch||'?').slice(0,2).toUpperCase();img.replaceWith(s);}
+  if(img.complete&&!img.naturalWidth)swap();else img.addEventListener('error',swap);});
+var chMsg=document.getElementById('ch-msg'),chBody=document.getElementById('ch-body'),poller=null;
+function hdr(){return {'content-type':'application/json','x-ci-csrf':root.dataset.csrf};}
+function paint(st){var ch=(st&&st.channels)||{};
+  Array.prototype.forEach.call(chBody.rows,function(tr){var c=ch[tr.dataset.ch]||{},r=c.row||{};
+    var stt=r.status||'Off',txt,cls;
+    if(stt==='Off'){txt='Off';cls='off';}else if(stt==='Ready'){txt='Ready'+(r.account?' as '+r.account:'')+(r.found?' \u00b7 '+r.found:'');cls='ok';}else{txt=stt+(r.account?' ('+r.account+')':'')+(stt==='Signed out'?': sign in on the site, then Recheck':'');cls='warn';}
+    var s=tr.querySelector('[data-f=state]');s.textContent=txt;s.className='state '+cls;tr.querySelector('[data-f=id]').textContent=c.home_id||'';});}
+function watch(before,label){var n=0;clearInterval(poller);chMsg.textContent=label+' Waiting for your browser (up to a minute)…';
+  poller=setInterval(function(){n++;fetch('/account/status').then(function(r){return r.json()}).then(function(st){
+    var seen=Object.keys(st.channels||{}).some(function(k){var c=st.channels[k];return c.checked_at&&c.checked_at>before;});
+    paint(st);if(seen){clearInterval(poller);chMsg.textContent='Updated.';}else if(n>=25){clearInterval(poller);chMsg.textContent='No answer yet. Is Chrome open on the computer with the extension? It will update when it next checks in.';}
+  }).catch(function(){});},4000);}
+function ask(body,label){var before=new Date().toISOString();chMsg.textContent='Sending…';
+  return fetch('/account/recheck',{method:'POST',headers:hdr(),body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j}})})
+  .then(function(x){if(!x.ok){chMsg.textContent=(x.j&&x.j.message)||'Could not send.';return false;}watch(before,label);return true;});}
+document.getElementById('ch-all').addEventListener('click',function(){ask({},'Rechecking every channel.');});
+document.getElementById('ch-groups').addEventListener('click',function(){ask({groups:true},'Re-reading your communities and groups (Facebook takes a minute or two and opens a small window).');});
+chBody.addEventListener('click',function(e){var b=e.target.closest('button[data-act]');if(!b)return;var tr=b.closest('tr'),p=tr.dataset.ch,name=tr.querySelector('b').textContent;
+  if(b.dataset.act==='recheck')ask({channels:[p]},'Rechecking '+name+'.');
+  else if(b.dataset.act==='remove'){if(!window.confirm('Remove '+name+' from Chime In? You can add it back any time.'))return;
+    ask({disable:[p]},'Switching '+name+' off.').then(function(ok){if(!ok)return;var u=tr.querySelector('input[data-k=channels]');if(u)u.checked=false;b.parentNode.innerHTML='<span class="m">Removed</span>';});}
+  else if(b.dataset.act==='add'){if(document.documentElement.getAttribute('data-chimein-ext')==='1'){document.documentElement.setAttribute('data-chimein-open',p);window.dispatchEvent(new Event('chimein-open'));chMsg.textContent='Opened Chime In in a new tab. Switch on '+name+' there and click Allow, then come back and press Recheck all.';}
+    else chMsg.textContent='To add '+name+': click the Chime In icon in Chrome\u2019s toolbar, open Channels and switch on '+name+'. (Needs Chime In extension 0.5.0 or later in this browser.)';}});
 save.addEventListener('click',function(){save.disabled=true;msg.textContent='Saving…';
   fetch('/account/save',{method:'POST',headers:{'content-type':'application/json','x-ci-csrf':root.dataset.csrf},body:JSON.stringify(collect())})
   .then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j}})})

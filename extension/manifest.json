@@ -32,7 +32,9 @@
     {
       "matches": [
         "https://chime-in.christopher-ee2.workers.dev/install*",
-        "https://chime-in-beta.christopher-ee2.workers.dev/install*"
+        "https://chime-in-beta.christopher-ee2.workers.dev/install*",
+        "https://chime-in.christopher-ee2.workers.dev/account*",
+        "https://chime-in-beta.christopher-ee2.workers.dev/account*"
       ],
       "js": [
         "bridge.js"

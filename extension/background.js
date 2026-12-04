@@ -151,6 +151,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       }
       case "check": return check(msg.id, !!msg.groups);
       case "disable": return disable(msg.id);
+      // From the Chime In settings page: open the Channels screen at one channel, so they can switch it on
+      // (Chrome only accepts the site permission from a click on the extension's own page).
+      case "openChannels": await chrome.tabs.create({ url: chrome.runtime.getURL("welcome.html") + (CHANNELS.some((c) => c.id === msg.channel) ? "#ch=" + msg.channel : "") }); return { ok: true };
       case "openSetup": if (sender && sender.tab) chrome.tabs.update(sender.tab.id, { url: chrome.runtime.getURL("welcome.html") }); return { ok: true };
       case "setRunTime": await set({ runTime: String(msg.runTime || "07:30").slice(0, 5) }); return { ok: true };
       default: return { ok: false, message: "unknown" };
@@ -163,7 +166,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 chrome.runtime.onInstalled.addListener(async () => {
   chrome.alarms.create("heartbeat", { periodInMinutes: HEARTBEAT_MINUTES });
   // If the install page is already open, connect it now (content scripts don't run in tabs opened before install).
-  const tabs = await chrome.tabs.query({ url: APIS.map((a) => a + "/install*") }).catch(() => []);
+  const tabs = await chrome.tabs.query({ url: APIS.flatMap((a) => [a + "/install*", a + "/account*"]) }).catch(() => []);
   for (const t of tabs) chrome.scripting.executeScript({ target: { tabId: t.id }, files: ["bridge.js"] }).catch(() => {});
 });
 chrome.runtime.onStartup.addListener(() => heartbeat());
@@ -176,6 +179,11 @@ async function poll() {
   try { res = await call("/ext/poll"); } catch { return; }
   const r = res && res.recheck;
   if (!r) return;
+  // "Remove" on the settings page: switch these channels off here too.
+  if (Array.isArray(r.disable) && r.disable.length) {
+    for (const id of r.disable) if (CHANNELS.some((c) => c.id === id)) { try { await disable(id); } catch (e) {} }
+    return;
+  }
   const channels = await channelState();
   const ids = Array.isArray(r.channels) && r.channels.length ? r.channels : CHANNELS.filter((c) => channels[c.id] && channels[c.id].enabled).map((c) => c.id);
   for (const id of ids) { try { await check(id, !!r.groups); } catch (e) { console.warn("[Chime In] recheck", id, e && e.message); } }
