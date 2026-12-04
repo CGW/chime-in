@@ -29,6 +29,7 @@ select,input[type=time],input[type=text],input[type=number]{font:inherit;font-si
 .caps{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.caps label{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:15px}.caps input{width:72px}
 .risk{background:var(--soft);border-radius:14px;padding:18px 20px;font-size:15px;color:var(--body)}.risk ul{margin:8px 0;padding-left:20px}.risk li{margin:4px 0}
 .ack{display:flex;gap:10px;align-items:flex-start;font-weight:600}
+.promise{display:flex;gap:12px;align-items:center;background:#EAF6EE;border:1.5px solid #2E7D4F;color:#1E5C38;border-radius:14px;padding:14px 18px;font-size:17px;font-weight:700;max-width:640px}.promise .i{font-size:22px;line-height:1}
 .err{background:#FDF0E7;color:#9A3412;border-radius:12px;padding:12px 16px;font-weight:600}
 ol.big{line-height:1.7;padding-left:22px;margin:0}
 .copy{border:1px solid #DDD5C9;background:#fff;border-radius:8px;padding:4px 10px;font:600 13px Inter,sans-serif;cursor:pointer;margin-left:6px}
@@ -74,6 +75,7 @@ ${steps(4)}
 <div class="eye">Step 4 of 6</div>
 <h1>Your daily run</h1>
 <p class="big">When Chime In looks for conversations, and how much it may post. You can change all of this later on your settings page.</p>
+<p class="promise" role="note"><span class="i" aria-hidden="true">🔒</span><span>Chime In will NEVER post without your explicit approval.</span></p>
 ${error ? `<p class="err">${esc(error)}</p>` : ""}
 <div class="box"><h3>Your Claude plan</h3>
 <p class="m">It sets how many replies Chime In drafts for you each day. Not sure? Check <a href="https://claude.ai/settings/billing" target="_blank" rel="noopener">Claude → Settings → Billing</a> (opens in a new window).</p>
@@ -173,7 +175,8 @@ ${steps(6)}
 <section class="lead"><div class="eye">Step 6 of 6</div>
 <h1>You're ready</h1>
 <p class="ok" style="align-self:flex-start">✓ Chime In is connected to Claude</p>
-<p class="big">Start Chime In in Claude. It already knows your business, your themes and your voice, so it's a few quick confirmations and your first daily list is on its way.</p>
+<p class="big">Start Chime In in Claude. It sets up your daily run for you, with nothing to fill in. Your first run then finds where to listen and learns how you write.</p>
+<p class="promise" role="note"><span class="i" aria-hidden="true">🔒</span><span>Chime In will NEVER post without your explicit approval.</span></p>
 <div class="row"><a class="btn" href="${START_SETUP}" target="_blank" rel="noopener">Start Chime In in Claude</a></div>
 <p class="m" style="max-width:560px">Opens a new chat with <b>Start Chime In</b> typed in: press Enter. Tip: choose <b>Sonnet</b> in the model menu first. It uses much less of your Claude allowance.</p>
 <p class="m">Change anything later on <a href="/account">your settings page</a>.</p></section>
