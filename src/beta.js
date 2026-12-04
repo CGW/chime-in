@@ -486,7 +486,8 @@ async function todayPlan(env, m, a) {
   const { settings: st } = await getSettings(env, m.id);
   // Step 7 is creating the scheduled task and its first run. If everything before it is saved, run anyway
   // (the first "Run now" used to fail because setup was only marked complete after it).
-  const nearlyDone = /^step\s*[67]\b/i.test(String(st.setup || "")) && Object.values(st.watch || {}).some((l) => Array.isArray(l) && l.length);
+  // Where to listen is no longer picked in setup: the first run finds it (Part 3, E1), so an empty watch list is fine.
+  const nearlyDone = /^step\s*[67]\b/i.test(String(st.setup || ""));
   if (st.setup !== "complete" && !nearlyDone) return { ready: false, note: "Setup isn't finished yet (last saved: " + (st.setup || "nothing") + "). Follow chimein_start." };
   if (nearlyDone) { try { await saveSettings(db, m.id, { ...st, setup: "complete" }); } catch (e) { /* best effort */ } }
   const tz = st.timezone || "Europe/Rome";
@@ -620,6 +621,8 @@ async function todayPlan(env, m, a) {
     promo_today: check_today.filter((g) => g.promo_today).map((g) => ({ platform: g.platform, id: g.id, name: g.name })),
     check_today,
     new_groups,
+    // Channels with nothing watched yet (always every channel on the first run): find places there first (Part 3, E1).
+    find_places: active.filter((p) => !((st.watch || {})[p] || []).length),
     rotation: { skool: skoolPicked.length + " of " + skoolAll.length + " watched Skool groups this run", others_per_run: per, other_groups_watched: otherPool, other_groups_all_covered_within_days: Math.max(1, Math.ceil(otherPool / per)) },
     threads_per_group: Number(st.threads_per_group) || 1,
     max_items: Number(st.max_items) || 15,
