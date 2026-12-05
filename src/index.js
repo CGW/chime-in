@@ -22,7 +22,8 @@ let BETA_MODE = false;
 //   GET  /welcome?session_id  after Stripe checkout: how to connect
 //   POST /stripe              Stripe webhook: creates members, turns access off on cancel
 //
-// Access is by email (the one they paid with in Stripe): a member row (premium / comp / paid) that is active.
+// Access is by email: an active member row tagged admin_pass (granted with chimein_admin_grant) or
+// stripe_pass (came through Stripe checkout). Dreamtech owners are 'owner'.
 // Secrets: RESEND_API_KEY, STRIPE_WEBHOOK_SECRET, ADMIN_KEY (Bearer, for testing only)
 // Vars:    MAIL_FROM (e.g. "Chime In <signin@dreamtechbff.com>"), OWNER_EMAILS (comma list, get admin tools), BUY_URL, SUPPORT
 //          SG_SUPABASE_URL, SG_SUPABASE_ANON (Skoolgrades publishable key), secret SG_CHIMEIN_KEY (community search)
@@ -74,6 +75,8 @@ const MIGRATIONS = [
   // v0.3: page sign-in. kind 'link' = one-time link from chimein_dashboard (15 min); kind 'session' = browser cookie (30 days).
   `CREATE TABLE IF NOT EXISTS web_sessions (hash TEXT PRIMARY KEY, member_id TEXT NOT NULL, kind TEXT NOT NULL, expires INTEGER NOT NULL, created TEXT)`,
   `CREATE INDEX IF NOT EXISTS web_sessions_member ON web_sessions(member_id)`,
+  // 5 Dec 2026: access tags premium / comp / paid become admin_pass (granted) / stripe_pass (came through Stripe checkout).
+  `UPDATE members SET access = CASE WHEN checkout_session<>'' THEN 'stripe_pass' ELSE 'admin_pass' END WHERE access IN ('premium','comp','paid')`,
 ];
 
 // Each new worker instance used to run every migration one by one (~3 s before the first byte).
@@ -228,7 +231,7 @@ async function noticesFor(env, m, toolName) {
 async function grant(db, { email, name, access }) {
   email = s(email).trim().toLowerCase();
   if (!email) throw new Error("Give an email.");
-  access = ["premium", "comp", "paid"].includes(access) ? access : "comp";
+  access = "admin_pass"; // every grant from the admin tool; Stripe checkouts are tagged stripe_pass
   const t = now();
   const existing = await db.prepare("SELECT * FROM members WHERE email=? AND access<>'owner' ORDER BY created LIMIT 1").bind(email).first();
   if (existing) {
@@ -258,7 +261,7 @@ async function memberFromCheckout(db, sess) {
   const email = s(sess.customer_details && sess.customer_details.email).toLowerCase();
   const total = Number(sess.amount_total || 0);
   const t = now();
-  const access = total === 0 ? "premium" : "paid";
+  const access = "stripe_pass"; // any completed checkout; amount_total 0 means the 100%-off code was used
   // Same email bought before (or was granted)? Reuse that account so their plans come back.
   const prior = email && (await db.prepare("SELECT * FROM members WHERE email=? AND access<>'owner' ORDER BY created LIMIT 1").bind(email).first());
   if (prior) {
@@ -268,8 +271,7 @@ async function memberFromCheckout(db, sess) {
   }
   const m = {
     id: newId("m"), key: rand(32), email, name: s(sess.customer_details && sess.customer_details.name),
-    // $0 checkout = used the Premium (or comp) 100%-off code
-    access: total === 0 ? "premium" : "paid",
+    access,
   };
   await db.prepare("INSERT INTO members (id,key,email,name,access,active,stripe_customer,stripe_subscription,checkout_session,created,updated) VALUES (?,?,?,?,?,1,?,?,?,?,?)")
     .bind(m.id, m.key, m.email, m.name, m.access, s(sess.customer), s(sess.subscription), sess.id, t, t).run();
@@ -698,9 +700,9 @@ async function startWebSession() {
 
 // ---------- admin tools (Dreamtech only) ----------
 const ADMIN_TOOLS = ADMIN_TOOLS_V4.concat(EXT_ADMIN_TOOLS, [
-  { name: "chimein_admin_grant", description: "Dreamtech only. Give someone Chime In access (premium, comp or paid) and get their personal connector link. Running it again for the same email reactivates them and returns the same link.", inputSchema: { type: "object", required: ["email"], properties: { email: { type: "string" }, name: { type: "string" }, access: { type: "string", enum: ["premium", "comp", "paid"] } } } },
+  { name: "chimein_admin_grant", description: "Dreamtech only. Give someone Chime In access, tagged admin_pass (people who buy through Stripe are tagged stripe_pass), and get their personal connector link. Running it again for the same email reactivates them and returns the same link.", inputSchema: { type: "object", required: ["email"], properties: { email: { type: "string" }, name: { type: "string" } } } },
   { name: "chimein_admin_revoke", description: "Dreamtech only. Turn someone's access off (their link stops working; their data is kept). Pass rotate true to also replace their link.", inputSchema: { type: "object", required: ["email"], properties: { email: { type: "string" }, rotate: { type: "boolean" } } } },
-  { name: "chimein_admin_members", description: "Dreamtech only. List members with access type, status and last use.", inputSchema: { type: "object", properties: {} } },
+  { name: "chimein_admin_members", description: "Dreamtech only. List members with access tag (admin_pass = granted by Dreamtech, stripe_pass = came through Stripe), status and last use.", inputSchema: { type: "object", properties: {} } },
   {
     name: "chimein_admin_announce",
     description: "Dreamtech only. Alerts shown to members inside their chat. action 'post' shows a one-time alert to every member (needs_refresh true = it describes a new feature that needs them to refresh the connector; it is then also listed under \"What's new\" in the automatic refresh alert). 'list' shows alerts and how many members saw each. 'stop' turns one off by id. Tool-list changes trigger the refresh alert automatically; use this to say what's new.",
@@ -741,7 +743,7 @@ async function callTool(env, origin, m, name, a) {
     }
     case "chimein_admin_members": {
       const rows = (await db.prepare("SELECT email,name,access,active,created,last_seen,(SELECT COUNT(*) FROM brands WHERE member_id=members.id) AS brands FROM members WHERE access<>'owner' ORDER BY created DESC LIMIT 500").all()).results;
-      return { count: rows.length, active: rows.filter((r) => r.active).length, members: rows };
+      return { count: rows.length, active: rows.filter((r) => r.active).length, admin_pass: rows.filter((r) => r.access === "admin_pass").length, stripe_pass: rows.filter((r) => r.access === "stripe_pass").length, members: rows };
     }
     case "chimein_admin_announce": {
       if (a.action === "post") {
