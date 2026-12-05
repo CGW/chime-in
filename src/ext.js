@@ -82,7 +82,16 @@ async function deviceFromRequest(request, env) {
   return { d, m };
 }
 
-function browserOf(ua) {
+// Setup can't happen on a phone or tablet (no extension there). Shown on /setup, the install link and the web setup steps.
+export const isPhone = (request) => browserOf(request.headers.get("user-agent")).why === "phone";
+export function phoneNotice(origin, email) {
+  return htmlResponse(installShell("Use a computer to set up Chime In", `${header(email || "")}<div class="card">
+<h1 style="font-size:34px">Please use a computer</h1>
+<p class="big">You must set up Chime In initially on a desktop or laptop computer. After that you can use your phone to view daily runs.</p>
+<p class="m">On your computer, open this address in Chrome:</p><p><code>${esc(origin + "/setup")}</code></p></div>`), "");
+}
+
+export function browserOf(ua) {
   ua = s(ua);
   if (/Mobi|Android|iPhone|iPad|iPod/i.test(ua)) return { ok: false, why: "phone" };
   if (/Firefox\//i.test(ua)) return { ok: false, why: "firefox" };
@@ -153,6 +162,7 @@ async function installPage(request, env, url) {
   const email = m ? m.email : "";
   const shareOn = !(m && (m.share_rules === 0 || m.share_rules === "0"));
   const b = browserOf(request.headers.get("user-agent"));
+  if (b.why === "phone") return phoneNotice(url.origin, email);
   if (!b.ok) {
     const where = b.why === "phone" ? "on a phone" : b.why === "safari" ? "in Safari" : "in Firefox";
     return htmlResponse(installShell("Open this on your computer", `${header(email)}<div class="card">

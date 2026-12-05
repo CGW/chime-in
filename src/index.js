@@ -3,7 +3,7 @@ import { handleAccount } from "./account.js";
 import { handleSetupFlow } from "./setupflow.js";
 import { V4_MIGRATIONS, INSTRUCTIONS, TOOLS, ADMIN_TOOLS_V4, callToolV4, VERSION } from "./v4.js";
 import { COVER_URI, COVER_MIME, COVER_META, COVER_HTML } from "./cover.js";
-import { EXT_MIGRATIONS, EXT_ADMIN_TOOLS, handleExt, callExtAdmin, makeInstallLink } from "./ext.js";
+import { EXT_MIGRATIONS, EXT_ADMIN_TOOLS, handleExt, callExtAdmin, makeInstallLink, isPhone, phoneNotice } from "./ext.js";
 import { BETA_MIGRATIONS, BETA_TOOLS, BETA_INSTRUCTIONS, isBeta, betaAllowed, callBeta, getSettings } from "./beta.js";
 
 // Set per request from env.BETA: the beta Worker (wrangler --env beta) serves the extension-based setup.
@@ -353,8 +353,8 @@ async function sendWelcomeEmail(env, origin, to) {
       from: env.MAIL_FROM || "Chime In <onboarding@resend.dev>",
       to: [to],
       subject: "You're in: start your Chime In setup",
-      text: `Welcome to Chime In.\n\n${steps.map((x, i) => `${i + 1}. ${x}`).join("\n\n")}\n\nQuestions? Reply to christopher@dreamtechbff.com.\n\nChime In by Dreamtech`,
-      html: `<p>Welcome to Chime In.</p><p><a href="${origin}/setup" style="display:inline-block;background:#C2410C;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:600">Start your Chime In setup</a></p><ol>${steps.map((x) => `<li style="margin-bottom:10px">${esc(x).replace(esc(origin + "/setup"), `<a href="${origin}/setup">${esc(origin + "/setup")}</a>`).replace(/Set up Chime In/, "<b>Set up Chime In</b>")}</li>`).join("")}</ol><p>Questions? Write to christopher@dreamtechbff.com.</p><p style="color:#888">Chime In by Dreamtech</p>`,
+      text: `Welcome to Chime In.\n\nYou must be on a desktop or laptop computer to set up Chime In. After that you can use your phone to view daily runs.\n\n${steps.map((x, i) => `${i + 1}. ${x}`).join("\n\n")}\n\nQuestions? Reply to christopher@dreamtechbff.com.\n\nChime In by Dreamtech`,
+      html: `<p>Welcome to Chime In.</p><p style="background:#FFF4E5;border:1px solid #F5C08A;border-radius:10px;padding:10px 14px"><b>You must be on a desktop or laptop computer</b> to set up Chime In. After that you can use your phone to view daily runs.</p><p><a href="${origin}/setup" style="display:inline-block;background:#C2410C;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:600">Start your Chime In setup</a></p><ol>${steps.map((x) => `<li style="margin-bottom:10px">${esc(x).replace(esc(origin + "/setup"), `<a href="${origin}/setup">${esc(origin + "/setup")}</a>`).replace(/Set up Chime In/, "<b>Set up Chime In</b>")}</li>`).join("")}</ol><p>Questions? Write to christopher@dreamtechbff.com.</p><p style="color:#888">Chime In by Dreamtech</p>`,
     }),
   });
   return r.ok;
@@ -679,6 +679,7 @@ async function setupMember(request, env) {
 // Ties a one-click approval to this browser's sign-in, so another site can't send someone a ready-made approve link.
 const approveKey = async (pid, tok) => (await sha256hex(pid + ":" + tok)).slice(0, 32);
 async function handleSetup(request, env, url) {
+  if (isPhone(request)) return phoneNotice(url.origin);
   const m = await setupMember(request, env);
   const next = url.searchParams.get("next") === "account" ? "account" : "";
   if (m && next) return Response.redirect(url.origin + "/account", 302);

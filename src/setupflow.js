@@ -4,7 +4,7 @@
 // already knows about the member (memory, projects, past chats) for business, themes and voice.
 // Everything here is saved to the same settings Claude and the settings page (/account) use, and stays editable there.
 
-import { installShell, htmlResponse, header } from "./ext.js";
+import { installShell, htmlResponse, header, isPhone, phoneNotice } from "./ext.js";
 import { getSettings, cleanSettings, extStatus } from "./beta.js";
 import { PLATFORMS, LABEL, DEFAULT_CAPS, PLANS, csrfFor } from "./account.js";
 
@@ -41,6 +41,7 @@ ol.big{line-height:1.7;padding-left:22px;margin:0}
 const sameOrigin = (request, url) => { const o = request.headers.get("origin"); return !o || o === "null" || o === url.origin; };
 export async function handleSetupFlow(request, env, url, path, m) {
   if (!m) return Response.redirect(url.origin + "/setup", 302);
+  if (request.method === "GET" && path !== "/setup/status" && isPhone(request)) return phoneNotice(url.origin, m.email);
   if (path === "/setup/run" && request.method === "POST") return saveRun(request, env, url, m);
   if (path === "/setup/run") return runPage(env, url, m, "");
   if (path === "/setup/claude") {
