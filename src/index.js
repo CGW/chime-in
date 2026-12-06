@@ -571,10 +571,9 @@ async function opensSetupChat(env, memberId) {
 }
 // Approving also opens a new Claude chat with "Start Chime In" typed in, while this window finishes connecting.
 function openChatScript(id, ev) {
-  // 6 Dec 2026: no longer opens claude.ai in the browser. The daily run must be created from the Claude desktop app
-  // (a task created in a browser chat isn't tied to the computer, so it can't use Chrome). Step 6 of the setup page
-  // opens the app instead (claude:// link).
-  return "";
+  // Opens the Claude desktop app (claude:// link), not claude.ai in the browser: the daily run must be created from
+  // the app so it's tied to the computer and can use Chrome. Opened in a new window so this page carries on connecting.
+  return `(function(){var el=document.getElementById(${JSON.stringify(id)});if(!el)return;el.addEventListener(${JSON.stringify(ev)},function(){try{window.open(${JSON.stringify(START_SETUP_URL)},'_blank','noopener');}catch(e){}});})();`;
 }
 
 // What to do after connecting, on the last page people see before they land back in Claude.
@@ -583,7 +582,7 @@ const APP_DOWNLOAD = "https://claude.ai/download";
 function nextStepNote() {
   if (!BETA_MODE) return "";
   return `<div style="margin-top:22px;padding:16px 18px;border-radius:12px;background:#FDF0E7">
-<p style="margin:0"><b>After approving, go back to your Chime In setup tab</b> for the last step: it opens the Claude app on this computer with <b>Start Chime In</b> typed in.</p></div>`;
+<p style="margin:0"><b>Approving opens the Claude app</b> with <b>Start Chime In</b> typed in: press Enter there. If Chrome asks "Open Claude?", click <b>Open</b>.</p></div>`;
 }
 
 // Once, the first time a member's Claude connects while setup isn't finished: an email with the next step,
