@@ -439,7 +439,7 @@ const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 // "5:30 AM CET tomorrow (Sat 5 Dec)": the next time their daily run is due, in their time zone.
 // ---------- Check run: setup starts the daily run once, right away, to prove it can reach Chrome ----------
-const CHECK_WINDOW_MS = 20 * 60 * 1000;
+const CHECK_WINDOW_MS = 60 * 60 * 1000; // members may have to click Run now themselves
 export function checkDue(st, at = Date.now()) {
   const p = Date.parse(st && st.check_pending);
   return Number.isFinite(p) && at - p < CHECK_WINDOW_MS && !(st.check_result && st.check_result.at >= st.check_pending);
