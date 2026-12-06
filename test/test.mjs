@@ -174,4 +174,20 @@ console.log(process.exitCode ? "\nSOME TESTS FAILED" : "\nALL TESTS PASSED");
   const n = JSON.stringify(st2).length;
   ok("start payload size", n < 60000, n + " characters, roughly " + Math.round(n / 4000) + "k tokens");
 }
+// 14. Check run: setup starts the daily run once; that run only checks Chrome and reports.
+{
+  const set = (s) => callBeta(env, origin, m, "chimein_my_setup", { action: "save", settings: s });
+  await set({ check_pending: "start" });
+  let st3 = await callBeta(env, origin, m, "chimein_start", {});
+  ok("check run: start gives the check instructions, not the sweep", st3.mode === "check" && /CHECK RUN/.test(st3.now) && !st3.core);
+  const saved = await set({ check_result: { chrome: "ok", extension: "connected", signed_out: ["facebook"] } });
+  ok("check run: result comes back as a plain message", saved.check_ok === true && /daily run works/.test(saved.message) && /Facebook/.test(saved.message), saved.message);
+  const c = await callBeta(env, origin, m, "chimein_my_setup", { action: "check" });
+  ok("check run: setup sees the result", c.status === "done" && c.ok === true);
+  st3 = await callBeta(env, origin, m, "chimein_start", {});
+  ok("check run: the next run is a normal sweep", st3.mode === "daily");
+  await set({ check_pending: "start" });
+  const bad = await set({ check_result: { chrome: "no_tools", extension: "connected" } });
+  ok("check run: no Chrome tools says to fix it in the app", bad.check_ok === false && /\*\*fix my daily run\*\*/.test(bad.message) && /Claude app/.test(bad.message));
+}
 console.log(process.exitCode ? "\nSOME TESTS FAILED (see above)" : "\nALL TESTS PASSED (second block)");

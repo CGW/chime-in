@@ -99,6 +99,8 @@ const SETTING_KEYS = {
   connected_mail: "string",  // date the "connected, one last step" email went out (once)
   schedule_dirty: "boolean",
   task_running: "boolean",   // Claude confirmed their scheduled task is created and its test run started
+  check_pending: "string",   // set by setup ("start" → now) right before it starts the daily run once as a one-minute check run
+  check_result: "object",    // what the check run found: { chrome, extension, signed_out, note, at }
   ready_mail: "string",      // date the "your Chime In is scheduled, make sure that..." email went out (once) // run days/time changed on the settings page; the scheduled task in Claude still has the old ones         // date they agreed to the account-risk note (setup step 4 on the web)        // their business, community, product and website names (for the rules check)
 };
 
@@ -127,7 +129,7 @@ export const BETA_TOOLS = [
   {
     name: "chimein_my_setup",
     description: "This person's Chime In settings, stored on the connector (the browser extension and the daily run follow them). action 'get' returns them; action 'save' merges the given fields: plan, channels, watch ({platform: [group ids]}), home ({platform: [ids they run]}), groups_per_run, threads_per_group, run_days, run_time (HH:MM), timezone (IANA), caps ({platform: n}), dms ({platform: bool}), max_items, drafting, discovery, promotion, push, setup ('step N done' | 'complete'). Unknown fields are ignored.",
-    inputSchema: { type: "object", required: ["action"], properties: { action: { type: "string", enum: ["get", "save"] }, settings: { type: "object" } } },
+    inputSchema: { type: "object", required: ["action"], properties: { action: { type: "string", enum: ["get", "save", "check"], description: "'check' waits up to about a minute for the result of the check run that setup started, and returns it (call again while it says waiting)." }, settings: { type: "object" } } },
   },
   {
     name: "chimein_step",
@@ -271,6 +273,10 @@ export async function callBeta(env, origin, m, name, a) {
       const b = pb();
       let mode, now;
       const st = String(settings.setup || "");
+      if (checkDue(settings)) {
+        // Setup just started this run as a check: no sweep, just "can the daily run reach Chrome", then report.
+        return { beta: true, version: vi.version + " beta", mode: "check", how: "This is a check run. Follow `now` only, then stop.", now: CHECK_RUN };
+      }
       if (st === "complete") { mode = "daily"; now = b.daily + "\n\n" + b.writing; }
       else {
         const done = st.match(/step\s+(\d+)\s+done/i);
@@ -306,13 +312,33 @@ export async function callBeta(env, origin, m, name, a) {
 
     case "chimein_my_setup": {
       if (a.action === "get") return await getSettings(env, m.id);
+      if (a.action === "check") {
+        // Setup waits here for the check run's result (up to ~50 s per call; call again while "waiting").
+        const t0 = Date.now();
+        for (;;) {
+          const { settings: s1 } = await getSettings(env, m.id);
+          if (!s1.check_pending && !s1.check_result) return { status: "not_started", note: "No check run was started. Save check_pending \"start\", then run the daily run now." };
+          if (s1.check_result && (!s1.check_pending || s1.check_result.at >= s1.check_pending)) return { status: "done", ok: !!s1.check_result.ok, result: s1.check_result, message: s1.check_result.message };
+          const waited = Math.round((Date.now() - Date.parse(s1.check_pending)) / 1000);
+          if (Date.now() - t0 > 48000) return { status: "waiting", seconds_since_start: waited, note: waited > 240 ? "Over 4 minutes with no result: the run is probably waiting for their OK, or didn't start." : "Not reported yet. Call action check again." };
+          await new Promise((r) => setTimeout(r, 6000));
+        }
+      }
       if (a.action === "save") {
         const cur = (await getSettings(env, m.id)).settings;
-        const merged = { ...cur, ...cleanSettings(a.settings || {}) };
+        const incoming = cleanSettings(a.settings || {});
+        if (incoming.check_pending) { incoming.check_pending = now(); delete cur.check_result; }
+        if (incoming.check_result) {
+          const r = checkVerdict(incoming.check_result, cur, origin);
+          incoming.check_result = r;
+          incoming.check_pending = "";
+        }
+        const merged = { ...cur, ...incoming };
         const json = JSON.stringify(merged);
         if (json.length > 200000) throw new Error("Settings too large.");
         await db.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(m.id, json, now()).run();
         const out = { ok: true, settings: merged };
+        if (incoming.check_result) { out.message = merged.check_result.message; out.check_ok = merged.check_result.ok; return out; }
         if (merged.task_running) {
           out.next_run = nextRunText(merged);
           if (!merged.ready_mail) {
@@ -412,6 +438,34 @@ export function linkFor(platform, id) {
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 // "5:30 AM CET tomorrow (Sat 5 Dec)": the next time their daily run is due, in their time zone.
+// ---------- Check run: setup starts the daily run once, right away, to prove it can reach Chrome ----------
+const CHECK_WINDOW_MS = 20 * 60 * 1000;
+export function checkDue(st, at = Date.now()) {
+  const p = Date.parse(st && st.check_pending);
+  return Number.isFinite(p) && at - p < CHECK_WINDOW_MS && !(st.check_result && st.check_result.at >= st.check_pending);
+}
+
+export const CHECK_RUN = `CHECK RUN. Setup just started this daily run once, right away, only to check that it works. Do exactly this, then stop. Don't read any communities, don't draft anything, don't post. (Only if this is not a scheduled run but a chat where they just asked you for something else, skip the check and get the right instructions with chimein_step part "changes" or "daily".)
+1. Call chimein_extension action "recheck" (no groups). Note whether the extension is connected, and which switched-on channels are signed out.
+2. Call ToolSearch with query "select:mcp__claude-in-chrome__list_connected_browsers,mcp__claude-in-chrome__tabs_context_mcp". If those tools don't exist, chrome is "no_tools". Otherwise call list_connected_browsers: a connected browser means chrome is "ok"; if none, wait about 30 seconds and call it once more, then "not_reachable". Don't open, click or change anything in the browser.
+3. Call chimein_my_setup action "save" with settings { "check_result": { "chrome": "<ok|no_tools|not_reachable>", "extension": "<connected|not_connected>", "signed_out": [<channels signed out>], "note": "<anything odd, one line>" } }. The reply has a "message".
+4. Send that message, word for word: with SendUserMessage if you have it (load it with ToolSearch), and as a push notification (PushNotification) if you have it; then end your reply with the same message. Nothing else.`;
+
+const LABEL_CH = { skool: "Skool", facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn", youtube: "YouTube", substack: "Substack" };
+export function checkVerdict(r, st, origin) {
+  const chrome = String(r.chrome || "");
+  const ext = String(r.extension || "");
+  const out = Array.isArray(r.signed_out) ? r.signed_out.map((x) => LABEL_CH[String(x).toLowerCase()] || String(x)).slice(0, 6) : [];
+  const when = nextRunText(st || {});
+  let ok = false, message;
+  if (chrome === "no_tools") message = "❌ **Your Chime In daily run can't open your Chrome.** It needs to be tied to your computer. Open the **Claude app** on your computer, go back to your Chime In setup chat and reply **fix my daily run**.";
+  else if (chrome !== "ok") message = "❌ **Your Chime In daily run couldn't reach Chrome.** Make sure Chrome is open with the Claude extension switched on, then go back to your Chime In setup chat and reply **fix my daily run**.";
+  else if (ext !== "connected") message = `❌ **Your daily run reached Chrome, but the Chime In extension isn't connected.** Open your settings page (${origin}/account) in Chrome and click Connect, then go back to your Chime In setup chat and reply **fix my daily run**.`;
+  else if (out.length) { ok = true; message = `✅ **Your Chime In daily run works.** One thing: you're signed out of ${out.join(", ")} in Chrome. Sign in there before your next run, ${when}.`; }
+  else { ok = true; message = `✅ **Your Chime In daily run works.** It opened your Chrome and your sites are signed in. Your first list arrives ${when}.`; }
+  return { chrome, extension: ext, signed_out: out, note: String(r.note || "").slice(0, 200), ok, message, at: now() };
+}
+
 export function nextRunText(st, from = new Date()) {
   const tz = st.timezone || "Europe/Rome";
   const [hh, mm] = String(st.run_time || "05:30").split(":").map((x) => parseInt(x, 10) || 0);
