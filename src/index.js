@@ -571,15 +571,19 @@ async function opensSetupChat(env, memberId) {
 }
 // Approving also opens a new Claude chat with "Start Chime In" typed in, while this window finishes connecting.
 function openChatScript(id, ev) {
-  return `(function(){var el=document.getElementById(${JSON.stringify(id)});if(!el)return;el.addEventListener(${JSON.stringify(ev)},function(){try{window.open(${JSON.stringify(START_SETUP_URL)},'_blank','noopener');}catch(e){}});})();`;
+  // 6 Dec 2026: no longer opens claude.ai in the browser. The daily run must be created from the Claude desktop app
+  // (a task created in a browser chat isn't tied to the computer, so it can't use Chrome). Step 6 of the setup page
+  // opens the app instead (claude:// link).
+  return "";
 }
 
 // What to do after connecting, on the last page people see before they land back in Claude.
-const START_SETUP_URL = "https://claude.ai/new?q=" + encodeURIComponent("Start Chime In");
+const START_SETUP_URL = "claude://claude.ai/new?q=" + encodeURIComponent("Start Chime In");
+const APP_DOWNLOAD = "https://claude.ai/download";
 function nextStepNote() {
   if (!BETA_MODE) return "";
   return `<div style="margin-top:22px;padding:16px 18px;border-radius:12px;background:#FDF0E7">
-<p style="margin:0"><b>Approving opens a new Claude chat</b> with <b>Start Chime In</b> typed in. Press Enter there to finish setting up (choose Sonnet first to save allowance).</p></div>`;
+<p style="margin:0"><b>After approving, go back to your Chime In setup tab</b> for the last step: it opens the Claude app on this computer with <b>Start Chime In</b> typed in.</p></div>`;
 }
 
 // Once, the first time a member's Claude connects while setup isn't finished: an email with the next step,
@@ -599,8 +603,8 @@ async function connectedEmail(env, memberId) {
       from: env.MAIL_FROM || "Chime In <onboarding@resend.dev>",
       to: [m.email],
       subject: "Chime In is connected to Claude: one last step",
-      text: `Chime In is now connected to your Claude.\n\nOne last step: open a new chat in Claude and say "Start Chime In". Claude uses what it already knows about your business, so it's a few quick confirmations.\n\nStart setup: ${START_SETUP_URL}\n\nTip: choose Sonnet in the model menu first. It uses much less of your Claude allowance.\n\nChime In by Dreamtech`,
-      html: `<p>Chime In is now connected to your Claude.</p><p><b>One last step:</b> open a new chat in Claude and say <b>Start Chime In</b>. Claude uses what it already knows about your business, so it's a few quick confirmations.</p><p><a href="${START_SETUP_URL}" style="display:inline-block;background:#B54A22;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:600">Start setup in Claude</a></p><p style="color:#6B645B">Tip: choose Sonnet in the model menu first. It uses much less of your Claude allowance.</p><p style="color:#888">Chime In by Dreamtech</p>`,
+      text: `Chime In is now connected to your Claude.\n\nOne last step, on your computer: open the Claude desktop app (not claude.ai in your browser), start a new chat and say "Start Chime In". Your daily run has to be created in the app so it can use your Chrome.\n\nDon't have the app? Download it: ${APP_DOWNLOAD}\n\nTip: choose Sonnet in the model menu first. It uses much less of your Claude allowance.\n\nChime In by Dreamtech`,
+      html: `<p>Chime In is now connected to your Claude.</p><p><b>One last step, on your computer:</b> open the <b>Claude desktop app</b> (not claude.ai in your browser), start a new chat and say <b>Start Chime In</b>. Your daily run has to be created in the app so it can use your Chrome.</p><p>Don't have the app? <a href="${APP_DOWNLOAD}">Download Claude for your computer</a>.</p><p style="color:#6B645B">Tip: choose Sonnet in the model menu first. It uses much less of your Claude allowance.</p><p style="color:#888">Chime In by Dreamtech</p>`,
     }),
   });
 }

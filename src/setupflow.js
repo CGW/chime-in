@@ -11,7 +11,9 @@ import { PLATFORMS, LABEL, DEFAULT_CAPS, PLANS, csrfFor } from "./account.js";
 const s = (v) => (v === undefined || v === null ? "" : String(v));
 const esc = (x) => s(x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const rand = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("");
-const START_SETUP = "https://claude.ai/new?q=" + encodeURIComponent("Start Chime In");
+// Opens the Claude desktop app, not claude.ai in the browser: the daily run must be created in the app so it is
+// tied to this computer and can use Chrome (a task created in a browser chat runs in the cloud without Chrome).
+const START_SETUP = "claude://claude.ai/new?q=" + encodeURIComponent("Start Chime In");
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const PLAN_NOTE = { "Pro": "up to 15 replies a day", "Max 5x": "up to 30 a day", "Max 20x": "up to 60 a day", "Team": "as Pro", "Enterprise": "as Pro", "Free": "run by hand only" };
 
@@ -178,11 +180,12 @@ ${steps(6)}
 <ol class="two">
 <li><p><b>Let Chime In work while you sleep.</b> Your morning run can't stop to ask you. In Claude's connector settings, click <b>Chime In</b>, and set its tools to <b>Always allow</b>.</p>
 <p><a class="btn ghost" href="https://claude.ai/customize/connectors" target="_blank" rel="noopener">Open connector settings</a></p></li>
-<li><p><b>Start Chime In.</b> Claude sets up your daily run for you.</p>
-<div class="row"><a class="btn" href="${START_SETUP}" target="_blank" rel="noopener">Start Chime In in Claude</a></div></li>
+<li><p><b>Start Chime In in the Claude app.</b> Claude sets up your daily run for you. It must be the Claude app on this computer, not claude.ai in your browser, so your daily run can use Chrome.</p>
+<div class="row"><a class="btn" href="${START_SETUP}">Open the Claude app</a></div>
+<p class="m">Chrome may ask "Open Claude?": click <b>Open</b>. Nothing happened? <a href="https://claude.ai/download" target="_blank" rel="noopener">Download the Claude app</a>, sign in, then click the button again.</p></li>
 </ol>
 <p class="m" style="max-width:560px"><b>Claude will ask for your OK a few times</b> (to create your daily run, and to open your sites in Chrome during your first run). Click <b>Allow</b> or <b>Always allow</b> each time. It only asks during setup.</p>
-<p class="m" style="max-width:560px">Opens a new chat with <b>Start Chime In</b> typed in: press Enter. Tip: choose <b>Sonnet</b> in the model menu first. It uses much less of your Claude allowance.</p>
+<p class="m" style="max-width:560px">Opens a new chat in the app with <b>Start Chime In</b> typed in: press Enter. Tip: choose <b>Sonnet</b> in the model menu first. It uses much less of your Claude allowance.</p>
 <p class="m">Change anything later on <a href="/account">your settings page</a>.</p></section>
 <aside><h3 style="font-size:20px">Done so far</h3>
 <div class="st"><span class="n">✓</span><div><p>Extension and channels</p><p>Connected in this browser.</p></div></div>
