@@ -25,6 +25,9 @@ export const isBeta = (env) => env && env.BETA === "1";
 export function betaAllowed(env, m) {
   if (!m) return false;
   if (m.access === "owner") return true;
+  // 6 Dec 2026: the beta is the product members are given (welcome email, store listing, /setup all point here),
+  // so every active member is allowed. BETA_EMAILS still works for anyone else.
+  if (m.active === 1 || m.active === "1" || m.active === true) return true;
   const list = String(env.BETA_EMAILS || "").toLowerCase().split(",").map((x) => x.trim()).filter(Boolean);
   return list.includes(String(m.email || "").toLowerCase());
 }
