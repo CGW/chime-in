@@ -543,6 +543,18 @@ async function todayPlan(env, m, a) {
     const row = await db.prepare("SELECT json FROM sweep_plans WHERE member_id=?").bind(m.id).first();
     let plan = {}; try { plan = JSON.parse((row && row.json) || "{}"); } catch (e) { plan = {}; }
     const planGroups = Array.isArray(plan.groups) ? plan.groups : [];
+    // 6 Dec 2026: done calls add up. A later call that lists only what was left must not wipe what earlier calls
+    // reported (a run read 56 groups, then its last call showed "0 of 62").
+    const acc = plan.acc && typeof plan.acc === "object" ? plan.acc : {};
+    const arr = (v) => (Array.isArray(v) ? v : []);
+    a = { ...a,
+      checked: arr(acc.checked).concat(arr(a.checked)).slice(-300),
+      dms: arr(acc.dms).concat(arr(a.dms)).slice(-50),
+      feeds: arr(acc.feeds).concat(arr(a.feeds)).slice(-50),
+      home: arr(acc.home).concat(arr(a.home)).slice(-50),
+      skipped: arr(acc.skipped).concat(arr(a.skipped)).slice(-100),
+    };
+    plan.acc = { checked: a.checked, dms: a.dms, feeds: a.feeds, home: a.home, skipped: a.skipped };
     const keyToGroup = new Map();
     for (const g of planGroups) for (const k of idKeys(g.platform, g.id, g.name)) if (!keyToGroup.has(k)) keyToGroup.set(k, g);
     const matchGroup = (x) => { for (const k of idKeys(x.platform, x.id, x.name)) { const g = keyToGroup.get(k); if (g) return g; } return null; };

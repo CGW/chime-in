@@ -112,6 +112,9 @@ ok("Instagram skip with a real reason covers its groups, DMs and home", !d.missi
 // 6. Third call with the same gap: it must end, and say what wasn't covered.
 d = await callBeta(env, origin, m, "chimein_today", { action: "done", checked, dms: ["skool", "linkedin", "facebook"], feeds: ["linkedin"], home: ["skool", "linkedin"], skipped: [{ platform: "instagram", reason: "wrong account" }] });
 ok("third call never loops: list is sent with a not-covered line", d.complete === true && d.not_covered.length === 2, JSON.stringify(d.not_covered));
+const coveredBefore = d.covered.groups;
+d = await callBeta(env, origin, m, "chimein_today", { action: "done", checked: [], dms: ["skool"] });
+ok("a later done call listing only what's left keeps earlier coverage", d.covered.groups === coveredBefore, d.covered.groups + " vs " + coveredBefore);
 
 // 7. Rotation recorded under the plan's own ids.
 const sw = (await DB.prepare("SELECT platform, group_id FROM member_sweeps WHERE member_id=?").bind(m.id).all()).results;
