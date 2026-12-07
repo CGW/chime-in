@@ -10,8 +10,8 @@ const PRICE = { haiku: { in: 0.10, out: 0.50 }, sonnet: { in: 2, out: 10 } };
 
 export const COMPARE_TOOLS = [{
   name: "chimein_admin_compare",
-  description: "Dreamtech only. Draft the same threads three ways through the Claude API (Haiku, Haiku with an AI-risk rewrite, Sonnet), using the caller's Chime In voice notes, and return a link to a blind side-by-side page with AI-risk and cost per draft. threads: [{platform, community, kind, author, original, context}], up to 25.",
-  inputSchema: { type: "object", required: ["threads"], properties: { label: { type: "string" }, threads: { type: "array", items: { type: "object", properties: { platform: { type: "string" }, community: { type: "string" }, kind: { type: "string" }, author: { type: "string" }, original: { type: "string" }, context: { type: "string" } } } } } },
+  description: "Dreamtech only. Draft the same threads three ways through the Claude API (Haiku, Haiku with an AI-risk rewrite, Sonnet), using the caller's Chime In voice notes, and return a link to a blind side-by-side page with AI-risk and cost per draft. threads: [{platform, community, kind, author, original, context}], up to 6 per call; pass id from a previous call to add more threads to the same page.",
+  inputSchema: { type: "object", required: ["threads"], properties: { id: { type: "string", description: "Add to this earlier comparison" }, label: { type: "string" }, threads: { type: "array", items: { type: "object", properties: { platform: { type: "string" }, community: { type: "string" }, kind: { type: "string" }, author: { type: "string" }, original: { type: "string" }, context: { type: "string" } } } } } },
 }];
 
 export const COMPARE_MIGRATIONS = [
@@ -60,14 +60,16 @@ async function call(env, model, sys, msg) {
   const r = await fetch(API, {
     method: "POST",
     headers: { "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-    body: JSON.stringify({ model: MODELS[model], max_tokens: 400, system: [{ type: "text", text: sys, cache_control: { type: "ephemeral" } }], messages: [{ role: "user", content: msg }] }),
+    body: JSON.stringify({ model: MODELS[model], max_tokens: 1000, thinking: { type: "disabled" }, system: [{ type: "text", text: sys, cache_control: { type: "ephemeral" } }], messages: [{ role: "user", content: msg }] }),
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(`Claude API ${r.status}: ${s(j.error && j.error.message).slice(0, 200)}`);
   const u = j.usage || {};
   const inTok = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) * 1.25 + (u.cache_read_input_tokens || 0) * (model === "sonnet" ? 0.05 : 0.1);
   const cost = (inTok * PRICE[model].in + (u.output_tokens || 0) * PRICE[model].out) / 1e6;
-  return { text: s((j.content || []).map((c) => c.text || "").join("")).trim(), cost };
+  const text = s((j.content || []).filter((c) => c.type === "text").map((c) => c.text || "").join("")).trim();
+  if (!text) throw new Error(`${model} returned no text (stop: ${s(j.stop_reason)})`);
+  return { text, cost };
 }
 
 // Second, independent AI-risk signal: a blind "detector" pass rates each draft 1-10 for how AI-written it reads.
@@ -80,7 +82,9 @@ async function judge(env, text, original) {
 
 export async function runCompare(env, m, a) {
   if (!env.ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY isn't set on this Worker.");
-  const threads = (Array.isArray(a.threads) ? a.threads : []).filter((t) => t && s(t.original).trim()).slice(0, 25);
+  // Cloudflare's free plan allows 50 outgoing calls per request and each thread makes up to 7, so 6 threads a call.
+  // Pass the returned id to add more threads to the same comparison page.
+  const threads = (Array.isArray(a.threads) ? a.threads : []).filter((t) => t && s(t.original).trim()).slice(0, 6);
   if (!threads.length) throw new Error("Give at least one thread with its original text.");
   const row = await env.DB.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='SOT'").bind(m.id).first();
   const sys = system(s(row && row.content));
@@ -103,13 +107,21 @@ export async function runCompare(env, m, a) {
     } catch (e) { res.error = s(e.message).slice(0, 300); }
     return { thread: t, ...res };
   }));
-  const id = "cmp_" + [...crypto.getRandomValues(new Uint8Array(12))].map((x) => x.toString(36).padStart(2, "0")).join("");
-  await env.DB.prepare("INSERT INTO compare_runs (id,member_id,label,json,created) VALUES (?,?,?,?,?)").bind(id, m.id, s(a.label).slice(0, 120), JSON.stringify(out), new Date().toISOString()).run();
+  let id = s(a.id).replace(/[^a-z0-9_]/gi, "");
+  const prev = id ? await env.DB.prepare("SELECT json FROM compare_runs WHERE id=? AND member_id=?").bind(id, m.id).first() : null;
+  if (prev) {
+    const all = JSON.parse(prev.json).concat(out);
+    await env.DB.prepare("UPDATE compare_runs SET json=? WHERE id=?").bind(JSON.stringify(all), id).run();
+    out.splice(0, out.length, ...all);
+  } else {
+    id = "cmp_" + [...crypto.getRandomValues(new Uint8Array(12))].map((x) => x.toString(36).padStart(2, "0")).join("");
+    await env.DB.prepare("INSERT INTO compare_runs (id,member_id,label,json,created) VALUES (?,?,?,?,?)").bind(id, m.id, s(a.label).slice(0, 120), JSON.stringify(out), new Date().toISOString()).run();
+  }
   const tot = (k) => out.reduce((x, r) => x + ((r[k] && r[k].cost) || 0), 0);
   const lows = (k) => out.filter((r) => r[k] && r[k].risk.level === "low").length;
   const det = (k) => { const v = out.map((r) => r[k] && r[k].detector && r[k].detector.score).filter((x) => x != null); return v.length ? +(v.reduce((x, y) => x + y, 0) / v.length).toFixed(1) : null; };
   const detCost = out.reduce((x, r) => x + ["A", "B", "C"].reduce((y, k) => y + ((r[k] && r[k].detector && r[k].detector.cost) || 0), 0), 0);
-  return { ok: true, url: "/compare/" + id, threads: out.length, errors: out.filter((r) => r.error).length,
+  return { ok: true, id, url: "/compare/" + id, threads: out.length, errors: out.filter((r) => r.error).length,
     cost_usd: { haiku: +tot("A").toFixed(4), haiku_rewrite: +tot("B").toFixed(4), sonnet: +tot("C").toFixed(4) },
     low_risk_rules: { haiku: lows("A"), haiku_rewrite: lows("B"), sonnet: lows("C") },
     avg_ai_detector_score_1_to_10: { haiku: det("A"), haiku_rewrite: det("B"), sonnet: det("C") },
