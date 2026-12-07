@@ -332,7 +332,8 @@ ${it.draft ? `<div class="lbl">Your reply</div><textarea class="draft" aria-labe
 <p class="meta" data-f="msg" role="status"></p></div>`).join("");
   return `<section class="lead"><div class="eye">Today ${esc(today)}</div><h1>Today's List</h1><p class="big">${items.length ? items.length + " items waiting for you. Approve, edit or skip each one. Approved items are posted by your next run (or say <b>run it now</b> in Claude)." : "Nothing waiting right now. Your next list arrives after your next daily run."}</p></section>
 <div class="lcols"><div class="lmain">${cards}</div>
-<aside class="chat" id="chat"><h2>Ask Chime In</h2><p class="m">Ask about today's list, your settings or your notes. For example: "why is item 3 on the list?", "make item 5 warmer", "which groups did you read today?"</p><div class="log" id="chat-log"></div><div class="add"><input type="text" id="chat-q" placeholder="Type a question…" aria-label="Ask Chime In"><button type="button" class="btn2" id="chat-go">Send</button></div></aside></div>`;
+<aside class="chat" id="chat"><div class="chead"><h2>Ask Chime In</h2><button type="button" class="cclose" id="chat-close" aria-label="Close chat">×</button></div><p class="m">Ask about today's list, your settings or your notes. For example: "why is item 3 on the list?", "make item 5 warmer", "which groups did you read today?"</p><div class="log" id="chat-log"></div><div class="add"><input type="text" id="chat-q" placeholder="Type a question…" aria-label="Ask Chime In"><button type="button" class="btn2" id="chat-go">Send</button></div></aside></div>
+<button type="button" class="chatfab" id="chatfab" aria-controls="chat">💬 Ask Chime In</button>`;
 }
 
 // Every target: watched ids (imported or typed, e.g. @handle, #tag), home spaces, and every group the
@@ -423,7 +424,12 @@ main{flex:1;max-width:1040px;margin:0 auto;padding:28px 32px}
 .lcols{display:flex;gap:20px;align-items:flex-start}.lmain{flex:1;min-width:0}
 .chat{flex:0 0 340px;background:#fff;border:1px solid #E9E3DA;border-radius:14px;padding:14px 16px;position:sticky;top:20px;display:flex;flex-direction:column;max-height:calc(100vh - 40px)}.chat .log{flex:1;min-height:120px;overflow:auto;font-size:14px}
 main:has(.page[data-page="list"]:not([hidden])){max-width:1320px}
-@media (max-width:1000px){.lcols{flex-direction:column}.chat{position:static;width:100%;flex:none;max-height:none}}.chat .u{margin:8px 0;font-weight:600}.chat .a{margin:4px 0 12px;white-space:pre-wrap;color:#45403A}
+.chead{display:flex;justify-content:space-between;align-items:center}.cclose,.chatfab{display:none}
+@media (max-width:1000px){.lcols{display:block}
+.chat{position:fixed;top:0;right:0;bottom:0;width:min(100%,420px);max-height:none;border-radius:0;z-index:50;transform:translateX(100%);transition:transform .25s ease;box-shadow:-8px 0 24px rgba(28,26,23,.15)}
+.chat.open{transform:none}.cclose{display:block;background:none;border:0;font-size:28px;line-height:1;cursor:pointer;color:#45403A;padding:4px 8px}
+.chatfab{display:block;position:fixed;right:16px;bottom:20px;z-index:40;background:#B54A22;color:#fff;border:0;border-radius:999px;padding:13px 18px;font:600 15px Inter,sans-serif;box-shadow:0 6px 18px rgba(28,26,23,.25);cursor:pointer}
+body:has(.page[data-page="list"][hidden]) .chatfab{display:none}}.chat .u{margin:8px 0;font-weight:600}.chat .a{margin:4px 0 12px;white-space:pre-wrap;color:#45403A}
 .burger{display:none;background:none;border:0;padding:6px;margin-right:4px;cursor:pointer;flex-direction:column;gap:4px}.burger span{display:block;width:22px;height:2px;background:#1C1A17;border-radius:2px}
 header{position:relative}
 @media (max-width:820px){.app{display:block;position:relative}.burger{display:flex}.who{display:none}
@@ -467,6 +473,10 @@ a{color:#B54A22}
 var root=document.getElementById('acct'),save=document.getElementById('save'),msg=document.getElementById('msg'),dirty=false;
 // Usage switch: show what the chosen level means.
 (function(){var say=${JSON.stringify(Object.fromEntries(Object.entries(USAGE).map(([k, u]) => [k, u.say])))};[].slice.call(document.querySelectorAll('input[name=usage]')).forEach(function(r){r.addEventListener('change',function(){var p=document.getElementById('usage-say');if(p&&r.checked)p.textContent=say[r.value];});});})();
+// Mobile: Ask Chime In opens as a panel from the right.
+(function(){var f=document.getElementById('chatfab'),c=document.getElementById('chat'),x=document.getElementById('chat-close');if(!f||!c)return;
+f.addEventListener('click',function(){c.classList.add('open');var q=document.getElementById('chat-q');if(q)setTimeout(function(){q.focus()},250);});
+if(x)x.addEventListener('click',function(){c.classList.remove('open');});})();
 // Mobile: the menu opens from the burger button and closes when a page is picked.
 (function(){var b=document.getElementById('burger'),side=document.getElementById('side');if(!b||!side)return;
 b.addEventListener('click',function(){var o=side.classList.toggle('open');b.setAttribute('aria-expanded',o?'true':'false');});
