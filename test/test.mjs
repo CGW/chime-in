@@ -9,6 +9,7 @@ import { webcrypto } from "node:crypto";
 import assert from "node:assert/strict";
 import { checkVerdict } from "../src/beta.js";
 import { runCompare, comparePage, COMPARE_MIGRATIONS } from "../src/compare.js";
+import { WORK_MIGRATIONS, queueJobs, handleWork, workCount, callWorkAdmin } from "../src/work.js";
 const SRC = process.env.SRC || fileURLToPath(new URL("../src", import.meta.url));
 const { D1 } = await import("./d1.mjs");
 const worker = (await import(SRC + "/index.js")).default;
@@ -228,6 +229,19 @@ ok("old plan default (30 on Max 5x) moves up to 80", plan.max_items === 80, Stri
   ok("compare drafts three ways, rewrites a flagged Haiku draft, and scores all three", r.threads === 1 && r.errors === 0 && calls === 7 && r.cost_usd.haiku > 0 && r.avg_ai_detector_score_1_to_10.sonnet === 3, JSON.stringify(r));
   const html = await comparePage(env2, r.url.split("/").pop());
   ok("compare page shows every draft with rules AI-risk and the detector score, blind until revealed", (html.match(/AI-risk \(rules\)/g) || []).length === 3 && (html.match(/AI detector: 3\/10/g) || []).length === 3 && /Show which is which/.test(html));
+}
+
+// 7f. Extension 0.6 job queue: queue, hand out, results, resend after 10 minutes.
+{
+  for (const q of WORK_MIGRATIONS) await DB.prepare(q).run();
+  await callWorkAdmin(env, m, { action: "queue", batch: "t1", jobs: [{ kind: "fetch", url: "https://www.skool.com/skoolers" }, { kind: "page", url: "https://www.facebook.com/groups/x/", scrolls: 3 }, { url: "http://bad" }] });
+  ok("two valid jobs queued, the non-https one dropped", (await workCount(env, m.id)) === 2);
+  const got = await handleWork(env, { method: "GET" }, m, {});
+  ok("the extension gets both jobs, then none until they're answered", got.jobs.length === 2 && got.jobs[1].kind === "page" && (await handleWork(env, { method: "GET" }, m, {})).jobs.length === 0);
+  await handleWork(env, { method: "POST" }, m, { results: [{ id: got.jobs[0].id, ok: true, status: 200, body: "<html>hi</html>" }, { id: got.jobs[1].id, ok: false, error: "Facebook is switched off" }] });
+  const res = await callWorkAdmin(env, m, { action: "results", batch: "t1" });
+  ok("results show done and failed with the reason", res.jobs.some((j) => j.status === "done" && j.bytes === 15) && res.jobs.some((j) => j.status === "failed" && /switched off/.test(j.error)));
+  await callWorkAdmin(env, m, { action: "clear", batch: "t1" });
 }
 
 // 8. Newly joined groups.

@@ -1,0 +1,81 @@
+// Jobs for the extension (0.6.0): "fetch this page", "open this page and send its text", "post this approved
+// reply on Skool". The server decides what to read and reads the results; the extension only does the job.
+// Owner tool chimein_admin_work queues test jobs and shows what came back.
+
+export const WORK_MIGRATIONS = [
+  `CREATE TABLE IF NOT EXISTS ext_jobs (id TEXT PRIMARY KEY, member_id TEXT NOT NULL, batch TEXT DEFAULT '', job TEXT NOT NULL, status TEXT DEFAULT 'pending', tries INTEGER DEFAULT 0, result TEXT DEFAULT '', created TEXT, sent_at TEXT, done_at TEXT)`,
+  `CREATE INDEX IF NOT EXISTS ext_jobs_member ON ext_jobs(member_id, status)`,
+];
+
+const s = (x) => (x == null ? "" : String(x));
+const now = () => new Date().toISOString();
+const rid = () => "j_" + Array.from(crypto.getRandomValues(new Uint8Array(10)), (x) => x.toString(36).padStart(2, "0")).join("");
+const RESEND_MS = 10 * 60 * 1000;
+
+export async function workCount(env, memberId) {
+  const stale = new Date(Date.now() - RESEND_MS).toISOString();
+  const r = await env.DB.prepare("SELECT COUNT(*) AS n FROM ext_jobs WHERE member_id=? AND (status='pending' OR (status='sent' AND sent_at<? AND tries<3))").bind(memberId, stale).first();
+  return (r && r.n) || 0;
+}
+
+// GET /ext/work: hand out up to 25 jobs. POST /ext/work {results}: store what came back.
+export async function handleWork(env, request, m, b) {
+  const db = env.DB;
+  if (request.method === "POST") {
+    const results = Array.isArray(b.results) ? b.results.slice(0, 25) : [];
+    for (const r of results) {
+      if (!r || !s(r.id)) continue;
+      const ok = r.ok !== false && !r.error;
+      await db.prepare("UPDATE ext_jobs SET status=?, result=?, done_at=? WHERE id=? AND member_id=?").bind(ok ? "done" : "failed", JSON.stringify(r).slice(0, 1_800_000), now(), s(r.id), m.id).run();
+    }
+    return { ok: true, saved: results.length };
+  }
+  const stale = new Date(Date.now() - RESEND_MS).toISOString();
+  const rows = (await db.prepare("SELECT id, job FROM ext_jobs WHERE member_id=? AND (status='pending' OR (status='sent' AND sent_at<? AND tries<3)) ORDER BY created LIMIT 25").bind(m.id, stale).all()).results;
+  if (rows.length) await db.batch(rows.map((r) => db.prepare("UPDATE ext_jobs SET status='sent', sent_at=?, tries=tries+1 WHERE id=?").bind(now(), r.id)));
+  return { jobs: rows.map((r) => ({ id: r.id, ...JSON.parse(r.job) })) };
+}
+
+export async function queueJobs(env, memberId, jobs, batch) {
+  const db = env.DB;
+  const ids = [];
+  const stmts = [];
+  for (const j of (jobs || []).slice(0, 100)) {
+    const kind = j.kind === "page" ? "page" : "fetch";
+    const job = { kind, url: s(j.url), method: s(j.method || "GET").toUpperCase(), headers: j.headers || {}, body: j.body, scrolls: j.scrolls || 0, wait: j.wait || 0, html: !!j.html, links: !!j.links, max_ms: j.max_ms || 0, approved_item: s(j.approved_item) };
+    if (!/^https:\/\//.test(job.url)) continue;
+    const id = rid();
+    ids.push(id);
+    stmts.push(db.prepare("INSERT INTO ext_jobs (id,member_id,batch,job,status,created) VALUES (?,?,?,?, 'pending', ?)").bind(id, memberId, s(batch).slice(0, 60), JSON.stringify(job), now()));
+  }
+  if (stmts.length) await db.batch(stmts);
+  return ids;
+}
+
+export const WORK_TOOLS = [{
+  name: "chimein_admin_work",
+  description: "Dreamtech only. Test the 0.6 extension's reading. action 'queue': jobs [{kind: fetch|page, url, method, headers, body, scrolls, wait, html, links, approved_item}] for you (or email), picked up by your extension within a minute. action 'results': what came back for a batch (status, size, start of the body). action 'clear': delete your test jobs.",
+  inputSchema: { type: "object", required: ["action"], properties: { action: { type: "string", enum: ["queue", "results", "clear"] }, email: { type: "string" }, batch: { type: "string" }, jobs: { type: "array", items: { type: "object" } }, show: { type: "integer", description: "results: characters of each body to show (default 600)" } } },
+}];
+
+export async function callWorkAdmin(env, m, a) {
+  const db = env.DB;
+  const target = a.email ? await db.prepare("SELECT * FROM members WHERE email=? LIMIT 1").bind(s(a.email).toLowerCase()).first() : m;
+  if (!target) throw new Error("No member with that email.");
+  if (a.action === "queue") {
+    const batch = s(a.batch) || "test-" + Date.now();
+    const ids = await queueJobs(env, target.id, a.jobs, batch);
+    return { ok: true, batch, queued: ids.length, note: "The extension picks these up within a minute (poll), one every 2-5 seconds." };
+  }
+  if (a.action === "clear") {
+    const r = await db.prepare("DELETE FROM ext_jobs WHERE member_id=?" + (a.batch ? " AND batch=?" : "")).bind(...[target.id].concat(a.batch ? [s(a.batch)] : [])).run();
+    return { ok: true, deleted: r.meta.changes };
+  }
+  const rows = (await db.prepare("SELECT id, batch, job, status, tries, result, created, done_at FROM ext_jobs WHERE member_id=?" + (a.batch ? " AND batch=?" : "") + " ORDER BY created DESC LIMIT 40").bind(...[target.id].concat(a.batch ? [s(a.batch)] : [])).all()).results;
+  const show = Math.min(Math.max(parseInt(a.show, 10) || 600, 100), 20000);
+  return { jobs: rows.map((r) => {
+    let res = {}; try { res = JSON.parse(r.result || "{}"); } catch {}
+    const job = JSON.parse(r.job);
+    return { id: r.id, batch: r.batch, url: job.url, kind: job.kind, status: r.status, tries: r.tries, http: res.status, error: res.error, bytes: res.body ? res.body.length : 0, cut: res.cut, body_start: res.body ? String(res.body).slice(0, show) : "", done_at: r.done_at };
+  }) };
+}

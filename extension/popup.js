@@ -18,6 +18,12 @@ async function init() {
     $("rhythm").textContent = "Finish setting up in Claude to choose your run time.";
   }
 
+  // 0.6.0: reading pages for Chime In, with a pause switch.
+  const lw = s.lastWork;
+  $("reading").textContent = s.paused ? "Reading for Chime In is paused." : lw && lw.at ? `Last read ${lw.done} page${lw.done === 1 ? "" : "s"} for Chime In ${Math.max(1, Math.round((Date.now() - lw.at) / 60000))} min ago.` : "Chime In reads pages here only on the sites you switched on.";
+  $("pause").checked = !!s.paused;
+  $("pause").addEventListener("change", async () => { await send({ type: "pause", paused: $("pause").checked }); $("reading").textContent = $("pause").checked ? "Reading for Chime In is paused." : "Reading is on."; });
+
   const box = $("chs");
   const off = [];
   for (const ch of CHANNELS) {

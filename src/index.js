@@ -6,6 +6,7 @@ import { COVER_URI, COVER_MIME, COVER_META, COVER_HTML } from "./cover.js";
 import { EXT_MIGRATIONS, EXT_ADMIN_TOOLS, handleExt, callExtAdmin, makeInstallLink, isPhone, phoneNotice } from "./ext.js";
 import { BETA_MIGRATIONS, BETA_TOOLS, BETA_INSTRUCTIONS, isBeta, betaAllowed, callBeta, getSettings } from "./beta.js";
 import { COMPARE_TOOLS, COMPARE_MIGRATIONS, runCompare, comparePage } from "./compare.js";
+import { WORK_TOOLS, WORK_MIGRATIONS, callWorkAdmin } from "./work.js";
 
 // Set per request from env.BETA: the beta Worker (wrangler --env beta) serves the extension-based setup.
 let BETA_MODE = false;
@@ -84,7 +85,7 @@ const MIGRATIONS = [
 // Now: one quick check of the stored schema stamp; the full run happens only when the code's migrations changed.
 async function ensureSchema(db) {
   if (schemaReady) return;
-  const all = SCHEMA.concat(MIGRATIONS, V4_MIGRATIONS, EXT_MIGRATIONS, BETA_MIGRATIONS, COMPARE_MIGRATIONS);
+  const all = SCHEMA.concat(MIGRATIONS, V4_MIGRATIONS, EXT_MIGRATIONS, BETA_MIGRATIONS, COMPARE_MIGRATIONS, WORK_MIGRATIONS);
   const stamp = all.length + ":" + all.join("").length;
   try {
     const r = await db.prepare("SELECT v FROM schema_meta WHERE k='schema'").first();
@@ -100,7 +101,7 @@ async function ensureSchema(db) {
     try { await db.batch(qs.map((q) => db.prepare(q))); }
     catch { for (const q of qs) { try { await db.prepare(q).run(); } catch {} } }
   };
-  for (const q of MIGRATIONS.concat(V4_MIGRATIONS, EXT_MIGRATIONS, BETA_MIGRATIONS, COMPARE_MIGRATIONS)) {
+  for (const q of MIGRATIONS.concat(V4_MIGRATIONS, EXT_MIGRATIONS, BETA_MIGRATIONS, COMPARE_MIGRATIONS, WORK_MIGRATIONS)) {
     if (/^\s*CREATE\s+(UNIQUE\s+)?(TABLE|INDEX)\s+IF\s+NOT\s+EXISTS/i.test(q)) run.push(q);
     else { await flush(); try { await db.prepare(q).run(); } catch {} }
   }
@@ -704,7 +705,7 @@ async function startWebSession() {
 }
 
 // ---------- admin tools (Dreamtech only) ----------
-const ADMIN_TOOLS = ADMIN_TOOLS_V4.concat(EXT_ADMIN_TOOLS, COMPARE_TOOLS, [
+const ADMIN_TOOLS = ADMIN_TOOLS_V4.concat(EXT_ADMIN_TOOLS, COMPARE_TOOLS, WORK_TOOLS, [
   { name: "chimein_admin_grant", description: "Dreamtech only. Give someone Chime In access, tagged admin_pass (people who buy through Stripe are tagged stripe_pass), and get their personal connector link. Running it again for the same email reactivates them and returns the same link.", inputSchema: { type: "object", required: ["email"], properties: { email: { type: "string" }, name: { type: "string" } } } },
   { name: "chimein_admin_revoke", description: "Dreamtech only. Turn someone's access off (their link stops working; their data is kept). Pass rotate true to also replace their link.", inputSchema: { type: "object", required: ["email"], properties: { email: { type: "string" }, rotate: { type: "boolean" } } } },
   { name: "chimein_admin_members", description: "Dreamtech only. List members with access tag (admin_pass = granted by Dreamtech, stripe_pass = came through Stripe), status and last use.", inputSchema: { type: "object", properties: {} } },
@@ -720,6 +721,7 @@ async function callTool(env, origin, m, name, a) {
   a = a || {};
   const isOwner = m.access === "owner";
   if (name.startsWith("chimein_admin_") && !isOwner) throw new Error("Not available.");
+  if (name === "chimein_admin_work") return await callWorkAdmin(env, m, a);
   if (name === "chimein_admin_compare") { const r = await runCompare(env, m, a); return { ...r, url: origin + r.url }; }
   if (BETA_MODE) {
     const b = await callBeta(env, origin, m, name, a);

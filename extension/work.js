@@ -1,0 +1,115 @@
+// Chime In extension 0.6.0: reading pages for the Chime In server, and posting on Skool what you approved.
+//
+// The extension stays thin. It never decides what to read or what to say: the Chime In server sends small
+// jobs ("fetch this page", "open this page and send back its text", "post this approved reply on Skool"),
+// the extension does them in your own browser with your own sign-ins, and sends back the result.
+// The server reads the pages, so when a site changes its pages the fix is on the server, not here.
+//
+// Limits, enforced here whatever the server asks:
+// - Only on sites you switched on in Chime In (and that Chrome gave permission for). Never anywhere else.
+// - Writing (anything but reading) only on Skool, and only for a reply you approved in Chime In.
+// - One job at a time, 2 to 5 seconds apart, at most 25 jobs a round. Any "too many requests" or server error
+//   from a site stops all work on that site for 30 minutes.
+// - Pages it opens are opened in the background (Facebook: a small window in the corner, because Facebook only
+//   loads posts in a visible window) and closed when done.
+// - You can pause it any time from the Chime In button in Chrome's toolbar.
+
+import { CHANNELS, harvestInTab } from "./channels.js";
+
+const MAX_JOBS = 25;
+const MAX_BYTES = 1_500_000;
+const WRITE_ORIGINS = ["https://api2.skool.com", "https://www.skool.com"];
+
+const get = (k) => chrome.storage.local.get(k);
+const set = (o) => chrome.storage.local.set(o);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const jitter = () => 2000 + Math.floor(Math.random() * 3000);
+
+function channelFor(url) {
+  let host;
+  try { host = new URL(url).origin; } catch { return null; }
+  return CHANNELS.find((c) => c.origins.some((o) => o.replace("/*", "") === host)) || null;
+}
+
+// The site must be one of the member's switched-on channels, with Chrome's permission granted.
+async function allowed(url, channels) {
+  const ch = channelFor(url);
+  if (!ch) return { ok: false, why: "not a Chime In site" };
+  const st = channels[ch.id];
+  if (!st || !st.enabled) return { ok: false, why: ch.label + " is switched off" };
+  const has = await chrome.permissions.contains({ origins: ch.origins }).catch(() => false);
+  if (!has) return { ok: false, why: "no permission for " + ch.label };
+  return { ok: true, ch };
+}
+
+async function doFetch(job, ch) {
+  const method = String(job.method || "GET").toUpperCase();
+  const origin = new URL(job.url).origin;
+  if (method !== "GET") {
+    if (!WRITE_ORIGINS.includes(origin)) return { ok: false, error: "posting is only allowed on Skool" };
+    if (!job.approved_item) return { ok: false, error: "posting needs an approved item" };
+  }
+  const headers = {};
+  for (const [k, v] of Object.entries(job.headers || {})) if (/^(accept|content-type|x-[a-z0-9-]+)$/i.test(k)) headers[k] = String(v);
+  const r = await fetch(job.url, { method, headers, credentials: "include", body: method === "GET" ? undefined : typeof job.body === "string" ? job.body : JSON.stringify(job.body || {}) });
+  let text = await r.text();
+  const cut = text.length > (job.max || MAX_BYTES);
+  if (cut) text = text.slice(0, job.max || MAX_BYTES);
+  return { ok: r.ok, status: r.status, url: r.url, body: text, cut, channel: ch.id };
+}
+
+// Runs inside the opened page (self-contained). Scrolls a little to load more, then returns the page text,
+// the page's embedded data blocks, and, if asked, the HTML. The server picks out the posts.
+async function readPage(opts) {
+  const o = opts || {};
+  for (let i = 0; i < (o.scrolls || 0); i++) {
+    window.scrollTo(0, document.body.scrollHeight);
+    await new Promise((r) => setTimeout(r, 1200));
+  }
+  if (o.wait) await new Promise((r) => setTimeout(r, Math.min(o.wait, 8000)));
+  const data = [];
+  document.querySelectorAll('script[type="application/json"], script[type="application/ld+json"], script#__NEXT_DATA__').forEach((s) => { if (s.textContent && s.textContent.length < 800000) data.push(s.textContent); });
+  const main = document.querySelector('[role="main"]') || document.body;
+  return {
+    url: location.href,
+    title: document.title,
+    text: (main.innerText || "").slice(0, 400000),
+    data: data.slice(0, 40),
+    html: o.html ? document.documentElement.outerHTML.slice(0, 1200000) : "",
+    links: o.links ? Array.from(main.querySelectorAll("a[href]")).slice(0, 2000).map((a) => [a.href, (a.innerText || "").slice(0, 200)]) : [],
+  };
+}
+
+async function doPage(job, ch) {
+  const visible = ch.id === "facebook"; // Facebook only loads posts in a visible window.
+  const res = await harvestInTab(job.url, readPage, Math.min(job.max_ms || 60000, 120000), visible, "ISOLATED", [{ scrolls: Math.min(job.scrolls || 0, 15), wait: job.wait || 0, html: !!job.html, links: !!job.links }]);
+  const body = JSON.stringify(res || {});
+  return { ok: true, status: 200, url: (res && res.url) || job.url, body: body.slice(0, MAX_BYTES), cut: body.length > MAX_BYTES, channel: ch.id };
+}
+
+// One round: get jobs, do them one at a time, send results back. Called from the background worker.
+export async function workRound(call, channels) {
+  const { paused, backoff = {} } = await get(["paused", "backoff"]);
+  if (paused) return { done: 0, paused: true };
+  let res;
+  try { res = await call("/ext/work"); } catch { return { done: 0 }; }
+  const jobs = Array.isArray(res && res.jobs) ? res.jobs.slice(0, MAX_JOBS) : [];
+  let done = 0;
+  for (const job of jobs) {
+    const out = { id: job.id };
+    try {
+      const ok = await allowed(job.url, channels);
+      if (!ok.ok) { out.ok = false; out.error = ok.why; }
+      else if ((backoff[ok.ch.id] || 0) > Date.now()) { out.ok = false; out.error = "paused after a warning from " + ok.ch.label; }
+      else {
+        Object.assign(out, job.kind === "page" ? await doPage(job, ok.ch) : await doFetch(job, ok.ch));
+        if (out.status === 429 || out.status >= 500) { backoff[ok.ch.id] = Date.now() + 30 * 60 * 1000; await set({ backoff }); }
+      }
+    } catch (e) { out.ok = false; out.error = String((e && e.message) || e).slice(0, 200); }
+    try { await call("/ext/work", { results: [out] }); } catch { /* the server re-sends unanswered jobs */ }
+    done++;
+    await set({ lastWork: { at: Date.now(), done, total: jobs.length } });
+    await sleep(jitter());
+  }
+  return { done };
+}

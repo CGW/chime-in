@@ -4,6 +4,7 @@
 
 import { APIS, VERSION, HEARTBEAT_MINUTES } from "./config.js";
 import { CHANNELS, byId, checkSignIn, importGroups, whoAmI, accountLabel } from "./channels.js";
+import { workRound } from "./work.js";
 
 const get = (k) => chrome.storage.local.get(k);
 const set = (o) => chrome.storage.local.set(o);
@@ -156,9 +157,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case "state": {
         const a = await account();
         const settings = a ? await syncSettings() : {};
-        return { connected: !!a, email: a ? a.email : "", api: a ? a.api : "", channels: await channelState(), settings, version: VERSION };
+        const { paused = false, lastWork = null } = await get(["paused", "lastWork"]);
+        return { connected: !!a, email: a ? a.email : "", api: a ? a.api : "", channels: await channelState(), settings, version: VERSION, paused, lastWork };
       }
       case "check": return check(msg.id, !!msg.groups);
+      case "pause": await set({ paused: !!msg.paused }); return { ok: true, paused: !!msg.paused };
       case "disable": return disable(msg.id);
       // From the Chime In settings page: open the Channels screen at one channel, so they can switch it on
       // (Chrome only accepts the site permission from a click on the extension's own page).
@@ -188,12 +191,21 @@ chrome.runtime.onInstalled.addListener(async () => {
 });
 chrome.runtime.onStartup.addListener(() => heartbeat());
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === "heartbeat") heartbeat(); if (a.name === "poll") poll(); });
+// 0.6.0: reading jobs from the Chime In server (see work.js). One round at a time.
+let working = false;
+async function runWork() {
+  if (working) return;
+  working = true;
+  try { await workRound(call, await channelState()); } catch (e) { console.warn("[Chime In] work", e && e.message); }
+  finally { working = false; }
+}
 // Every minute: has Claude asked for a recheck? (one tiny request; nothing runs unless it has)
 chrome.alarms.get("poll", (x) => { if (!x) chrome.alarms.create("poll", { periodInMinutes: 1 }); });
 async function poll() {
   if (!(await account())) return;
   let res;
   try { res = await call("/ext/poll"); } catch { return; }
+  if (res && res.work > 0) await runWork();
   const r = res && res.recheck;
   if (!r) return;
   // "Remove" on the settings page: switch these channels off here too.

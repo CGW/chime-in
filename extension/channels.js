@@ -1,5 +1,6 @@
 // One entry per channel. Each one only knows how to: tell if you're signed in, and (where it can)
-// list the groups you're in. Finding posts and posting come in the next build, as one module per channel.
+// list the groups you're in. Reading posts and posting on Skool are in work.js (0.6.0): the extension only
+// fetches what the Chime In server asks for; the server reads the pages.
 // If a platform changes its pages, the fix goes here and nowhere else.
 
 export const CHANNELS = [
@@ -170,7 +171,7 @@ async function harvestSkoolCommunities() {
 
 // Background tabs aren't drawn by Chrome, so pages that load more as you scroll (Facebook) stop early.
 // visible: true opens a small window in front instead (used while the member is watching setup).
-async function harvestInTab(url, func, maxMs = 60000, visible = false, world = "ISOLATED") {
+export async function harvestInTab(url, func, maxMs = 60000, visible = false, world = "ISOLATED", args = []) {
   let win = null, tab;
   if (visible) {
     // A window in the bottom-right corner. Facebook only lists everything when the window is big enough:
@@ -189,7 +190,7 @@ async function harvestInTab(url, func, maxMs = 60000, visible = false, world = "
   try {
     await waitForLoad(tab.id, 25000);
     const [res] = await Promise.race([
-      chrome.scripting.executeScript({ target: { tabId: tab.id }, func, world }),
+      chrome.scripting.executeScript({ target: { tabId: tab.id }, func, world, args }),
       new Promise((_, rej) => setTimeout(() => rej(new Error("reading the list took too long")), maxMs)),
     ]);
     return (res && res.result) || [];
@@ -219,7 +220,7 @@ async function facebookGroups() {
   return { groups: list, target: res.target || 0, account: res.me ? { name: res.me, handle: "" } : null };
 }
 
-function waitForLoad(tabId, ms) {
+export function waitForLoad(tabId, ms) {
   return new Promise((resolve, reject) => {
     const t = setTimeout(() => { chrome.tabs.onUpdated.removeListener(fn); reject(new Error("page took too long")); }, ms);
     function fn(id, info) {

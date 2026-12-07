@@ -1,5 +1,6 @@
 import { ICON_LINKS } from "./icon.js";
 import { helpBody, HELP_CSS } from "./help.js";
+import { handleWork, workCount } from "./work.js";
 // Chime In extension: server side (install link, pairing, channels, heartbeat).
 //
 // The extension is thin: it reads posts as plain data and posts what it is told. Everything
@@ -333,9 +334,11 @@ export async function handleExt(request, env, url, path) {
   if (path === "/ext/me" && request.method === "GET") return json(await meFor(env, d, m));
   if (path === "/ext/channels" && request.method === "POST") { await saveChannels(env, d, m, b); return json({ ok: true, ...(await meFor(env, d, m)) }); }
   // The extension asks every minute whether Claude wants a recheck. One read; a write only when there is one.
+  if (path === "/ext/work") return json(await handleWork(env, request, m, b));
   if (path === "/ext/poll" && request.method === "GET") {
     const r = s(d.recheck);
-    if (!r) return json({ recheck: null });
+    // 0.6.0 extensions also read "work": jobs waiting for them (they then call /ext/work).
+    if (!r) return json({ recheck: null, work: await workCount(env, m.id).catch(() => 0) });
     await env.DB.prepare("UPDATE devices SET recheck='', last_seen=? WHERE id=?").bind(now(), d.id).run();
     let req = null; try { req = JSON.parse(r); } catch {}
     return json({ recheck: req });
