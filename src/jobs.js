@@ -90,6 +90,10 @@ export function jobInstructions(job, daily, p) {
   } else if (k === "discovery") {
     t.push(L("**E. Discovery**"));
   }
+  const MIN = { feed: { instagram: 30, linkedin: 30, substack: 20 }, groups: { facebook: 10, instagram: 10, linkedin: 10 } };
+  const min = (MIN[k] || {})[pl];
+  if (min) t.push(`**Read at least ${min} posts in this job** (scroll down; the newest first), and report \`seen\` (how many you actually read). Fewer is refused.`);
+  if (k === "feed" || (k === "groups" && pl !== "skool") || (k === "home" && pl !== "skool")) t.push("If you keep nothing, report `closest`: the 2 posts that came nearest (who, link, one line each) and why each was dropped. They are shown to them in the list.");
   t.push(SAVE);
   return t.filter(Boolean).join("\n\n");
 }
@@ -111,7 +115,7 @@ export const JOB_LOOP = `## TODAY'S RUN: ONE JOB AT A TIME
 Chime In hands out today's work as numbered jobs. This is the whole method:
 1. Call \`chimein_today\` with action **next** (no job number) to get job 1.
 2. Do exactly that job, and only that job. Save each item to the Drafts note as soon as it's drafted.
-3. Call \`chimein_today\` action **next** with \`job\` (its number), \`result\` ("done", or "failed" with a \`reason\`) and \`items\` (how many items you saved). It answers with the next job.
+3. Call \`chimein_today\` action **next** with \`job\` (its number), \`result\` ("done", or "failed" with a \`reason\`), \`items\` (how many items you saved), \`seen\` (how many posts you read) and, when you kept nothing on a feed or group, \`closest\`. It answers with the next job.
 4. Repeat until it answers \`finished: true\`. Then it gives you the instructions for the ONE list. Send the list only then.
 **Never stop, summarise or send a list while there are jobs left.** There is no time limit and nobody is waiting; every answer tells you how many jobs are left. A job that can't be done (page won't load after a reload and a screenshot, signed out, wrong account you can't switch, a platform warning, rules ban it) is reported as "failed" with that reason, and you go straight on to the next one: one failure never ends the run. "Too long", "no time", "manageable" and "covered earlier" are not reasons, and the server sends those jobs back.
 If you are not sure about a detail, \`chimein_step\` part "daily" has the full method; you rarely need it.`;

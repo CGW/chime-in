@@ -156,7 +156,7 @@ export const BETA_TOOLS = [
   {
     name: "chimein_today",
     description: "Today's Chime In plan, worked out by Chime In: Daily runs use action 'next': call it with no job to get the first job, then after each job with job (its number), result ('done' or 'failed'), reason (for failed) and items (how many you saved); it answers with the next job, how many are left, and finally finished: true with the instructions for the one list. action 'plan' returns the date in their time zone, home communities, DM channels, the watched groups to check today (rotation already done) with their known rules, caps, max replies, drafting mode and channels to skip. action 'done' with checked: [{platform, id}] (groups you actually read), dms: [channels you covered], feeds: [channels whose feed you scanned, e.g. instagram, linkedin], home: [platform or platform:id covered], skipped: [{platform, id, reason}] records them so the rotation moves on, and replies with what is still missing from today's plan.",
-    inputSchema: { type: "object", required: ["action"], properties: { action: { type: "string", enum: ["next", "plan", "done"] }, job: { type: "integer" }, result: { type: "string", enum: ["done", "failed"] }, reason: { type: "string" }, items: { type: "integer" }, checked: { type: "array", items: { type: "object", properties: { platform: { type: "string" }, id: { type: "string" } } } }, dms: { type: "array", items: { type: "string" } }, feeds: { type: "array", items: { type: "string" } }, home: { type: "array", items: { type: "string" } }, skipped: { type: "array", items: { type: "object", properties: { platform: { type: "string" }, id: { type: "string" }, reason: { type: "string" } } } } } },
+    inputSchema: { type: "object", required: ["action"], properties: { action: { type: "string", enum: ["next", "plan", "done"] }, job: { type: "integer" }, result: { type: "string", enum: ["done", "failed"] }, reason: { type: "string" }, items: { type: "integer" }, seen: { type: "integer", description: "next: how many posts you actually read in this job" }, closest: { type: "string", description: "next: when items is 0 on a feed or group job, the 2 closest posts you saw and why each was dropped" }, checked: { type: "array", items: { type: "object", properties: { platform: { type: "string" }, id: { type: "string" } } } }, dms: { type: "array", items: { type: "string" } }, feeds: { type: "array", items: { type: "string" } }, home: { type: "array", items: { type: "string" } }, skipped: { type: "array", items: { type: "object", properties: { platform: { type: "string" }, id: { type: "string" }, reason: { type: "string" } } } } } },
   },
   {
     name: "chimein_notes",
@@ -777,8 +777,9 @@ async function todayPlan(env, m, a) {
     check_today,
     new_groups,
     // Channels with nothing watched yet: find places for ONE of them per run, after everything else (Part 3, E1).
-    find_places: findAll.slice(0, 1),
-    find_places_later: findAll.slice(1),
+    // Every channel with nothing watched gets its places found in this run (one job each), so all channels are listened to at once.
+    find_places: findAll,
+    find_places_later: [],
     // The order of today's work: cheap, high-value parts first, outside groups with what's left.
     order: ["A home spaces (every platform)", "A2 replies to you elsewhere", "B DMs", "C2 feeds", "C outside groups (check_today)", "D promos (promo_today)", "E0 newly joined", "E1 find places (find_places)", "E discovery"],
     rotation: { skool: skoolPicked.length + " of " + skoolAll.length + " watched Skool groups this run", others_per_run: per, other_groups_watched: otherPool, other_groups_all_covered_within_days: Math.max(1, Math.ceil(otherPool / per)) },
@@ -828,12 +829,18 @@ async function nextJob(env, m, a) {
   if (n && !fresh) {
     const j = jobs.find((x) => x.n === n);
     if (!j) out.note = "There is no job " + n + " today.";
-    else if (a.result === "failed" && weakReason(a.reason)) {
+    else if (a.result !== "failed" && MIN_SEEN(j) && (parseInt(a.seen, 10) || 0) < MIN_SEEN(j)) {
+      out.not_accepted = `Job ${n}: you read ${parseInt(a.seen, 10) || 0} posts; this job needs at least ${MIN_SEEN(j)}. Scroll further and keep reading (there is no time limit), then report job ${n} again with seen.`;
+    } else if (a.result !== "failed" && NEEDS_CLOSEST(j) && !(parseInt(a.items, 10) > 0) && String(a.closest || "").trim().length < 20) {
+      out.not_accepted = `Job ${n}: nothing kept, so pass closest: the 2 posts that came nearest (who, link, one line) and why each was dropped. They go in the channel report.`;
+    } else if (a.result === "failed" && weakReason(a.reason)) {
       out.not_accepted = `Job ${n}: "${String(a.reason || "no reason").slice(0, 80)}" is not a reason. There is no time limit. Do job ${n} now.`;
     } else if (JOB_WORDS[a.result] || !a.result) {
       j.status = a.result === "failed" ? "failed" : "done";
       if (a.reason) j.reason = String(a.reason).slice(0, 200);
       j.items = Math.max(0, parseInt(a.items, 10) || 0);
+      if (a.seen != null) j.seen = Math.max(0, parseInt(a.seen, 10) || 0);
+      if (a.closest) j.closest = String(a.closest).slice(0, 600);
       j.at = now();
       // Keep the old coverage record and the rotation in step with the jobs.
       const acc = plan.acc && typeof plan.acc === "object" ? plan.acc : {};
@@ -869,10 +876,29 @@ async function nextJob(env, m, a) {
     const failed = jobs.filter((x) => x.status === "failed");
     return { ...out, finished: true, jobs_total: jobs.length, jobs_done: jobs.length - failed.length, items_saved: jobs.reduce((s2, x) => s2 + (x.items || 0), 0),
       not_covered: failed.map((x) => `${x.title}: ${x.reason || "failed"}`),
-      instruction: finishInstructions(daily, ctx) + (failed.length ? "\n\nThe list's second line must name each of these as NOT covered, with its reason: " + failed.map((x) => `${x.title} (${x.reason || "failed"})`).join("; ") + "." : "") };
+      channel_report: channelReport(jobs),
+      instruction: finishInstructions(daily, ctx) + "\n\n**Channel report:** put `channel_report` (above) into the list word for word, right after the funnel line, under the heading \"Channels today\". Never leave it out." + (failed.length ? "\n\nThe list's second line must name each of these as NOT covered, with its reason: " + failed.map((x) => `${x.title} (${x.reason || "failed"})`).join("; ") + "." : "") };
   }
   const j = left[0];
   return { ...out, job: j.n, of: jobs.length, left: left.length, after_this: left.length - 1, title: j.title, kind: j.kind, platform: j.platform || "",
     do: jobInstructions(j, daily, ctx),
     then: `When job ${j.n} is done, call chimein_today action next with job: ${j.n}, result: "done" (or "failed" with a reason) and items: <how many you saved>. ${left.length - 1} more job(s) after this one. Don't stop or summarise until it says finished.` };
+}
+
+// Minimum reading per job, so a feed or a group can't be skimmed (7 Dec: "Instagram feed: about 10 posts, 0 kept").
+const MIN_BY = { feed: { instagram: 30, linkedin: 30, substack: 20 }, groups: { facebook: 10, instagram: 10, linkedin: 10 } };
+const MIN_SEEN = (j) => ((MIN_BY[j.kind] || {})[j.platform]) || 0;
+const NEEDS_CLOSEST = (j) => (j.kind === "feed" || (j.kind === "groups" && j.platform !== "skool") || (j.kind === "home" && j.platform !== "skool"));
+const CH = { skool: "Skool", facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn", youtube: "YouTube", substack: "Substack" };
+function channelReport(jobs) {
+  const lines = [];
+  for (const j of jobs) {
+    if (!["home", "dms", "feed", "groups", "find_places"].includes(j.kind)) continue;
+    if (j.kind === "groups" && j.platform === "skool") continue;
+    const what = j.status === "failed" ? `not done: ${j.reason || "failed"}` : `${j.seen != null ? j.seen + " read, " : ""}${j.items || 0} kept${!(j.items > 0) && j.closest ? ". Closest: " + j.closest : ""}`;
+    lines.push(`- ${j.title}: ${what}`);
+  }
+  const sk = jobs.filter((j) => j.kind === "groups" && j.platform === "skool");
+  if (sk.length) lines.unshift(`- Skool outside groups (${sk.length} jobs): ${sk.reduce((s2, j) => s2 + (j.items || 0), 0)} kept${sk.some((j) => j.status === "failed") ? ", some not done" : ""}`);
+  return lines.join("\n");
 }

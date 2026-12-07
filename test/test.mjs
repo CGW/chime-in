@@ -126,7 +126,7 @@ ok("Skool groups carry their last-read time", plan2.check_today.filter((g) => g.
 
 // 7b. S738: without an explicit skool_per_run the plan reads 25 Skool groups a run and rotates; order and limits.
 ok("order: home, replies elsewhere, DMs and feeds before outside groups", plan.order[0].startsWith("A home") && plan.order.indexOf("C2 feeds") < plan.order.findIndex((x) => x.startsWith("C outside")));
-ok("places are found for one channel a run", plan.find_places.length <= 1 && Array.isArray(plan.find_places_later));
+ok("places are found for every empty channel in the same run", Array.isArray(plan.find_places) && plan.find_places_later.length === 0);
 ok("old plan default (30 on Max 5x) moves up to 80", plan.max_items === 80, String(plan.max_items));
 {
   const cur = JSON.parse((await DB.prepare("SELECT json FROM member_settings WHERE member_id=?").bind(m.id).first()).json);
@@ -162,14 +162,23 @@ ok("old plan default (30 on Max 5x) moves up to 80", plan.max_items === 80, Stri
   while (!r.finished && guard++ < 200) {
     kinds.add(r.kind); texts.push(r.do);
     ok("job " + r.job + " (" + r.kind + ") has instructions and a counter", r.do.length > 200 && /more job\(s\) after this one/.test(r.then) && !/undefined/.test(r.do), r.title);
+    if (r.kind === "feed" && r.platform === "instagram") {
+      const thin = await callBeta(env, origin, m, "chimein_today", { action: "next", job: r.job, result: "done", items: 1, seen: 10 });
+      ok("a feed read of 10 posts is refused (30 needed)", thin.job === r.job && /at least 30/.test(thin.not_accepted || ""), thin.not_accepted);
+      const zero = await callBeta(env, origin, m, "chimein_today", { action: "next", job: r.job, result: "done", items: 0, seen: 35 });
+      ok("nothing kept without closest misses is refused", zero.job === r.job && /closest/.test(zero.not_accepted || ""), zero.not_accepted);
+      r = await callBeta(env, origin, m, "chimein_today", { action: "next", job: r.job, result: "done", items: 0, seen: 35, closest: "@anna (https://instagram.com/p/x): a launch post, nothing to add; @bob: 120 comments, too busy" });
+      continue;
+    }
     const fail = !failedOne && r.kind === "dms";
     if (fail) failedOne = true;
-    r = await callBeta(env, origin, m, "chimein_today", fail ? { action: "next", job: r.job, result: "failed", reason: "Skool chat page didn't load after a reload", items: 0 } : { action: "next", job: r.job, result: "done", items: 1 });
+    r = await callBeta(env, origin, m, "chimein_today", fail ? { action: "next", job: r.job, result: "failed", reason: "Skool chat page didn't load after a reload", items: 0 } : { action: "next", job: r.job, result: "done", items: 1, seen: 40 });
   }
   ok("all jobs handed out, then finished", r.finished === true && guard === total, guard + " of " + total);
   ok("job order: prep, home, replies, DMs, feeds, groups, promos", ["prep", "home", "replies", "dms", "feed", "groups", "promo"].every((k) => kinds.has(k)));
   ok("finish gives the list instructions and names the failed job", /never shortened to a title/.test(r.instruction) && /NOT covered/.test(r.instruction) && r.not_covered.length === 1, (r.not_covered || []).join());
-  ok("items are counted", r.items_saved === total - 1, String(r.items_saved));
+  ok("items are counted", r.items_saved === total - 2, String(r.items_saved));
+  ok("channel report shows each channel with posts read and closest misses", /Instagram feed: 35 read, 0 kept\. Closest: @anna/.test(r.channel_report) && /DMs on \w+: not done/.test(r.channel_report) && /Channels today/.test(r.instruction), r.channel_report.slice(0, 300));
   const all = texts.join("\n");
   ok("job texts carry the method (engagement sweep, likes, duplication, A2, feeds, promos)", /engagement sweep/.test(all) && /Likes: N likes across M posts/.test(all) && /supportive interjection/.test(all) && /notifications/.test(all) && /Following feed/.test(all) && /SOT §3/.test(all));
   const st0 = await callBeta(env, origin, m, "chimein_start", {});
