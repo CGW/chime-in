@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Chime In",
-  "version": "0.6.11",
+  "version": "0.6.12",
   "description": "Connects your social media and community accounts to Chime In, so it can find conversations worth joining for you.",
   "minimum_chrome_version": "116",
   "permissions": [
@@ -37,7 +37,10 @@
         "https://chime-in.christopher-ee2.workers.dev/install*",
         "https://chime-in-beta.christopher-ee2.workers.dev/install*",
         "https://chime-in.christopher-ee2.workers.dev/account*",
-        "https://chime-in-beta.christopher-ee2.workers.dev/account*"
+        "https://chime-in-beta.christopher-ee2.workers.dev/account*",
+        "https://chimein.dreamtechbff.com/setup*",
+        "https://chime-in.christopher-ee2.workers.dev/setup*",
+        "https://chime-in-beta.christopher-ee2.workers.dev/setup*"
       ],
       "js": [
         "bridge.js"

@@ -92,8 +92,8 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   await DB.prepare("UPDATE device_channels SET enabled=1 WHERE device_id='d1'").run();
   await DB.prepare("INSERT OR REPLACE INTO device_channels (device_id,channel,enabled,state) VALUES ('d1','linkedin',1,'ready')").run();
   const f = await startFind(env, { id: "m1" });
-  let jobs = (await handleWork(env, new Request("https://t.test/ext/work"), { id: "m1" }, {})).jobs.filter((j) => j.meta && ["skool_self", "fb_groups", "li_me"].includes(j.meta.step));
-  ok("find queues Skool, Facebook groups and LinkedIn reads", jobs.length === 3, jobs.map((j) => j.url).join(" "));
+  let jobs = (await handleWork(env, new Request("https://t.test/ext/work"), { id: "m1" }, {})).jobs.filter((j) => j.meta && /^(skool_self|fb_groups|li_me)$/.test(j.meta.step));
+  ok("find reads only their own spaces, quickly (Skool first, no Facebook/LinkedIn windows)", jobs.length === 1 && jobs[0].meta.step === "skool_self" && jobs[0].fast === true, jobs.map((j) => j.url).join(" "));
   const nd = (pp) => `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: pp } })}</script>`;
   for (const j of jobs) {
     if (j.meta.step === "skool_self") await give(j.id, { ok: true, body: nd({ self: { id: "ME", name: "chris-1", allGroups: [{ id: "g1", name: "tech-mastery", metadata: { displayName: "Tech Mastery", owner: JSON.stringify({ id: "ME" }), totalMembers: 792, description: "Claude for entrepreneurs" } }, { id: "g2", name: "other", metadata: { displayName: "Other", owner: "X" } }] } }) });
@@ -105,6 +105,6 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   await give(jobs[0].id, { ok: true, body: nd({ self: { id: "ME", name: "chris-1" }, currentUser: { id: "ME", metadata: { bio: "Founder of Skoolgrades", linkYoutube: "https://www.youtube.com/@DreamTechBFF", linkInstagram: "" }, profileData: { groupsCreatedByUser: [{ id: "g3", name: "skoolgrades-5195", metadata: { displayName: "Skoolgrades", totalMembers: 109 } }] } } }) });
   const st = await findStatus(env, { id: "m1" });
   const ids = (st.accounts || []).map((a) => a.platform + ":" + a.id);
-  ok("found: owned Skool groups (not others), managed Facebook group, LinkedIn, YouTube from the Skool profile", ids.includes("skool:tech-mastery") && ids.includes("skool:skoolgrades-5195") && !ids.includes("skool:other") && ids.includes("facebook:patenteclub") && !ids.includes("facebook:random") && ids.includes("linkedin:in/cgward") && ids.includes("youtube:@DreamTechBFF"), ids.join(" "));
+  ok("found: owned Skool groups (not others), YouTube from the Skool profile", ids.includes("skool:tech-mastery") && ids.includes("skool:skoolgrades-5195") && !ids.includes("skool:other") && ids.includes("youtube:@DreamTechBFF"), ids.join(" "));
   ok("done, with suggested themes", st.done === true && Array.isArray(st.themes), JSON.stringify({ done: st.done, themes: st.themes, err: st.themes_error }));
 }

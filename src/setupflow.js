@@ -115,7 +115,8 @@ ${error ? `<p class="err">${esc(error)}</p>` : ""}
 </main>${EXTRA_CSS}`;
   // Fill in the time zone from this browser if none is saved.
   const js = `(function(){var t=document.getElementById('tz');if(t&&!t.value){try{t.value=Intl.DateTimeFormat().resolvedOptions().timeZone||'';}catch(e){}}})();`;
-  return htmlResponse(installShell("Your daily run · Chime In", body, nonce, js), nonce, error ? 400 : 200);
+  // Wake the Chime In extension so it reads their own spaces for Targeting while they're on this page.
+  return htmlResponse(installShell("Your settings · Chime In", body, nonce, js + ";try{window.dispatchEvent(new Event('chimein-work'));setTimeout(function(){window.dispatchEvent(new Event('chimein-work'));},2000);}catch(e){}"), nonce, error ? 400 : 200);
 }
 
 async function saveRun(request, env, url, m) {
@@ -255,7 +256,7 @@ ${steps(4)}
 <h1>Targeting</h1>
 <p class="big" id="lead2" hidden>Here's what Chime In found. Untick anything that isn't yours or isn't a fit.</p>
 ${error ? `<p class="err">${esc(error)}</p>` : ""}
-<div id="finding" class="box"><p class="big" style="margin:0"><span class="spin"></span> Finding your accounts on Skool, Facebook, LinkedIn and Instagram… almost there. Small windows may open and close by themselves.</p></div>
+<div id="finding" class="box"><p class="big" style="margin:0"><span class="spin"></span> Finding your communities and accounts…</p></div>
 <div id="found" hidden><p class="offnote" id="offnote" hidden><span></span> <a href="/setup">Go back to Channels</a> to switch them on, then come back here.</p><div class="box"><h3>Your accounts</h3><p class="m">Chime In checks these first every run: comments waiting for you, questions and mentions.</p>
 <div id="accts" class="accts"><p class="m">Looking…</p></div>
 <label class="f" style="margin-top:12px">Other pages you own <span class="m">(one link per line)</span><textarea name="extra" rows="3" placeholder="https://www.skool.com/your-community&#10;https://www.facebook.com/groups/your-group"></textarea></label></div>
@@ -282,8 +283,9 @@ function paint(d){var list=d.accounts||[];if(list.length){if(accts.querySelector
 if(d.done){fd.hidden=true;document.getElementById('found').hidden=false;document.getElementById('lead2').hidden=false;var off=(d.channels_off||[]).map(function(c){return P[c]||c;});var on=document.getElementById('offnote');if(off.length&&on){on.hidden=false;on.querySelector('span').textContent=off.join(', ')+(off.length===1?' is':' are')+' switched off, so Chime In couldn\u2019t look there for your accounts.';}if(!list.length)accts.innerHTML='<p class="m">Nothing found automatically. Add your pages below.</p>';if(d.business)biz.value=d.business;
 if(d.themes&&d.themes.length&&!th.dataset.done){th.dataset.done=1;th.innerHTML='';d.themes.forEach(function(x){var l=document.createElement('label');l.className='tchip';l.innerHTML='<input type="checkbox" name="theme" checked value="'+esc(x)+'"> '+esc(x);th.appendChild(l);});}
 else if(!th.dataset.done){th.innerHTML='<p class="m">Couldn\\u2019t work out themes automatically. Add yours below.</p>';}}}
-function poll(){fetch('/setup/find').then(function(r){return r.json()}).then(function(d){paint(d);if(!d.done&&++k<70)setTimeout(poll,3000);else if(!d.done){fd.hidden=true;paint({accounts:d.accounts,done:true,business:d.business,themes:d.themes});}}).catch(function(){if(++k<70)setTimeout(poll,4000);});}
-fetch('/setup/find',{method:'POST'}).then(function(){setTimeout(poll,2500);}).catch(function(){setTimeout(poll,2500);});})();`;
+function poll(){fetch('/setup/find').then(function(r){return r.json()}).then(function(d){paint(d);if(!d.done&&++k<90){if(k%4===0)wake();setTimeout(poll,1000);}else if(!d.done){fd.hidden=true;paint({accounts:d.accounts,done:true,business:d.business,themes:d.themes});}}).catch(function(){if(++k<70)setTimeout(poll,4000);});}
+function wake(){try{window.dispatchEvent(new Event('chimein-work'));}catch(e){}}
+fetch('/setup/find',{method:'POST'}).then(function(){wake();setTimeout(wake,1500);setTimeout(poll,1000);}).catch(function(){setTimeout(poll,1000);});})();`;
   return htmlResponse(installShell("Targeting · Chime In", body, nonce, js), nonce, error ? 400 : 200);
 }
 async function saveFocus(request, env, url, m) {

@@ -172,7 +172,8 @@ export async function workRound(call, channels) {
     try { await call("/ext/work", { results: [out] }); } catch { /* the server re-sends unanswered jobs */ }
     done++;
     await set({ lastWork: { at: Date.now(), done, total: jobs.length } });
-    await sleep(jitter());
+    // fast: a handful of quick reads the member is waiting for (setup's Targeting); no pause between them.
+    if (!job.fast) await sleep(jitter());
   }
   return { done };
 }

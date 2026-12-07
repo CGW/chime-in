@@ -61,7 +61,7 @@ export async function queueJobs(env, memberId, jobs, batch) {
   const stmts = [];
   for (const j of (jobs || []).slice(0, 200)) {
     const kind = j.kind === "page" ? "page" : j.kind === "skool_comment" ? "skool_comment" : "fetch";
-    const job = { kind, wide: j.wide ? true : undefined, text: kind === "skool_comment" ? s(j.text).slice(0, 5000) : undefined, url: s(j.url), method: s(j.method || "GET").toUpperCase(), headers: j.headers || {}, body: j.body, scrolls: j.scrolls || 0, wait: j.wait || 0, html: !!j.html, links: !!j.links, visible: !!j.visible, max_ms: j.max_ms || 0, approved_item: s(j.approved_item), meta: j.meta && typeof j.meta === "object" ? j.meta : undefined };
+    const job = { kind, wide: j.wide ? true : undefined, fast: j.fast ? true : undefined, text: kind === "skool_comment" ? s(j.text).slice(0, 5000) : undefined, url: s(j.url), method: s(j.method || "GET").toUpperCase(), headers: j.headers || {}, body: j.body, scrolls: j.scrolls || 0, wait: j.wait || 0, html: !!j.html, links: !!j.links, visible: !!j.visible, max_ms: j.max_ms || 0, approved_item: s(j.approved_item), meta: j.meta && typeof j.meta === "object" ? j.meta : undefined };
     if (!/^https:\/\//.test(job.url)) continue;
     const id = rid();
     ids.push(id);

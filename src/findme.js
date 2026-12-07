@@ -57,12 +57,15 @@ export async function startFind(env, m) {
   const data = { started: now(), accounts: [], sources: {}, done: false, channels_on: ALL.filter(on), channels_off: ALL.filter((c) => !on(c)) };
   // What the extension already knows from its channel checks (their own account on each site).
   for (const [p, c] of Object.entries(ext.channels || {})) if (c && c.home_id) addAcct(data, accountFor(p, c.home_id, c.account_name));
+  // Their own spaces only, all quick reads: Skool (communities they own, profile, bio, links), their Instagram
+  // profile (bio) and their Substack (about). No pop-up windows. Their LinkedIn and YouTube come from the links
+  // on their Skool profile.
   const jobs = [];
-  if (on("skool")) jobs.push({ kind: "fetch", url: "https://www.skool.com/", meta: { step: "skool_self" } });
-  if (on("facebook")) jobs.push({ kind: "page", url: "https://www.facebook.com/groups/joins/?nav_source=tab", visible: true, wide: true, scrolls: 1, wait: 4000, links: true, meta: { step: "fb_groups" } });
-  if (on("linkedin")) jobs.push({ kind: "page", url: "https://www.linkedin.com/in/me/", visible: true, wait: 2500, meta: { step: "li_me" } });
+  if (on("skool")) jobs.push({ kind: "fetch", fast: true, url: "https://www.skool.com/", meta: { step: "skool_self" } });
   const ig = (data.accounts.find((a) => a.platform === "instagram") || {}).id;
-  if (on("instagram") && ig) jobs.push({ kind: "page", url: "https://www.instagram.com/" + ig.replace(/^@/, "") + "/", wait: 2500, meta: { step: "ig_me" } });
+  if (on("instagram") && ig) jobs.push({ kind: "page", fast: true, url: "https://www.instagram.com/" + ig.replace(/^@/, "") + "/", wait: 1500, meta: { step: "ig_me" } });
+  const ss = (data.accounts.find((a) => a.platform === "substack") || {}).url;
+  if (on("substack") && ss) jobs.push({ kind: "fetch", fast: true, url: ss.replace(/\/$/, "") + "/about", meta: { step: "ss_me" } });
   data.pending = jobs.length;
   await save(env, m.id, run, data);
   if (jobs.length) await queueJobs(env, m.id, jobs, "find:" + run);
@@ -102,12 +105,13 @@ export async function findResult(env, m, jobRow, r) {
     if (r && r.ok !== false && !r.error) {
       if (step === "skool_self" || step === "skool_profile") readSkool(data, s(r.body), step);
       if (step === "skool_self" && data.skool_handle) {
-        await queueJobs(env, m.id, [{ kind: "fetch", url: "https://www.skool.com/@" + data.skool_handle, meta: { step: "skool_profile" } }], "find:" + run);
+        await queueJobs(env, m.id, [{ kind: "fetch", fast: true, url: "https://www.skool.com/@" + data.skool_handle, meta: { step: "skool_profile" } }], "find:" + run);
         data.pending = (data.pending || 0) + 1;
       }
       if (step === "fb_groups") readFacebook(data, r.body);
       if (step === "li_me") readLinkedIn(data, r.body);
       if (step === "ig_me") { let pg = {}; try { pg = JSON.parse(s(r.body)); } catch {} data.sources.instagram = s(pg.text).slice(0, 1500); }
+      if (step === "ss_me") { const h = s(r.body); const d = (h.match(/<meta[^>]+name="description"[^>]+content="([^"]*)"/i) || h.match(/<meta[^>]+property="og:description"[^>]+content="([^"]*)"/i) || [])[1]; data.sources.substack = s(d).slice(0, 800); }
     } else data.sources["error_" + step] = s(r && r.error).slice(0, 120);
   } catch (e) { data.sources["error_" + step] = s(e && e.message).slice(0, 120); }
   data.pending = Math.max(0, (data.pending || 1) - 1);
@@ -177,7 +181,7 @@ function readLinkedIn(data, body) {
 async function finish(env, m, run, data) {
   data.done = true;
   data.finished = now();
-  const bits = [data.sources.skool_bio && "Skool bio: " + data.sources.skool_bio, ...Object.entries(data.descs || {}).map(([k, v]) => `Community ${k}: ${v}`), data.sources.linkedin && "LinkedIn profile: " + data.sources.linkedin, data.sources.instagram && "Instagram profile: " + data.sources.instagram].filter(Boolean).join("\n\n").slice(0, 9000);
+  const bits = [data.sources.skool_bio && "Skool bio: " + data.sources.skool_bio, ...Object.entries(data.descs || {}).map(([k, v]) => `Community ${k}: ${v}`), data.sources.linkedin && "LinkedIn profile: " + data.sources.linkedin, data.sources.instagram && "Instagram profile: " + data.sources.instagram, data.sources.substack && "Substack: " + data.sources.substack].filter(Boolean).join("\n\n").slice(0, 9000);
   if (bits && env.ANTHROPIC_API_KEY) {
     try {
       const { call } = await import("./compare.js");
