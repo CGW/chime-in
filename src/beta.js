@@ -542,7 +542,7 @@ export function nextRunText(st, from = new Date()) {
   return `${st.run_time || "05:30"} ${zone}`;
 }
 
-const HELP_BASE = (env) => (env && env.BETA === "1" ? "https://chime-in-beta.christopher-ee2.workers.dev" : "https://chime-in.christopher-ee2.workers.dev") + "/help";
+const HELP_BASE = (env) => (env && env.PUBLIC_ORIGIN ? env.PUBLIC_ORIGIN : env && env.BETA === "1" ? "https://chime-in-beta.christopher-ee2.workers.dev" : "https://chime-in.christopher-ee2.workers.dev") + "/help";
 export const COMPUTER_CHECKLIST = [
   ["Your computer is on and awake", "Leave it on and plugged in overnight, set so it doesn't go to sleep (a laptop: lid open). How to set that on a Mac or Windows: {HELP}/daily-run"],
   ["The Claude app is open", "The Claude program on your computer (its own icon, an orange star shape), not claude.ai in a web browser. Signed in with your Claude email. You can minimise it."],
