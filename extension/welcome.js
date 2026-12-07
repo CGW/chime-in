@@ -33,11 +33,29 @@ export function markInto(el, ch) {
 const focusList = ((location.hash.match(/^#ch=([a-z,]+)$/) || [])[1] || "").split(",").filter((id) => CHANNELS.some((c) => c.id === id));
 const focusCh = focusList.length === 1 ? focusList[0] : "";
 let focused = false;
+// Facebook only lists everything in a visible window, so reading it opens small windows now and then.
+// Say so when Facebook is switched on (in the settings page, the page shows the notice).
+const FB_NOTE = "Scanning Facebook requires opening some windows in your browser. If you see small windows pop up for a moment, this is normal: Chime In is reading your groups, and they close by themselves.";
+function fbNotice() {
+  if (EMBED) { tellPage("fbnotice", ""); return; }
+  let d = document.getElementById("fbdlg");
+  if (!d) {
+    d = document.createElement("dialog");
+    d.id = "fbdlg";
+    d.style.cssText = "border:0;border-radius:16px;padding:24px 26px;max-width:440px;box-shadow:0 20px 60px rgba(28,26,23,.25);font:16px/1.5 Inter,system-ui,sans-serif;color:#1C1A17";
+    d.innerHTML = '<h2 style="margin:0 0 10px;font-size:22px">Heads up</h2><p style="margin:0 0 18px"></p><div style="text-align:right"><button class="btn" type="button" style="padding:10px 18px;font-size:15px">Got it</button></div>';
+    d.querySelector("p").textContent = FB_NOTE;
+    d.querySelector("button").addEventListener("click", () => d.close());
+    document.body.appendChild(d);
+  }
+  try { d.showModal(); } catch (e) { d.setAttribute("open", ""); }
+}
 // Several channels at once (after a reinstall): one Chrome prompt for all their sites.
 async function switchOnAll(chs) {
   let granted = false;
   try { granted = await chrome.permissions.request({ origins: chs.flatMap((ch) => ch.origins) }); } catch (e) { granted = false; }
   if (!granted) return;
+  if (chs.some((ch) => ch.id === "facebook")) fbNotice();
   for (const ch of chs) { state.channels[ch.id] = { ...(state.channels[ch.id] || {}), enabled: true }; busy.add(ch.id); }
   render();
   for (const ch of chs) {
@@ -58,6 +76,7 @@ async function allOnAndRecheck(b) {
     try { granted = await chrome.permissions.request({ origins: off.flatMap((ch) => ch.origins) }); } catch (e) { granted = false; }
     if (!granted) { b.disabled = false; b.textContent = "Switch on and recheck all"; tellPage("denied", ""); return; }
     for (const ch of off) state.channels[ch.id] = { ...(state.channels[ch.id] || {}), enabled: true };
+    if (off.some((ch) => ch.id === "facebook")) fbNotice();
   }
   b.textContent = "Checking…";
   for (const ch of CHANNELS) {
@@ -156,6 +175,7 @@ async function toggle(ch, on) {
       return;
     }
     state.channels[ch.id] = { ...(state.channels[ch.id] || {}), enabled: true };
+    if (ch.id === "facebook") fbNotice();
     busy.add(ch.id); render();
     tellPage("checking");
     const r = await send({ type: "check", id: ch.id, groups: true });

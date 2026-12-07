@@ -202,6 +202,7 @@ async function accountPage(env, url, m) {
   const body = `<header class="mbar"><div class="brand"><button type="button" class="burger" id="burger" aria-label="Menu" aria-expanded="false"><span></span><span></span><span></span></button>${LOGO}<span>Chime In</span></div></header>
 <div class="app"><nav class="side" id="side"><div class="brand sbrand">${LOGO}<span>Chime In</span></div>
 <a href="#list" data-go="list" class="on">Today's List</a><a href="#channels" data-go="channels">Channels</a><a href="#settings" data-go="settings">Settings</a><a href="#targets" data-go="targets">Targets</a><div class="sfoot"><span class="who">Signed in as <b>${esc(m.email)}</b></span><button type="button" class="logout" id="logout">Log out</button></div></nav>
+<dialog id="fb-dlg" class="dlg"><h2>Heads up</h2><p>Scanning Facebook requires opening some windows in your browser. If you see small windows pop up for a moment, this is normal: Chime In is reading your groups, and they close by themselves.</p><div class="dbtns"><button type="button" class="btn3 addc" id="fb-ok">Got it</button></div></dialog>
 <main id="acct" data-csrf="${esc(csrf)}" data-email="${esc(m.email)}" data-run="${esc((await runStatus(env, m)).status)}">
 <div class="page" data-page="list">${listPage(drafts, st.timezone, homeKeys(st, groups), { ...(m.access === "owner" ? { today: false, left: 99 } : await rerunUse(env, m, st.timezone)), next: nextRunText(st), dailyToday: m.access !== "owner" && await dailyRanToday(env, m, st.timezone), running: (await runStatus(env, m)).status === "running" })}</div>
 <div class="page" data-page="channels" hidden>
@@ -792,6 +793,7 @@ if(document.getElementById('acct')&&document.getElementById('acct').dataset.run=
 // "Expand the list for today?"
 (function(){var b=document.getElementById('expand'),msg=document.getElementById('expand-msg');if(!b)return;
 b.addEventListener('click',function(){b.disabled=true;busy(b,'Starting…');fetch('/account/rerun',{method:'POST',headers:{'content-type':'application/json','x-ci-csrf':document.getElementById('acct').dataset.csrf},body:JSON.stringify({expand:true})}).then(function(r){return r.json()}).then(function(d){say(msg,d.message||d.error||'');if(d.started){b.hidden=true;try{window.dispatchEvent(new Event('chimein-work'));}catch(e){}var sc=document.getElementById('scan');if(sc){sc.hidden=false;b.parentNode.insertBefore(sc,msg);}watchRun();}else{b.disabled=false;b.textContent='Expand the list for today?';}}).catch(function(){b.disabled=false;b.textContent='Expand the list for today?';msg.textContent='Something went wrong. Try again.';});});})();
+(function(){var b=document.getElementById('fb-ok');if(b)b.addEventListener('click',function(){document.getElementById('fb-dlg').close();});})();
 // "Go to Channels" inside the run notes.
 document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('[data-go-page]');if(!a)return;e.preventDefault();var l=document.querySelector('#side a[data-go="'+a.getAttribute('data-go-page')+'"]');if(l)l.click();});
 // Log out (bottom of the left menu).
@@ -924,6 +926,7 @@ window.addEventListener('message',function(e){var d=e.data||{};if(!d.chimein||St
   var row=d.only?chBody.querySelector('tr[data-ch="'+d.only+'"]'):null,st=row&&row.querySelector('[data-f=state]');
   if(st&&d.chimein==='checking')checking(row);
   if(st&&d.chimein==='stopping'){st.textContent='Switching off\u2026';st.className='state off';}
+  if(d.chimein==='fbnotice'){var fd=document.getElementById('fb-dlg');if(fd){try{fd.showModal();}catch(x){fd.setAttribute('open','');}}}
   if(d.chimein==='denied'){chMsg.textContent='Chrome didn\u2019t get your OK for those sites. Click the button again and choose Allow.';}
   if(d.chimein==='checking'&&!d.only&&!row){chMsg.textContent='';}
   if(d.chimein==='changed'){setTimeout(function(){fetch('/account/status').then(function(x){return x.json()}).then(function(st){paint(st);chMsg.textContent='';}).catch(function(){});},1500);}});
