@@ -68,7 +68,7 @@ ok("plan is ready", plan.ready === true);
 ok("plan uses few database queries", q <= 12, q + " queries (was about 80 with one per group)");
 const sk = plan.check_today.filter((g) => g.platform === "skool"), ot = plan.check_today.filter((g) => g.platform !== "skool");
 ok("all 52 Skool groups are in today's plan", sk.length === 52, sk.length + " Skool");
-ok("10 groups from the other three platforms", ot.length === 10, ot.map((g) => g.platform[0]).join(""));
+ok("every Facebook group, every Instagram account (up to 60) and LinkedIn by rotation", ot.filter((g) => g.platform === "facebook").length === 9 && ot.filter((g) => g.platform === "instagram").length === 7 && ot.filter((g) => g.platform === "linkedin").length === 5, ot.map((g) => g.platform[0]).join(""));
 ok("other platforms are mixed", new Set(ot.map((g) => g.platform)).size === 3);
 const by = Object.fromEntries(plan.check_today.map((g) => [g.id, g]));
 ok("classifieds (promo allowed, no days on file) is a promo today", by.classifieds.promo_today === true);
@@ -94,7 +94,7 @@ ok("plan stays a reasonable size", size < 40000, size + " characters");
 
 // 4. Done: nothing covered yet.
 let d = await callBeta(env, origin, m, "chimein_today", { action: "done", checked: [] });
-ok("done with nothing covered is not complete", d.complete === false && d.missing.length === 4 + 4 + 2 + 62, d.missing.length + " missing");
+ok("done with nothing covered is not complete", d.complete === false && d.missing.length === 4 + 4 + 2 + 73, d.missing.length + " missing");
 
 // 5. Done with messy spellings, a whole-channel skip, and two skips "because of time".
 const others = ot.map((g) => g);
@@ -185,6 +185,26 @@ ok("old plan default (30 on Max 5x) moves up to 80", plan.max_items === 80, Stri
   ok("daily start is the short job loop, not the whole sweep", /ONE JOB AT A TIME/.test(st0.now) && !/### 3. Sweep, in this order/.test(st0.now), st0.now.length + " chars");
   const after = await callBeta(env, origin, m, "chimein_today", { action: "next" });
   ok("next after finishing keeps saying finished", after.finished === true);
+  await DB.prepare("DELETE FROM sweep_plans WHERE member_id=?").bind(m.id).run();
+}
+
+// 7d. Instagram import: once, then today's account jobs follow right after it.
+{
+  await DB.prepare("DELETE FROM sweep_plans WHERE member_id=?").bind(m.id).run();
+  { const c0 = JSON.parse((await DB.prepare("SELECT json FROM member_settings WHERE member_id=?").bind(m.id).first()).json); delete c0.ig_imported; await DB.prepare("UPDATE member_settings SET json=? WHERE member_id=?").bind(JSON.stringify(c0), m.id).run(); }
+  let r = await callBeta(env, origin, m, "chimein_today", { action: "next" });
+  let guard = 0;
+  while (!r.finished && r.kind !== "import" && guard++ < 100) r = await callBeta(env, origin, m, "chimein_today", { action: "next", job: r.job, result: "done", items: 1, seen: 40 });
+  ok("an Instagram import job is handed out when it hasn't been done", r.kind === "import" && /last 14 days/.test(r.do), JSON.stringify({k: r.kind, t: r.title, f: r.finished, na: r.not_accepted, g: guard}));
+  const cur = JSON.parse((await DB.prepare("SELECT json FROM member_settings WHERE member_id=?").bind(m.id).first()).json);
+  cur.watch.instagram = cur.watch.instagram.concat(["@newone", "@newtwo"]);
+  await DB.prepare("UPDATE member_settings SET json=? WHERE member_id=?").bind(JSON.stringify(cur), m.id).run();
+  const nx = await callBeta(env, origin, m, "chimein_today", { action: "next", job: r.job, result: "done", items: 2, seen: 120 });
+  ok("after the import, the new accounts are scanned next (last 48 hours)", nx.kind === "accounts" && /@newone/.test(nx.title) && /48 hours/.test(nx.do), nx.title);
+  const after = JSON.parse((await DB.prepare("SELECT json FROM member_settings WHERE member_id=?").bind(m.id).first()).json);
+  ok("the import is marked done so it isn't repeated", !!after.ig_imported);
+  const noSeen = await callBeta(env, origin, m, "chimein_today", { action: "next", job: nx.job, result: "done", items: 0 });
+  ok("an accounts job without seen is refused", noSeen.job === nx.job && /seen/.test(noSeen.not_accepted || ""));
   await DB.prepare("DELETE FROM sweep_plans WHERE member_id=?").bind(m.id).run();
 }
 

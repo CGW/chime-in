@@ -16,12 +16,18 @@ export function buildJobs(p) {
   add({ kind: "replies", title: "Replies to you elsewhere (notifications and your recent outside comments)" });
   for (const d of p.dms || []) if (d !== "youtube") add({ kind: "dms", platform: d, title: `DMs on ${lab(d)}` });
   for (const f of p.feeds || []) add({ kind: "feed", platform: f, title: `${lab(f)} feed` });
+  if (p.import_instagram) add({ kind: "import", platform: "instagram", title: "Import Instagram: on-theme accounts you follow and that follow you (once)" });
+  const ig = (p.check_today || []).filter((g) => g.platform === "instagram");
+  for (let i = 0; i < ig.length; i += 10) {
+    const part = ig.slice(i, i + 10);
+    add({ kind: "accounts", platform: "instagram", title: `Instagram accounts ${i + 1}-${i + part.length} of ${ig.length}: ` + part.map((g) => g.name || g.id).join(", "), targets: part });
+  }
   const sk = (p.check_today || []).filter((g) => g.platform === "skool");
   for (let i = 0; i < sk.length; i += SKOOL_BATCH) {
     const part = sk.slice(i, i + SKOOL_BATCH);
     add({ kind: "groups", platform: "skool", title: `Skool groups ${i + 1}-${i + part.length} of ${sk.length}: ` + part.map((g) => g.name || g.id).join(", "), targets: part });
   }
-  for (const g of (p.check_today || []).filter((g) => g.platform !== "skool")) add({ kind: "groups", platform: g.platform, title: `${lab(g.platform)} group: ${g.name || g.id}`, targets: [g] });
+  for (const g of (p.check_today || []).filter((g) => g.platform !== "skool" && g.platform !== "instagram")) add({ kind: "groups", platform: g.platform, title: `${lab(g.platform)} group: ${g.name || g.id}`, targets: [g] });
   for (const g of p.promo_today || []) add({ kind: "promo", platform: g.platform, id: g.id, title: `Promo in ${g.name || g.id}`, target: (p.check_today || []).find((x) => x.platform === g.platform && x.id === g.id) || g });
   if ((p.new_groups || []).length) add({ kind: "new_groups", title: "Newly joined groups", targets: p.new_groups });
   for (const f of p.find_places || []) add({ kind: "find_places", platform: f, title: `Find places to listen on ${lab(f)}` });
@@ -72,13 +78,22 @@ export function jobInstructions(job, daily, p) {
     t.push(L("**B. DMs**"), "Never start a DM conversation: only reply where they were written to first.", "This job: " + lab(pl) + " DMs only." + (pl === "substack" ? " Substack DMs: https://substack.com/chat." : ""));
   } else if (k === "feed") {
     const head = { instagram: "- **Instagram:**", linkedin: "- **LinkedIn:**", substack: "- **Substack:**" }[pl];
-    t.push(L("**C2. Feeds**"), (L(head) || "").replace(/^- /, ""), L("Keep posts from the last 2 days"), L("**Outside groups**"));
+    t.push(L("**C2. Feeds**"), (L(head) || "").replace(/^- /, ""), L("Keep posts from the last 3 days"), "**Today: everything posted in the last 48 hours.** Keep scrolling until the posts are older than 48 hours (and at least the minimum below).", L("**Outside groups**"));
   } else if (k === "groups") {
     if (pl === "skool") t.push(L("**Skool: read it the cheap way"));
     t.push(L("**C. Today's groups**").replace(/ When you've finished, call `chimein_today` action done[\s\S]*$/, ""));
     t.push(L("**Outside groups**"), L("**Skool-owned places**"), L("**What they already said to this person"));
     t.push("This job's groups, with their rules on file (\"unknown\" = help only, no links or promos; read and log the rules on the page if you'll post there):\n" + (job.targets || []).map((g) => `- ${g.name || g.id} · ${g.url || g.id} · rules: ${typeof g.rules === "string" ? g.rules : JSON.stringify(g.rules)}`).join("\n"));
-    t.push(`At most ${p.threads_per_group || 1} thread(s) per group.`);
+    if (pl === "facebook") t.push("**Facebook: read every post in this group from the last 48 hours** (sort by New posts if the group offers it, scroll until you reach posts older than 48 hours). Keep up to 3 where they can add something. Report seen = how many posts from the last 48 hours you read (0 is fine if the group was quiet, say so in closest).");
+    else t.push(`At most ${p.threads_per_group || 1} thread(s) per group.`);
+  } else if (k === "import") {
+    t.push(`**Import Instagram (once).** Find the accounts worth listening to among the people they follow and the people who follow them, as their home account. Open https://www.instagram.com/${String((p.home_ig || "")).replace(/^@/, "") || "<their handle>"}/following/ and then /followers/, and scroll each list (look at up to 300 accounts in all, at a calm pace; stop at any warning). For each account, judge from the name and bio whether it posts about their themes (SOT §2); when unsure, open the profile. **Keep only accounts that post about their themes and have posted in the last 14 days** (check the newest post's date). Skip brands with no person behind them, giveaway and spam accounts, and their own accounts.`);
+    t.push("Save the kept accounts into watch.instagram with `chimein_my_setup` save (keep the ones already there; ids as @handle). Then report this job with seen = accounts you looked at and items = accounts kept. Chime In then adds today's account jobs right after this one. In the list, add one line under \"Where Chime In listens now\": how many accounts were kept and 5 example handles.");
+  } else if (k === "accounts") {
+    t.push("**Instagram accounts (last 48 hours).** For each account below, open its profile as their home account. For every post from the last 48 hours, open it and read the caption and the comments from the last 48 hours. Keep posts where they can genuinely add something (a question they can answer, a struggle on their themes, a win worth a real comment), and comments in those threads that ask something they can answer. Skip posts with more than 100 comments, ads and giveaways. At most 3 items from this job.");
+    t.push(L("**Outside groups**"), L("**What they already said to this person"));
+    t.push("Accounts:\n" + (job.targets || []).map((g) => `- ${g.name || g.id} · ${g.url || "https://www.instagram.com/" + String(g.id).replace(/^@/, "") + "/"}`).join("\n"));
+    t.push("Report seen = how many of these accounts you opened (all of them), items = items saved.");
   } else if (k === "promo") {
     t.push(L("**D. Promotion.**"));
     const g = job.target || {};
@@ -90,10 +105,10 @@ export function jobInstructions(job, daily, p) {
   } else if (k === "discovery") {
     t.push(L("**E. Discovery**"));
   }
-  const MIN = { feed: { instagram: 30, linkedin: 30, substack: 20 }, groups: { facebook: 10, instagram: 10, linkedin: 10 } };
+  const MIN = { feed: { instagram: 30, linkedin: 30, substack: 20 } };
   const min = (MIN[k] || {})[pl];
   if (min) t.push(`**Read at least ${min} posts in this job** (scroll down; the newest first), and report \`seen\` (how many you actually read). Fewer is refused.`);
-  if (k === "feed" || (k === "groups" && pl !== "skool") || (k === "home" && pl !== "skool")) t.push("If you keep nothing, report `closest`: the 2 posts that came nearest (who, link, one line each) and why each was dropped. They are shown to them in the list.");
+  if (k === "feed" || k === "accounts" || (k === "groups" && pl !== "skool") || (k === "home" && pl !== "skool")) t.push("If you keep nothing, report `closest`: the 2 posts that came nearest (who, link, one line each) and why each was dropped. They are shown to them in the list.");
   t.push(SAVE);
   return t.filter(Boolean).join("\n\n");
 }

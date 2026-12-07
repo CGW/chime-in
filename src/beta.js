@@ -27,6 +27,7 @@ export const isBeta = (env) => env && env.BETA === "1";
 export const PLAN_ITEMS = { "Pro": 40, "Max 5x": 80, "Max 20x": 120, "Team": 40, "Enterprise": 40, "Free": 10 };
 const OLD_PLAN_ITEMS = [5, 15, 30, 60];
 export const SKOOL_PER_RUN = 25;
+export const IG_PER_RUN = 60;
 const planKey = (x) => Object.keys(PLAN_ITEMS).find((k) => k.toLowerCase().replace(/\s/g, "") === String(x || "").toLowerCase().replace(/\s/g, "")) || "Pro";
 // A saved number that is just an old plan default moves up to the new default; a number they chose stays.
 export function maxItemsFor(st) {
@@ -98,6 +99,8 @@ const SETTING_KEYS = {
   watch: "object",           // { skool: [group ids], facebook: [group ids], ... } ids as in chimein_extension groups
   home: "object",            // { skool: [ids they run], facebook: [...] }
   groups_per_run: "number",
+  ig_accounts_per_run: "number",
+  ig_imported: "string",     // date the Instagram following/followers import was done (empty = do it in the next run)
   threads_per_group: "number",
   run_days: "array",         // ["Mon","Tue",...]
   run_time: "string",        // "07:30"
@@ -719,9 +722,16 @@ async function todayPlan(env, m, a) {
   const promoFirst = (x, y) => Number(y.promo_today) - Number(x.promo_today);
   const skoolAll = order.filter((x) => x.platform === "skool").map(withRules);
   const skoolPicked = skoolAll.slice().sort(promoFirst).slice(0, skoolPer);
-  const otherAll = order.filter((x) => x.platform !== "skool");
+  // 7 Dec (Christopher): Facebook = every relevant (watched) group, every run, last 48 hours.
+  // Instagram = the watched accounts (people they follow or who follow them, on-theme, active in 14 days), rotated,
+  // up to ig_accounts_per_run (default 60) a run, last 48 hours of posts and comments. Others share groups_per_run.
+  const fbAll = order.filter((x) => x.platform === "facebook").map(withRules);
+  const igPer = Math.max(0, st.ig_accounts_per_run === 0 ? 0 : Number(st.ig_accounts_per_run) || IG_PER_RUN);
+  const igAll = order.filter((x) => x.platform === "instagram");
+  const igPicked = igAll.slice(0, igPer).map(withRules);
+  const otherAll = order.filter((x) => !["skool", "facebook", "instagram"].includes(x.platform));
   const otherPicked = otherAll.slice(0, per * 2).map(withRules).sort(promoFirst).slice(0, per);
-  const check_today = skoolPicked.concat(otherPicked);
+  const check_today = skoolPicked.concat(fbAll, igPicked, otherPicked);
 
   // Signed in as a different account than the one they chose as home (Instagram and LinkedIn switch easily).
   const wrong_account = [];
@@ -779,10 +789,13 @@ async function todayPlan(env, m, a) {
     // Channels with nothing watched yet: find places for ONE of them per run, after everything else (Part 3, E1).
     // Every channel with nothing watched gets its places found in this run (one job each), so all channels are listened to at once.
     find_places: findAll,
+    // Instagram: import the accounts they follow and their followers once (on-theme, posted in the last 14 days).
+    import_instagram: active.includes("instagram") && !st.ig_imported ? true : false,
+    home_ig: (((st.home || {}).instagram || [])[0]) || "",
     find_places_later: [],
     // The order of today's work: cheap, high-value parts first, outside groups with what's left.
     order: ["A home spaces (every platform)", "A2 replies to you elsewhere", "B DMs", "C2 feeds", "C outside groups (check_today)", "D promos (promo_today)", "E0 newly joined", "E1 find places (find_places)", "E discovery"],
-    rotation: { skool: skoolPicked.length + " of " + skoolAll.length + " watched Skool groups this run", others_per_run: per, other_groups_watched: otherPool, other_groups_all_covered_within_days: Math.max(1, Math.ceil(otherPool / per)) },
+    rotation: { skool: skoolPicked.length + " of " + skoolAll.length + " watched Skool groups this run", facebook: fbAll.length + " watched Facebook groups, all every run", instagram: igPicked.length + " of " + igAll.length + " watched Instagram accounts this run", others_per_run: per, other_groups_watched: otherPool, other_groups_all_covered_within_days: Math.max(1, Math.ceil(otherPool / per)) },
     threads_per_group: Number(st.threads_per_group) || 1,
     // Overall list size (likes batch not counted) and, per channel, at most that channel's daily cap.
     max_items: maxItemsFor(st),
@@ -798,7 +811,7 @@ async function todayPlan(env, m, a) {
   res.jobs_total = jobs.length;
   res.instruction = "Daily runs: don't work from this plan directly. Call chimein_today action next to get the jobs one at a time.";
   try {
-    await db.prepare("INSERT INTO sweep_plans (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(m.id, JSON.stringify({ date: today, done_calls: 0, new_groups: new_groups.map((g) => ({ platform: g.platform, id: g.id })), groups: check_today.map((g) => ({ platform: g.platform, id: g.id, name: g.name })), dms: dmsList, feeds: feedsList, jobs, ctx: { wrong_account, skip, threads_per_group: res.threads_per_group }, home: home.map((h) => ({ platform: h.platform, id: h.id, name: h.name })) }), now()).run();
+    await db.prepare("INSERT INTO sweep_plans (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(m.id, JSON.stringify({ date: today, done_calls: 0, new_groups: new_groups.map((g) => ({ platform: g.platform, id: g.id })), groups: check_today.map((g) => ({ platform: g.platform, id: g.id, name: g.name })), dms: dmsList, feeds: feedsList, jobs, ctx: { wrong_account, skip, threads_per_group: res.threads_per_group, home_ig: res.home_ig }, home: home.map((h) => ({ platform: h.platform, id: h.id, name: h.name })) }), now()).run();
   } catch (e) { /* plan memory is best effort */ }
   return res;
 }
@@ -829,7 +842,9 @@ async function nextJob(env, m, a) {
   if (n && !fresh) {
     const j = jobs.find((x) => x.n === n);
     if (!j) out.note = "There is no job " + n + " today.";
-    else if (a.result !== "failed" && MIN_SEEN(j) && (parseInt(a.seen, 10) || 0) < MIN_SEEN(j)) {
+    else if (a.result !== "failed" && NEEDS_SEEN(j) && (a.seen == null || a.seen === "")) {
+      out.not_accepted = `Job ${n}: report seen (how many ${j.kind === "accounts" ? "accounts you opened" : "posts from the last 48 hours you read"}) with the result.`;
+    } else if (a.result !== "failed" && MIN_SEEN(j) && (parseInt(a.seen, 10) || 0) < MIN_SEEN(j)) {
       out.not_accepted = `Job ${n}: you read ${parseInt(a.seen, 10) || 0} posts; this job needs at least ${MIN_SEEN(j)}. Scroll further and keep reading (there is no time limit), then report job ${n} again with seen.`;
     } else if (a.result !== "failed" && NEEDS_CLOSEST(j) && !(parseInt(a.items, 10) > 0) && String(a.closest || "").trim().length < 20) {
       out.not_accepted = `Job ${n}: nothing kept, so pass closest: the 2 posts that came nearest (who, link, one line) and why each was dropped. They go in the channel report.`;
@@ -858,6 +873,21 @@ async function nextJob(env, m, a) {
         push("skipped", (j.targets || [j.target || { platform: j.platform || "", id: j.kind === "dms" ? "dms" : j.kind === "feed" ? "feed" : j.id || "" }]).filter(Boolean).map((g) => ({ platform: g.platform, id: g.id, reason: j.reason || "failed" })));
       }
       plan.acc = acc;
+      if (j.kind === "import" && j.status === "done") {
+        try {
+          const cur = (await getSettings(env, m.id)).settings;
+          const ids = ((cur.watch || {}).instagram || []).map(String);
+          const have = new Set(jobs.filter((x) => x.kind === "accounts").flatMap((x) => (x.targets || []).map((g) => g.id)));
+          const fresh = ids.filter((id) => !have.has(id)).slice(0, Number(cur.ig_accounts_per_run) || IG_PER_RUN).map((id) => ({ platform: "instagram", id, name: id, url: "https://www.instagram.com/" + id.replace(/^@/, "") + "/", rules: "unknown" }));
+          let at = jobs.indexOf(j) + 1;
+          for (let i = 0; i < fresh.length; i += 10) {
+            const part = fresh.slice(i, i + 10);
+            jobs.splice(at++, 0, { n: 0, status: "pending", kind: "accounts", platform: "instagram", title: "Instagram accounts: " + part.map((g) => g.id).join(", "), targets: part });
+          }
+          jobs.forEach((x, i) => { x.n = i + 1; });
+          if (!cur.ig_imported) await saveSettings(db, m.id, { ...cur, ig_imported: now().slice(0, 10) });
+        } catch (e) { /* best effort */ }
+      }
       if (j.kind === "new_groups") {
         try {
           const kg = { ...(st.known_groups || {}) };
@@ -886,19 +916,36 @@ async function nextJob(env, m, a) {
 }
 
 // Minimum reading per job, so a feed or a group can't be skimmed (7 Dec: "Instagram feed: about 10 posts, 0 kept").
-const MIN_BY = { feed: { instagram: 30, linkedin: 30, substack: 20 }, groups: { facebook: 10, instagram: 10, linkedin: 10 } };
-const MIN_SEEN = (j) => ((MIN_BY[j.kind] || {})[j.platform]) || 0;
-const NEEDS_CLOSEST = (j) => (j.kind === "feed" || (j.kind === "groups" && j.platform !== "skool") || (j.kind === "home" && j.platform !== "skool"));
+const MIN_BY = { feed: { instagram: 30, linkedin: 30, substack: 20 } };
+// Feeds: a fixed minimum. Instagram accounts: every account in the job opened. Facebook groups: report how many posts
+// from the last 48 hours were there (any number, but it must be reported).
+const MIN_SEEN = (j) => (j.kind === "accounts" ? (j.targets || []).length : ((MIN_BY[j.kind] || {})[j.platform]) || 0);
+const NEEDS_SEEN = (j) => j.kind === "feed" || j.kind === "accounts" || (j.kind === "groups" && j.platform !== "skool");
+const NEEDS_CLOSEST = (j) => (j.kind === "feed" || j.kind === "accounts" || (j.kind === "groups" && j.platform !== "skool") || (j.kind === "home" && j.platform !== "skool"));
+const FIND_MORE = {
+  instagram: "To find more on Instagram: reply **import my Instagram** to re-scan who you follow and who follows you, or **watch #hashtag** / **watch @account** to add places.",
+  linkedin: "To find more on LinkedIn: follow or connect with 10-20 people who post about your themes (the feed shows what your network posts), and post yourself at least once a week so people engage back.",
+  facebook: "To find more on Facebook: reply **find Facebook groups** for active groups on your themes, or **drop <group>** for groups that stay quiet.",
+  substack: "To find more on Substack: subscribe to 5-10 writers on your themes, or reply **watch <writer>**.",
+  youtube: "To find more on YouTube: reply **watch <channel>** for channels on your themes.",
+  skool: "To find more on Skool: reply **find Skool communities** for active ones on your themes.",
+};
 const CH = { skool: "Skool", facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn", youtube: "YouTube", substack: "Substack" };
 function channelReport(jobs) {
   const lines = [];
   for (const j of jobs) {
-    if (!["home", "dms", "feed", "groups", "find_places"].includes(j.kind)) continue;
+    if (!["home", "dms", "feed", "groups", "accounts", "import", "find_places"].includes(j.kind)) continue;
     if (j.kind === "groups" && j.platform === "skool") continue;
     const what = j.status === "failed" ? `not done: ${j.reason || "failed"}` : `${j.seen != null ? j.seen + " read, " : ""}${j.items || 0} kept${!(j.items > 0) && j.closest ? ". Closest: " + j.closest : ""}`;
     lines.push(`- ${j.title}: ${what}`);
   }
   const sk = jobs.filter((j) => j.kind === "groups" && j.platform === "skool");
   if (sk.length) lines.unshift(`- Skool outside groups (${sk.length} jobs): ${sk.reduce((s2, j) => s2 + (j.items || 0), 0)} kept${sk.some((j) => j.status === "failed") ? ", some not done" : ""}`);
+  // Every active channel that produced nothing today gets a "how to find more" line.
+  const plats = new Set(jobs.filter((j) => j.platform && ["home", "feed", "groups", "accounts", "dms"].includes(j.kind)).map((j) => j.platform));
+  for (const pl of plats) {
+    const kept = jobs.filter((j) => j.platform === pl).reduce((s2, j) => s2 + (j.items || 0), 0);
+    if (!kept) lines.push(`- ${CH[pl] || pl}: nothing to reply to today. ${FIND_MORE[pl] || ""}`.trim());
+  }
   return lines.join("\n");
 }
