@@ -417,7 +417,8 @@ async function runStatus(env, m) {
   if (r.status === "running") {
     const spent = Math.max(0, (Date.now() - Date.parse(r.started)) / 1000);
     const per = done ? Math.min(120, Math.max(8, spent / done)) : 25;
-    eta = Math.round(Math.max(0, (r.total || 0) - done) * per + 20);
+    // Overestimate on purpose (Christopher, 7 Dec): better to finish early than late. +10 minutes.
+    eta = Math.round(Math.max(0, (r.total || 0) - done) * per + 20 + 600);
   }
   return { status: r.status, total: r.total, done, items, started: r.started, doing, eta };
 }
