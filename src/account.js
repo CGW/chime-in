@@ -386,7 +386,7 @@ function listPage(drafts, tz) {
   const cards = items.map((it, i) => `<div class="item${/^approved/i.test(it.status) ? " approved" : ""}" data-n="${it.n}">
 <div class="ihead"><span class="num">${i + 1}</span>${it.plat ? `<span class="plat">${esc(it.plat[0].toUpperCase() + it.plat.slice(1))}</span>` : ""}<span class="where">${[esc(it.where), it.title ? `Post titled “${esc(it.title)}”` : "", it.author ? `by ${esc(it.author)}` : ""].filter(Boolean).join(" • ")}</span><span class="st">${esc(it.status.split(/\s/)[0])}</span>${it.link ? `<a href="${esc(it.link)}" target="_blank" rel="noopener" class="open">Open ↗</a>` : ""}</div>
 ${it.kind ? `<p class="kind">${esc(it.kind)}</p>` : ""}
-${it.original ? (() => { const w = it.original.split(/\s+/); const short = w.length > 40 ? w.slice(0, 40).join(" ") + "…" : it.original; return `<div class="lbl">They wrote</div><div class="orig">${esc(short)}</div>${w.length > 40 ? `<details class="full"><summary>Show the full text</summary><div class="orig">${esc(it.original)}</div></details>` : ""}`; })() : ""}
+${it.original ? (() => { const w = it.original.split(/\s+/); const short = w.length > 40 ? w.slice(0, 40).join(" ") + "…" : it.original; return w.length > 40 ? `<div class="lbl">They wrote</div><div class="orig"><span class="o-short">${esc(short)}</span><span class="o-full" hidden>${esc(it.original)}</span></div><button type="button" class="more">Show the full text</button>` : `<div class="lbl">They wrote</div><div class="orig">${esc(short)}</div>`; })() : ""}
 ${it.context ? `<p class="ctx"><b>Context:</b> ${esc(it.context)}</p>` : ""}
 ${/like/i.test(it.kind + " " + it.where + " " + it.title) && !/likes? only/i.test(it.status) && !it.draft ? (it.original ? "" : `<p class="ctx">${esc(it.title || it.where)}</p>`) : `<div class="lbl">Draft</div><textarea class="draft" aria-label="Draft ${i + 1}" placeholder="No draft yet: write yours here">${esc(it.draft)}</textarea>`}
 <div class="ifoot">${it.risk ? `<span class="risk ${lvl(it.risk)}">${esc(it.risk)}</span>` : "<span></span>"}<div class="acts"><button type="button" class="btn3 rm" data-do="skip">Skip</button><button type="button" class="btn3 addc" data-do="approve">Approve</button></div></div>
@@ -474,7 +474,7 @@ main{flex:1;max-width:1040px;margin:0 auto;padding:28px 32px}
 .ihead .st{font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#9A3412;background:#FAF8F5;border:1px solid #F0EBE3;padding:2px 8px;border-radius:999px}
 .ihead .open{margin-left:auto;font-size:14px;font-weight:600}
 .lbl{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#6B645B;margin:10px 0 4px}
-.item .orig{background:#FAF8F5;border-left:3px solid #DDD5C9;border-radius:8px;padding:10px 14px;white-space:pre-wrap;font-size:15px;line-height:1.55;color:#1C1A17}
+.item .more{background:none;border:0;padding:4px 0 0;color:#6B5E4E;font:inherit;font-size:14px;text-decoration:underline;cursor:pointer}.item .orig{background:#FAF8F5;border-left:3px solid #DDD5C9;border-radius:8px;padding:10px 14px;white-space:pre-wrap;font-size:15px;line-height:1.55;color:#1C1A17}
 .ctx{font-size:14px;color:#333;margin:8px 0 0}.item details.full{border:0;padding:4px 0}.item details.full summary{font-size:13px;color:#B54A22;font-weight:600}
 .item .draft{width:100%;min-height:84px;font-size:15px;line-height:1.55;border:1px solid #DDD5C9;border-radius:10px;padding:10px 12px}
 .item .draft:focus{outline:2px solid #F4C9AE;border-color:#B54A22}
@@ -547,6 +547,8 @@ b.addEventListener('click',function(){var o=side.classList.toggle('open');b.setA
 function go(id){if(!pages.some(function(p){return p.dataset.page===id}))id='list';pages.forEach(function(p){p.hidden=p.dataset.page!==id});links.forEach(function(a){a.classList.toggle('on',a.dataset.go===id)});if(bar)bar.hidden=id==='list';}
 links.forEach(function(a){a.addEventListener('click',function(e){e.preventDefault();history.replaceState(null,'','#'+a.dataset.go);go(a.dataset.go);window.scrollTo(0,0);});});
 go((location.hash||'#list').slice(1));})();
+// "Show the full text" opens the quote in place (and "Show less" closes it).
+document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('.item .more');if(!b)return;var o=b.previousElementSibling,f=o.querySelector('.o-full'),sh=o.querySelector('.o-short'),open=f.hidden;f.hidden=!open;sh.hidden=open;b.textContent=open?'Show less':'Show the full text';});
 // Today's List: approve / save edit / skip, with the AI-detector warning on an unedited approve.
 (function(){function H(){return {'content-type':'application/json','x-ci-csrf':root.dataset.csrf};}
 [].slice.call(document.querySelectorAll('.item')).forEach(function(card){var ta=card.querySelector('textarea.draft'),first=ta?ta.value:'',orig=first,out=card.querySelector('[data-f=msg]'),tm=null;
