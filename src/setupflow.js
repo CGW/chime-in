@@ -18,9 +18,12 @@ const START_SETUP = "claude://claude.ai/new?q=" + encodeURIComponent("Start Chim
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const PLAN_NOTE = { "Pro": "up to 40 items a day", "Max 5x": "up to 80 a day", "Max 20x": "up to 120 a day", "Team": "as Pro", "Enterprise": "as Pro", "Free": "run by hand only" };
 
-const steps = (on) => `<div class="steps">${["Extension", "Channels", "Settings", "Targeting", "Wait or go now"].map((t, i) => i + 1 < on ? `<span class="done">✓ ${i + 1}. ${t}</span>` : i + 1 === on ? `<span class="on">${i + 1}. ${t}</span>` : `<span>${i + 1}. ${t}</span>`).join("")}</div>`;
+// Done steps are links, so you can go back to any of them (1 and 2 reopen the extension's channel setup).
+const STEP_PATHS = ["/setup", "/setup", "/setup/run", "/setup/focus", "/setup/launch"];
+const steps = (on) => `<div class="steps">${["Extension", "Channels", "Settings", "Targeting", "Wait or go now"].map((t, i) => i + 1 < on ? `<a class="stepl" href="${STEP_PATHS[i]}"><span class="done">✓ ${i + 1}. ${t}</span></a>` : i + 1 === on ? `<span class="on">${i + 1}. ${t}</span>` : `<span>${i + 1}. ${t}</span>`).join("")}</div>`;
 
 const EXTRA_CSS = `<style>
+.steps a.stepl{text-decoration:none;color:inherit}.steps a.stepl span{cursor:pointer}.steps a.stepl:hover span{filter:brightness(.96);text-decoration:underline}
 .form{flex:999 1 520px;display:flex;flex-direction:column;gap:22px}
 .box{border:1px solid var(--line);border-radius:16px;padding:20px 22px;display:flex;flex-direction:column;gap:12px}
 .box h3{font-size:19px}

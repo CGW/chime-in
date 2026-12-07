@@ -238,8 +238,22 @@ if (EMBED) {
   if (ALLBTN) document.documentElement.classList.add("allbtn");
   new ResizeObserver(() => tellPage("size")).observe(document.body);
 }
+// Done steps in the step bar are links back to that step (on the Chime In site).
+function linkSteps() {
+  const api = state && state.api;
+  if (!api) return;
+  const paths = { 1: "/setup", 3: "/setup/run", 4: "/setup/focus", 5: "/setup/launch" };
+  document.querySelectorAll(".steps span.done").forEach((sp) => {
+    const n = parseInt((sp.textContent.match(/(\d)\./) || [])[1], 10);
+    if (!paths[n] || sp.closest("a")) return;
+    const a = document.createElement("a");
+    a.href = api + paths[n]; a.style.textDecoration = "none"; a.style.color = "inherit";
+    sp.replaceWith(a); a.appendChild(sp); sp.style.cursor = "pointer";
+  });
+}
 async function init() {
   state = await send({ type: "state" });
+  linkSteps();
   if (!state.connected) {
     if (EMBED) { tellPage("notconnected"); return; }
     $("notConnected").hidden = false;
