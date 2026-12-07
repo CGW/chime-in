@@ -338,23 +338,14 @@ Last updated: <date>   (settings such as channels, watch list, run time and caps
 ```
 
 ### Drafts note
+One line per item, starting with `ITEM ` and then valid JSON on that same line (the Chime In app reads these lines to show the cards, so never split an item over lines, never use another format, and escape quotes inside text):
 ```
-# Drafts
-(Statuses: waiting, approved, posted, skipped, held, expired, superseded, failed.)
-
-### <YYYYMMDD-n>
-- status: waiting
-- platform / community:
-- kind: DM | reply | comment | promo comment | promo post | write-it-yourself | discovery
-- link: https://...
-- post_date:
-- who: <first name>
-- original: <short quote>
-- rule: <for promos>
-- draft: |
-  <exact text>
-- ai_risk: <level: reason>
+# Drafts <YYYY-MM-DD>
+ITEM {"n":1,"status":"waiting","platform":"skool","community":"Tech Mastery for Entrepreneurs","post_title":"Welcome, Summit Friends!","post_author":"Tosca Fasso","kind":"top comment","person":"","link":"https://www.skool.com/...","post_date":"2026-12-06","original":"<the exact text being answered, in full>","context":"<up to 3 bare facts>","draft":"<the exact reply>","tag":"[adds: ...]","rule":"","ai_risk":"low - reason","detector":"3/10 - reason","warn_on_approval":false}
 ```
+- `status`: waiting, approved, posted, skipped, held, expired, superseded, failed. `kind`: DM, reply, comment, top comment, promo post, promo comment, write-it-yourself, likes, discovery.
+- `post_title` and `post_author`: the post the item is under (who started it), even when replying to someone else in it; `person`: who you're answering. `original`: the exact words being answered, in full (the app shows the first 40 words and a "Show the full text" link).
+- To change an item (approved, posted, an edit), rewrite its ITEM line in place; never add a second line with the same `n` for the same day.
 Keep only the last 7 days here; finished items go to History.
 
 ### History note

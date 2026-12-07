@@ -248,7 +248,7 @@ ok("old plan default (30 on Max 5x) moves up to 80", plan.max_items === 80, Stri
 // 7g. Today's List reads the Drafts note: newest entry per number, only open items.
 {
   const d = parseDrafts(`# Drafts\n1. waiting | Skool TM | reply Ana | https://www.skool.com/x | ORIGINAL: "hi there" | DRAFT: "Ana, nice." | AI-risk low\n2. posted | done\n3. waiting NEEDS YOU | Skool SG | reply Tracy | https://www.skool.com/y | ORIGINAL: "is it free?" | DRAFT: "Tracy, fair point." \n## Sweep\n1. approved | Skool TM | reply Ana | https://www.skool.com/x | ORIGINAL: "hi there" | DRAFT: "Ana, nice one."`);
-  ok("Today's List: open items only, newest entry wins, draft and original read", d.length === 2 && d[0].status === "approved" && d[0].draft === "Ana, nice one." && d[0].original.startsWith('"hi there"') && d[1].n === 3, JSON.stringify(d.map((x) => [x.n, x.status, x.draft])));
+  ok("Today's List: open items only, newest entry wins, draft and original read", d.length === 2 && d[0].status === "approved" && d[0].draft === "Ana, nice one." && d[0].original.startsWith('hi there') && d[1].n === 3, JSON.stringify(d.map((x) => [x.n, x.status, x.draft])));
 }
 
 // 8. Newly joined groups.

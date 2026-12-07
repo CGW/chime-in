@@ -249,6 +249,20 @@ async function itemAction(env, m, b) {
   if (!it) return { error: "not_found", message: "That item isn't in today's list any more. Reload the page." };
   let raw = it.raw;
   const draft = typeof b.draft === "string" ? b.draft.trim().slice(0, 3000) : "";
+  if (it.json) {
+    const o = { ...it.o };
+    if (draft && draft !== it.draft) { o.draft = draft; o.edited = true; }
+    if (b.do === "approve" && !b.force && !b.edited && env.ANTHROPIC_API_KEY && (draft || it.draft)) {
+      try { const d = await judge(env, draft || it.draft, it.original); if (d.score >= WARN_AT) return { warn: true, score: d.score, why: d.why, message: `AI detector: ${d.score}/10 (${d.why}). Post it anyway, or edit it first?` }; } catch (e) { /* no warning if the detector is down */ }
+    }
+    const to2 = b.do === "approve" ? "approved" : b.do === "skip" ? "skipped" : null;
+    if (to2) o.status = to2;
+    raw = "ITEM " + JSON.stringify(o);
+    const j = text.lastIndexOf(it.raw);
+    if (j < 0) return { error: "changed", message: "Your list changed meanwhile. Reload the page." };
+    await db.prepare("UPDATE member_notes SET content=?, updated=? WHERE member_id=? AND file='Drafts'").bind(text.slice(0, j) + raw + text.slice(j + it.raw.length), new Date().toISOString(), m.id).run();
+    return { ok: true, status: o.status, message: to2 === "approved" ? "Approved. It goes out with your next run." : to2 === "skipped" ? "Skipped." : "Saved." };
+  }
   if (draft && draft !== it.draft) {
     raw = it.draft && raw.includes(it.draft) ? raw.replace(it.draft, draft.replace(/"/g, "'")) : raw + ` | DRAFT: "${draft.replace(/"/g, "'")}" | edited in the app`;
   }
@@ -297,25 +311,44 @@ export function parseDrafts(text) {
   const items = [];
   let cur = null;
   for (const line of s(text).split("\n")) {
+    // New format (7 Dec): one "ITEM {json}" line per item.
+    if (line.startsWith("ITEM ")) {
+      cur = null;
+      try { const o = JSON.parse(line.slice(5)); if (o && o.n != null) items.push({ json: true, raw: line, o }); } catch (e) { /* skip a broken line */ }
+      continue;
+    }
     const m = line.match(/^(\d+)\.\s+(.*)$/);
     if (m) { cur = { n: +m[1], raw: line, body: m[2] }; items.push(cur); continue; }
     if (/^#/.test(line)) { cur = null; continue; }
     if (cur && line.trim()) { cur.body += "\n" + line; cur.raw += "\n" + line; }
   }
-  // The newest entry for a number wins (runs append; numbers restart each day).
-  const by = new Map();
-  for (const it of items) by.set(it.n, it);
-  return [...by.values()].map((it) => {
-    const parts = it.body.split(" | ");
-    const status = s(parts[0]).trim();
+  const unq = (x) => s(x).trim().replace(/^["“]|["”]$/g, "").trim();
+  const out = items.map((it) => {
+    if (it.json) {
+      const o = it.o;
+      return { n: +o.n, json: true, raw: it.raw, o, status: s(o.status || "waiting"), plat: s(o.platform), where: s(o.community), title: s(o.post_title), author: s(o.post_author), summary: s(o.summary), kind: [s(o.kind), s(o.person)].filter(Boolean).join(" · "), link: s(o.link), original: s(o.original), context: s(o.context), draft: s(o.draft), risk: [o.ai_risk ? "AI-risk: " + o.ai_risk : "", o.detector ? "AI detector: " + o.detector : ""].filter(Boolean).join(" · ") };
+    }
+    // Older one-line items: "N. status | community | title or kind | ... | link | "draft"".
+    const parts = it.body.split(" | ").map((x) => x.trim());
+    const status = s(parts[0]);
     const dm = it.body.match(/DRAFT:\s*"([\s\S]*?)"(?:\s*\||\s*$)/) || it.body.match(/(?:DRAFT|STARTING POINT[^:]*):\s*([\s\S]*?)(?:\s\|\s|$)/);
     const om = it.body.match(/ORIGINAL:\s*([\s\S]*?)(?:\s\|\s(?:DRAFT|Earlier|Context)|$)/);
-    const link = (it.body.match(/https:\/\/[^\s|)]+/) || [""])[0];
     const cm = it.body.match(/(?:Context|Earlier):\s*([\s\S]*?)(?:\s\|\s|$)/);
-    const where = s(parts[1]).trim();
-    const plat = (where.match(/^(Skool|Facebook|Instagram|LinkedIn|YouTube|Substack|promo)\b/i) || [""])[0];
-    return { n: it.n, status, raw: it.raw, head: parts.slice(1, 4).join(" · "), where: plat ? where.slice(plat.length).trim() || where : where, plat, kind: s(parts[2]).trim().replace(/^https?:.*/, ""), context: cm ? cm[1].trim() : "", draft: dm ? dm[1].trim() : "", original: om ? om[1].trim() : "", link, risk: (it.body.match(/AI-risk[^|]*/) || [""])[0].trim() };
-  }).filter((x) => ACTIVE.test(x.status)).sort((a, b) => a.n - b.n);
+    const link = (it.body.match(/https:\/\/[^\s|)"]+/) || [""])[0];
+    const rest = parts.slice(1).filter((x) => x && !/^https?:/.test(x) && !/^(ORIGINAL|DRAFT|Context|Earlier|AI-risk|STARTING POINT|Tag|Rule)/i.test(x));
+    let draft = dm ? dm[1].trim() : "";
+    if (!draft) { const q = parts.slice(1).reverse().find((x) => /^["“].{12,}["”]$/.test(x)); if (q) draft = unq(q); }
+    const plain = rest.filter((x) => !/^["“]/.test(x));
+    const where = plain[0] || "";
+    const plat = (where.match(/^(Skool|Facebook|Instagram|LinkedIn|YouTube|Substack)\b/i) || [""])[0];
+    const KIND = /^(reply|comment|top comment|DM|promo|post|like only|own post|note-first|write.it.yourself|likes)/i;
+    const kindPart = plain.slice(1).find((x) => KIND.test(x)) || "";
+    const title = plain.slice(1).find((x) => x !== kindPart && !KIND.test(x) && x.length < 120) || "";
+    return { n: it.n, json: false, raw: it.raw, status, plat, where: plat ? where.slice(plat.length).trim() || where : where, title, author: "", summary: "", kind: kindPart, link, original: om ? unq(om[1]) : "", context: cm ? cm[1].trim() : "", draft, risk: (it.body.match(/AI-risk[^|]*/) || [""])[0].trim() };
+  });
+  const by = new Map();
+  for (const it of out) by.set(it.n, it); // the newest entry for a number wins
+  return [...by.values()].filter((x) => ACTIVE.test(x.status)).sort((a, b) => a.n - b.n);
 }
 
 function listPage(drafts, tz) {
@@ -324,10 +357,11 @@ function listPage(drafts, tz) {
   const items = parseDrafts(drafts);
   const lvl = (r) => /high/i.test(r) ? "high" : /medium/i.test(r) ? "medium" : "low";
   const cards = items.map((it) => `<div class="item${/^approved/i.test(it.status) ? " approved" : ""}" data-n="${it.n}">
-<div class="ihead"><span class="num">${it.n}</span>${it.plat ? `<span class="plat">${esc(it.plat)}</span>` : ""}<span class="where">${esc(it.where)}</span>${it.kind ? `<span class="kind">${esc(it.kind)}</span>` : ""}<span class="st">${esc(it.status.split(/\s/)[0])}</span>${it.link ? `<a href="${esc(it.link)}" target="_blank" rel="noopener" class="open">Open ↗</a>` : ""}</div>
-${it.original ? `<div class="lbl">They wrote</div><div class="orig">${esc(it.original.replace(/^"|"$/g, ""))}</div>` : ""}
+<div class="ihead"><span class="num">${it.n}</span>${it.plat ? `<span class="plat">${esc(it.plat[0].toUpperCase() + it.plat.slice(1))}</span>` : ""}<span class="where">${[esc(it.where), it.title ? `Post titled “${esc(it.title)}”` : "", it.author ? `by ${esc(it.author)}` : ""].filter(Boolean).join(" • ")}</span><span class="st">${esc(it.status.split(/\s/)[0])}</span>${it.link ? `<a href="${esc(it.link)}" target="_blank" rel="noopener" class="open">Open ↗</a>` : ""}</div>
+${it.kind ? `<p class="kind">${esc(it.kind)}</p>` : ""}
+${it.original ? (() => { const w = it.original.split(/\s+/); const short = w.length > 40 ? w.slice(0, 40).join(" ") + "…" : it.original; return `<div class="lbl">They wrote</div><div class="orig">${esc(short)}</div>${w.length > 40 ? `<details class="full"><summary>Show the full text</summary><div class="orig">${esc(it.original)}</div></details>` : ""}`; })() : ""}
 ${it.context ? `<p class="ctx"><b>Context:</b> ${esc(it.context)}</p>` : ""}
-${it.draft ? `<div class="lbl">Your reply</div><textarea class="draft" aria-label="Draft ${it.n}">${esc(it.draft)}</textarea>` : `<p class="meta">${esc(it.raw.slice(0, 600))}</p>`}
+<div class="lbl">Draft</div><textarea class="draft" aria-label="Draft ${it.n}" placeholder="No draft yet: write yours here">${esc(it.draft)}</textarea>
 <div class="ifoot">${it.risk ? `<span class="risk ${lvl(it.risk)}">${esc(it.risk)}</span>` : "<span></span>"}<div class="acts"><button type="button" class="btn3 rm" data-do="skip">Skip</button><button type="button" class="btn3" data-do="save">Save edit</button><button type="button" class="btn3 addc" data-do="approve">Approve</button></div></div>
 <p class="meta" data-f="msg" role="status"></p></div>`).join("");
   return `<section class="lead"><div class="eye">Today ${esc(today)}</div><h1>Today's List</h1><p class="big">${items.length ? items.length + " items waiting for you. Approve, edit or skip each one. Approved items are posted by your next run (or say <b>run it now</b> in Claude)." : "Nothing waiting right now. Your next list arrives after your next daily run."}</p></section>
@@ -409,12 +443,12 @@ main{flex:1;max-width:1040px;margin:0 auto;padding:28px 32px}
 .ihead{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
 .ihead .num{width:28px;height:28px;border-radius:50%;background:#1C1A17;color:#fff;font:700 13px Inter,sans-serif;display:inline-flex;align-items:center;justify-content:center}
 .ihead .plat{font-size:12px;font-weight:700;padding:3px 10px;border-radius:999px;background:#FDF0E7;color:#9A3412}
-.ihead .where{font-weight:700;font-size:15px;color:#1C1A17}.ihead .kind{font-size:14px;color:#333}
+.ihead .where{font-weight:700;font-size:15px;color:#1C1A17}.item .kind{font-size:13px;color:#6B645B;margin:-6px 0 6px;text-transform:capitalize}.item .sum{font-size:15px;color:#333;margin:4px 0 6px}
 .ihead .st{font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#9A3412;background:#FAF8F5;border:1px solid #F0EBE3;padding:2px 8px;border-radius:999px}
 .ihead .open{margin-left:auto;font-size:14px;font-weight:600}
 .lbl{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#6B645B;margin:10px 0 4px}
 .item .orig{background:#FAF8F5;border-left:3px solid #DDD5C9;border-radius:8px;padding:10px 14px;white-space:pre-wrap;font-size:15px;line-height:1.55;color:#1C1A17}
-.ctx{font-size:14px;color:#333;margin:8px 0 0}
+.ctx{font-size:14px;color:#333;margin:8px 0 0}.item details.full{border:0;padding:4px 0}.item details.full summary{font-size:13px;color:#B54A22;font-weight:600}
 .item .draft{width:100%;min-height:84px;font-size:15px;line-height:1.55;border:1px solid #DDD5C9;border-radius:10px;padding:10px 12px}
 .item .draft:focus{outline:2px solid #F4C9AE;border-color:#B54A22}
 .ifoot{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}.ifoot .acts{display:flex;gap:6px}.ifoot .btn3{padding:8px 14px;font-size:13.5px}

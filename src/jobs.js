@@ -45,7 +45,7 @@ const sectionOf = (daily, head, nextHead) => {
   const b = nextHead ? s.indexOf(nextHead, a + head.length) : -1; return s.slice(a, b < 0 ? undefined : b).trim();
 };
 
-const SAVE = "Save each item as soon as it's drafted: run the draft through `chimein_check_draft`, then append it to the Drafts note (`chimein_notes` append, status `waiting`, full ORIGINAL, link and DRAFT, Part 7 format). Nothing posts now.";
+const SAVE = "Save each item as soon as it's drafted: run the draft through `chimein_check_draft`, then append ONE line to the Drafts note (`chimein_notes` append): `ITEM ` followed by JSON on the same line with n, status \"waiting\", platform, community, post_title, post_author, kind, person, link, post_date, original (the exact text being answered, in full), context, draft, tag, rule, ai_risk, detector (Part 7 Drafts note). The Chime In app shows these as cards. Nothing posts now.";
 
 export function jobInstructions(job, daily, p) {
   const L = finder(daily);
