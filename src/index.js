@@ -880,6 +880,8 @@ export default {
       return new Response(html.replace("__N__", n), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex", "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${n}'; frame-ancestors 'none'` } });
     }
     if (path === "/install" || path === "/privacy" || path === "/help" || path.startsWith("/help/") || path.startsWith("/ext/")) { const r = await handleExt(request, env, url, path); if (r) return path.startsWith("/ext/") ? withCors(r) : r; }
+    // The app's home: Today's List when signed in, otherwise sign-in (handled by /account).
+    if (BETA_MODE && path === "/" && request.method === "GET") return Response.redirect(url.origin + "/account", 302);
     if (path === "/" || path === "/buy") return env.BUY_URL ? Response.redirect(env.BUY_URL, 302) : new Response("Chime In by Dreamtech", { status: 200 });
     return new Response("Not found", { status: 404 });
   },

@@ -251,3 +251,9 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   ok("the panel sits at the bottom, after the cards", pg5.indexOf('class="runnotes"') > pg5.indexOf('class="lmain"'));
   ok("read channels get a tidy row: read / fresh / kept, badge, left-out chips", /rn-tile" style="background:#1877F2/.test(pg5) && /<b>6<\/b> read/.test(pg5) && /2 new cards/.test(pg5) && /rn-chip">5 promo/.test(pg5));
 }
+
+// The bare address opens the app (sign-in when signed out).
+{
+  const r0 = await worker.fetch(new Request(O + "/"), env);
+  ok("/ opens the app", r0.status === 302 && /\/account$/.test(r0.headers.get("location")), r0.status + " " + r0.headers.get("location"));
+}
