@@ -60,7 +60,7 @@ async function call(env, model, sys, msg) {
   const r = await fetch(API, {
     method: "POST",
     headers: { "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-    body: JSON.stringify({ model: MODELS[model], max_tokens: 1000, thinking: { type: "disabled" }, system: [{ type: "text", text: sys, cache_control: { type: "ephemeral" } }], messages: [{ role: "user", content: msg }] }),
+    body: JSON.stringify({ model: MODELS[model], max_tokens: 1000, thinking: { type: "between_tools" }, system: [{ type: "text", text: sys, cache_control: { type: "ephemeral" } }], messages: [{ role: "user", content: msg }] }),
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(`Claude API ${r.status}: ${s(j.error && j.error.message).slice(0, 200)}`);
