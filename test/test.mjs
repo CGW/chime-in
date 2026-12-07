@@ -9,6 +9,7 @@ import { webcrypto } from "node:crypto";
 import assert from "node:assert/strict";
 import { checkVerdict } from "../src/beta.js";
 import { runCompare, comparePage, COMPARE_MIGRATIONS } from "../src/compare.js";
+import { parseDrafts } from "../src/account.js";
 import { WORK_MIGRATIONS, queueJobs, handleWork, workCount, callWorkAdmin } from "../src/work.js";
 const SRC = process.env.SRC || fileURLToPath(new URL("../src", import.meta.url));
 const { D1 } = await import("./d1.mjs");
@@ -242,6 +243,12 @@ ok("old plan default (30 on Max 5x) moves up to 80", plan.max_items === 80, Stri
   const res = await callWorkAdmin(env, m, { action: "results", batch: "t1" });
   ok("results show done and failed with the reason", res.jobs.some((j) => j.status === "done" && j.bytes === 15) && res.jobs.some((j) => j.status === "failed" && /switched off/.test(j.error)));
   await callWorkAdmin(env, m, { action: "clear", batch: "t1" });
+}
+
+// 7g. Today's List reads the Drafts note: newest entry per number, only open items.
+{
+  const d = parseDrafts(`# Drafts\n1. waiting | Skool TM | reply Ana | https://www.skool.com/x | ORIGINAL: "hi there" | DRAFT: "Ana, nice." | AI-risk low\n2. posted | done\n3. waiting NEEDS YOU | Skool SG | reply Tracy | https://www.skool.com/y | ORIGINAL: "is it free?" | DRAFT: "Tracy, fair point." \n## Sweep\n1. approved | Skool TM | reply Ana | https://www.skool.com/x | ORIGINAL: "hi there" | DRAFT: "Ana, nice one."`);
+  ok("Today's List: open items only, newest entry wins, draft and original read", d.length === 2 && d[0].status === "approved" && d[0].draft === "Ana, nice one." && d[0].original.startsWith('"hi there"') && d[1].n === 3, JSON.stringify(d.map((x) => [x.n, x.status, x.draft])));
 }
 
 // 8. Newly joined groups.

@@ -26,7 +26,7 @@ let r = await worker.fetch(new Request(O + "/account"), env);
 ok("signed out → redirect to /setup?next=account", r.status === 302 && /\/setup\?next=account/.test(r.headers.get("location")), r.status + " " + r.headers.get("location"));
 r = await worker.fetch(new Request(O + "/account", { headers: ck }), env);
 const html = await r.text(); if (process.env.DUMP) (await import("node:fs")).writeFileSync(process.env.DUMP, html);
-ok("page renders", r.status === 200 && /Chime In settings/.test(html), r.status + " " + html.slice(0, 200));
+ok("page renders with the four-page left menu", r.status === 200 && /Today's List/.test(html) && /data-page="channels"/.test(html) && /data-page="settings"/.test(html) && /data-page="targets"/.test(html), r.status + " " + html.slice(0, 200));
 ok("watch shows group name", /Club Claude/.test(html));
 ok("unwatched group offered", /AI Money Lab/.test(html));
 ok("notes escaped", /&lt;script&gt;x&lt;\/script&gt;/.test(html) && !/<script>x<\/script>/.test(html));

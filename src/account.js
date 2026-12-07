@@ -7,6 +7,7 @@ import { ICON_LINKS } from "./icon.js";
 import { getSettings, cleanSettings, extStatus, linkFor, PLAN_ITEMS, maxItemsFor } from "./beta.js";
 import { communityKey } from "./v4.js";
 import { makeInstallLink } from "./ext.js";
+import { call as askClaude, judge, WARN_AT } from "./compare.js";
 
 const s = (v) => (v === undefined || v === null ? "" : String(v));
 const esc = (x) => s(x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -19,6 +20,18 @@ const json = (o, status = 200) => new Response(JSON.stringify(o), { status, head
 const sameOrigin = (request, url) => { const o = request.headers.get("origin"); return !o || o === "null" || o === url.origin; };
 export const PLATFORMS = ["skool", "facebook", "instagram", "linkedin", "youtube", "substack"];
 export const LABEL = { skool: "Skool", facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn", youtube: "YouTube", substack: "Substack" };
+// Usage level (Christopher, 7 Dec): one Light / Medium / Heavy switch instead of a cap per channel.
+// Each level sets the most replies per site per day and the size of the daily list.
+export const USAGE = {
+  light: { label: "Light", caps: { skool: 8, facebook: 5, linkedin: 4, instagram: 4, youtube: 4, substack: 4 }, max_items: 20, say: "Up to about 20 items a day. Fewest replies, lowest chance a site notices a lot of activity, quickest to review (about 5 minutes)." },
+  medium: { label: "Medium", caps: { skool: 15, facebook: 10, linkedin: 8, instagram: 8, youtube: 8, substack: 8 }, max_items: 40, say: "Up to about 40 items a day. A good daily rhythm for most people (about 10-15 minutes to review)." },
+  heavy: { label: "Heavy", caps: { skool: 25, facebook: 15, linkedin: 12, instagram: 12, youtube: 12, substack: 12 }, max_items: 80, say: "Up to about 80 items a day. The most reach, but more to review (20-30 minutes) and more activity on each site, which sites can notice." },
+};
+export function usageOf(st) {
+  if (st.usage && USAGE[st.usage]) return st.usage;
+  const sk = Number((st.caps || {}).skool) || 15;
+  return sk <= 9 ? "light" : sk >= 20 ? "heavy" : "medium";
+}
 export const DEFAULT_CAPS = { skool: 15, facebook: 10, linkedin: 8, instagram: 8, youtube: 8, substack: 8 };
 const SWITCH = { skool: "https://www.skool.com/settings", facebook: "https://www.facebook.com/", instagram: "https://www.instagram.com/", linkedin: "https://www.linkedin.com/feed/", youtube: "https://www.youtube.com/account", substack: "https://substack.com/settings" };
 const ICON = { skool: "https://www.skool.com/favicon.ico", facebook: "https://www.facebook.com/favicon.ico", instagram: "/icons/instagram.png", linkedin: "https://www.linkedin.com/favicon.ico", youtube: "https://www.youtube.com/favicon.ico", substack: "https://substack.com/favicon.ico" };
@@ -45,6 +58,12 @@ export async function handleAccount(request, env, url, path, m) {
   if (path === "/account/save" && request.method === "POST") return accountSave(request, env, url, m);
   if (path === "/account/status" && request.method === "GET") return json(await extStatus(env, m));
   if (path === "/account/recheck" && request.method === "POST") return accountRecheck(request, env, url, m);
+  if ((path === "/account/item" || path === "/account/chat") && request.method === "POST") {
+    if (!sameOrigin(request, url)) return json({ error: "bad_origin" }, 403);
+    if (request.headers.get("x-ci-csrf") !== (await csrfFor(m._setupTok))) return json({ error: "bad_token", message: "This page is out of date. Reload it and try again." }, 403);
+    let b; try { b = await request.json(); } catch { return json({ error: "bad_request" }, 400); }
+    return json(path === "/account/item" ? await itemAction(env, m, b) : await chatAction(env, m, b));
+  }
   if (path === "/account/pair" && request.method === "POST") {
     // A one-time code so the extension in this browser can connect to the signed-in member, from this page.
     if (!sameOrigin(request, url) || request.headers.get("x-ci-csrf") !== (await csrfFor(m._setupTok))) return json({ error: "bad_token" }, 403);
@@ -64,14 +83,15 @@ async function accountSave(request, env, url, m) {
   if (Array.isArray(b.run_days)) inp.run_days = DAYS.filter((d) => b.run_days.includes(d));
   if (b.run_time !== undefined) { if (/^([01]\d|2[0-3]):[0-5]\d$/.test(s(b.run_time))) inp.run_time = s(b.run_time); else errors.push("Run time must look like 05:30."); }
   if (b.timezone !== undefined) { try { new Intl.DateTimeFormat("en-US", { timeZone: s(b.timezone) }); inp.timezone = s(b.timezone); } catch { errors.push("Unknown time zone: " + s(b.timezone).slice(0, 40)); } }
-  if (b.max_items !== undefined) { const n = Math.round(Number(b.max_items)); if (n >= 1 && n <= 200) inp.max_items = n; else errors.push("Items a day must be between 1 and 200."); }
+  if (b.max_items !== undefined && !b.usage) { const n = Math.round(Number(b.max_items)); if (n >= 1 && n <= 200) inp.max_items = n; else errors.push("Items a day must be between 1 and 200."); }
   if (b.push !== undefined) inp.push = !!b.push;
   if (b.drafting !== undefined && DRAFTING[b.drafting]) inp.drafting = b.drafting;
   if (b.discovery !== undefined && DISCOVERY[b.discovery]) inp.discovery = b.discovery;
   if (b.promotion !== undefined) inp.promotion = s(b.promotion).slice(0, 200);
   if (b.plan !== undefined && PLANS[b.plan]) { inp.plan = b.plan; inp.groups_per_run = PLANS[b.plan].groups_per_run; inp.threads_per_group = PLANS[b.plan].threads_per_group; }
   if (b.dms && typeof b.dms === "object") { inp.dms = {}; for (const p of PLATFORMS) if (p in b.dms) inp.dms[p] = !!b.dms[p]; }
-  if (b.caps && typeof b.caps === "object") { inp.caps = {}; for (const p of PLATFORMS) if (p in b.caps) { const n = Math.round(Number(b.caps[p])); if (n >= 0 && n <= 50) inp.caps[p] = n; else errors.push(LABEL[p] + " cap must be 0 to 50."); } }
+  if (b.usage && USAGE[b.usage]) { inp.usage = b.usage; inp.caps = { ...USAGE[b.usage].caps }; inp.max_items = USAGE[b.usage].max_items; }
+  else if (b.caps && typeof b.caps === "object") { inp.caps = {}; for (const p of PLATFORMS) if (p in b.caps) { const n = Math.round(Number(b.caps[p])); if (n >= 0 && n <= 50) inp.caps[p] = n; else errors.push(LABEL[p] + " cap must be 0 to 50."); } }
   for (const k of ["home", "watch"]) if (b[k] && typeof b[k] === "object") {
     inp[k] = {};
     for (const p of PLATFORMS) if (Array.isArray(b[k][p])) inp[k][p] = Array.from(new Set(b[k][p].map((x) => s(x).trim().slice(0, 200)).filter(Boolean))).slice(0, 500);
@@ -117,7 +137,7 @@ async function accountPage(env, url, m) {
   const ext = await extStatus(env, m);
   const groups = (await db.prepare("SELECT channel, group_id, name, url, members FROM member_groups WHERE member_id=? ORDER BY channel, members DESC, name").bind(m.id).all()).results;
   const notes = (await db.prepare("SELECT file, content, updated FROM member_notes WHERE member_id=?").bind(m.id).all()).results;
-  const share = !(m.share_rules === 0 || m.share_rules === "0");
+  const drafts = s((notes.find((x) => x.file === "Drafts") || {}).content);
   const targets = await buildTargets(db, m, st, groups);
   const nonce = rand(16);
   const csrf = await csrfFor(m._setupTok);
@@ -141,7 +161,7 @@ async function accountPage(env, url, m) {
 <td><div class="state ${sl.cls}" data-f="state">${esc(sl.text)}</div><div class="m" data-f="id">${c.home_id ? esc(c.home_id) : ""}</div>${on ? `<div class="m">Not you? <a href="${SWITCH[p]}" target="_blank" rel="noopener">Switch account on ${esc(LABEL[p])}</a>, then Recheck.</div>` : ""}</td>
 <td class="swc"></td><td class="acts">${on ? `<button type="button" class="btn3" data-act="recheck">Recheck</button><button type="button" class="btn3 rm" data-act="remove">Remove</button>` : `<button type="button" class="btn3 addc" data-act="add">Add</button>`}</td>
 <td>${p === "youtube" ? `<span class="m" title="YouTube has no DMs">–</span>` : `<input type="checkbox" data-k="dms" value="${p}" aria-label="${esc(LABEL[p])} DMs"${(st.dms || {})[p] ? " checked" : ""}>`}</td>
-<td><input type="number" min="0" max="50" data-k="caps" data-p="${p}" value="${esc(caps[p])}" class="num" aria-label="${esc(LABEL[p])} daily cap"></td></tr>`;
+</tr>`;
   }).join("");
 
   const listBlock = (kind, title, hint) => platformsShown.map((p) => {
@@ -161,22 +181,28 @@ async function accountPage(env, url, m) {
   }).join("");
 
   const body = `<header><div class="brand">${LOGO}<span>Chime In</span></div><span class="who">Signed in as <b>${esc(m.email)}</b></span></header>
+<div class="app"><nav class="side" id="side">
+<a href="#list" data-go="list" class="on">Today's List</a><a href="#channels" data-go="channels">Channels</a><a href="#settings" data-go="settings">Settings</a><a href="#targets" data-go="targets">Targets</a></nav>
 <main id="acct" data-csrf="${esc(csrf)}" data-email="${esc(m.email)}">
-<section class="lead"><div class="eye">Your account</div><h1>Chime In settings</h1>
-<p class="big">Everything Chime In keeps for you, in one place. Changes here apply from the next daily run. You can also change any of it by asking Claude.</p>
+<div class="page" data-page="list">${listPage(drafts)}</div>
+<div class="page" data-page="channels" hidden>
+<section class="lead"><div class="eye">Your account</div><h1>Channels</h1>
+<p class="big">The sites Chime In works on, as the Chime In extension sees them in this browser.</p>
 <p class="m">Setup: <b>${esc(st.setup || "not started")}</b>${updated ? " · last changed " + esc(s(updated).slice(0, 16).replace("T", " ")) + " UTC" : ""}</p></section>
 
 <section><h2>Channels</h2>
-<p class="m">Your channels, as the Chime In extension sees them in this browser. A channel that's on is one Chime In uses. Flip a switch to turn it on (Chrome asks you to Allow the site the first time) or off. Recheck after signing in or switching accounts. Caps are the most items posted per day on that site.</p>
+<p class="m">Your channels, as the Chime In extension sees them in this browser. A channel that's on is one Chime In uses. Flip a switch to turn it on (Chrome asks you to Allow the site the first time) or off. Recheck after signing in or switching accounts.</p>
+<div class="usage"><b>How much Chime In does each day</b><div class="seg">${Object.entries(USAGE).map(([k, u]) => `<label><input type="radio" name="usage" data-k="usage" value="${k}"${usageOf(st) === k ? " checked" : ""}><span>${u.label}</span></label>`).join("")}</div><p class="m" id="usage-say">${esc(USAGE[usageOf(st)].say)}</p></div>
 <div class="tbar"><button type="button" class="btn3 addc" id="ch-addall" hidden>Switch on all</button><button type="button" class="btn2" id="ch-all">Recheck all</button><button type="button" class="btn2" id="ch-groups">Re-read my groups</button><span class="m" id="ch-msg" role="status"></span></div>
-<div class="tw"><table><thead><tr><th>Channel</th><th>Account</th><th>On</th><th></th><th>DMs</th><th>Cap</th></tr></thead><tbody id="ch-body">${chRows}</tbody></table></div>
+<div class="tw"><table><thead><tr><th>Channel</th><th>Account</th><th>On</th><th></th><th>DMs</th></tr></thead><tbody id="ch-body">${chRows}</tbody></table></div>
 ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser || "")} · extension ${esc((ext.browsers[0] || {}).version || "")} · last seen ${esc(s((ext.browsers[0] || {}).last_seen).slice(0, 16).replace("T", " "))} UTC</p>` : `<p class="warn">No browser connected yet. <a href="/setup">Set up the extension</a>.</p>`}</section>
 
+</div>
+<div class="page" data-page="settings" hidden><section class="lead"><div class="eye">Your account</div><h1>Settings</h1><p class="big">Changes apply from the next daily run.</p></section>
 <section><h2>Daily run</h2><div class="grid">
 <label>Claude plan<select data-k="plan">${Object.keys(PLANS).map((p) => `<option${(st.plan || "Pro") === p || (s(st.plan).toLowerCase().replace(/\s/g, "") === p.toLowerCase().replace(/\s/g, "")) ? " selected" : ""}>${p}</option>`).join("")}</select></label>
 <label>Start time<input type="time" data-k="run_time" value="${esc(st.run_time || "05:30")}"></label>
 <label>Time zone<input type="text" data-k="timezone" value="${esc(st.timezone || "Europe/Rome")}"></label>
-<label>Items in the daily list (at most)<input type="number" min="1" max="200" data-k="max_items" value="${esc(maxItemsFor(st))}"></label>
 </div>
 <div class="days">${DAYS.map((d) => `<label class="chip"><input type="checkbox" data-k="run_days" value="${d}"${!Array.isArray(st.run_days) || !st.run_days.length || st.run_days.map((x) => s(x).slice(0, 3).toLowerCase()).includes(d.toLowerCase()) ? " checked" : ""}> ${d}</label>`).join("")}</div>
 <label class="sw"><input type="checkbox" data-k="push"${st.push !== false ? " checked" : ""}> Send me a notification when the list is ready</label>
@@ -191,6 +217,8 @@ ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser |
 
 <section><h2>Your own spaces</h2><p class="m">Communities, pages and accounts you run. Chime In checks these first every run.</p><div class="lists">${listBlock("home", "Home", HINTS)}</div></section>
 
+<section><h2>Your notes</h2><p class="m">What Chime In knows about your business and voice (SOT), today's drafts, and what was posted (History). To change them, ask Claude, or use the chat on Today's List.</p>${noteBlock}</section></div>
+<div class="page" data-page="targets" hidden><section class="lead"><div class="eye">Your account</div><h1>Targets</h1></section>
 <section id="targets"><h2>Where Chime In listens</h2>
 <p class="m">Every community, group, account and hashtag Chime In knows for you. Tick the ones to watch: as many as you like, they're checked in rotation so every one is covered every few days. Rules come from what Chime In has read on each community's page.</p>
 <div class="tbar"><select id="t-p" aria-label="Platform"><option value="">All platforms</option>${PLATFORMS.map((p) => `<option value="${p}">${LABEL[p]}</option>`).join("")}</select>
@@ -201,8 +229,8 @@ ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser |
 </section>
 
 
-<section><h2>Your notes</h2><p class="m">What Chime In knows about your business and voice (SOT), today's drafts, and what was posted (History). To change them, ask Claude.</p>${noteBlock}</section>
-</main>
+</div>
+</main></div>
 <div class="bar"><span id="msg" class="m" role="status">No changes yet.</span><button type="button" class="btn" id="save" disabled>Save changes</button></div>`;
 
   return new Response(shell("Your Chime In", body, nonce), {
@@ -211,6 +239,93 @@ ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser |
       "content-security-policy": `default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self'; frame-src chrome-extension:; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
     },
   });
+}
+
+async function itemAction(env, m, b) {
+  const db = env.DB;
+  const row = await db.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='Drafts'").bind(m.id).first();
+  const text = s(row && row.content);
+  const it = parseDrafts(text).find((x) => x.n === parseInt(b.n, 10));
+  if (!it) return { error: "not_found", message: "That item isn't in today's list any more. Reload the page." };
+  let raw = it.raw;
+  const draft = typeof b.draft === "string" ? b.draft.trim().slice(0, 3000) : "";
+  if (draft && draft !== it.draft) {
+    raw = it.draft && raw.includes(it.draft) ? raw.replace(it.draft, draft.replace(/"/g, "'")) : raw + ` | DRAFT: "${draft.replace(/"/g, "'")}" | edited in the app`;
+  }
+  // Decision 7 Dec: an item approved without edits that the AI detector scores 4+ gets one warning first.
+  if (b.do === "approve" && !b.force && !b.edited && env.ANTHROPIC_API_KEY && (draft || it.draft)) {
+    try {
+      const d = await judge(env, draft || it.draft, it.original);
+      if (d.score >= WARN_AT) return { warn: true, score: d.score, why: d.why, message: `AI detector: ${d.score}/10 (${d.why}). Post it anyway, or edit it first?` };
+    } catch (e) { /* no warning if the detector is down */ }
+  }
+  const to = b.do === "approve" ? "approved" : b.do === "skip" ? "skipped" : null;
+  if (to) raw = raw.replace(/^(\d+\.\s+)[^|\n]*/, (x, p) => p + to + " ");
+  const i = text.lastIndexOf(it.raw);
+  if (i < 0) return { error: "changed", message: "Your list changed meanwhile. Reload the page." };
+  const next = text.slice(0, i) + raw + text.slice(i + it.raw.length);
+  await db.prepare("UPDATE member_notes SET content=?, updated=? WHERE member_id=? AND file='Drafts'").bind(next, new Date().toISOString(), m.id).run();
+  return { ok: true, status: to || it.status.split(/\s/)[0], message: to === "approved" ? "Approved. It goes out with your next run." : to === "skipped" ? "Skipped." : "Saved." };
+}
+
+// "Ask Chime In": Haiku on Dreamtech's key, with this member's notes, list and settings. Answers only.
+async function chatAction(env, m, b) {
+  if (!env.ANTHROPIC_API_KEY) return { answer: "The chat isn't switched on yet." };
+  const q = s(b.q).trim().slice(0, 1000);
+  if (!q) return { answer: "" };
+  const notes = (await env.DB.prepare("SELECT file, content FROM member_notes WHERE member_id=?").bind(m.id).all()).results;
+  const note = (f, n) => s((notes.find((x) => x.file === f) || {}).content).slice(-n);
+  const { settings: st } = await getSettings(env, m.id);
+  const keep = ["plan", "channels", "run_days", "run_time", "timezone", "caps", "max_items", "drafting", "discovery", "promotion", "home", "watch"];
+  const sys = `You are Chime In's assistant inside the member's Chime In app. Chime In finds conversations worth joining in their communities and social media and drafts replies they approve. Answer their question in plain, friendly words, 1-4 short sentences, no jargon. Use only what's below; if you don't know, say so. If they ask you to rewrite a draft, give the new version in their voice (short, plain, no lists, no dashes, no invented experiences) and tell them to paste it into that item and click Save edit. If they want a setting changed, tell them which page and card it's on (Settings: Daily run, Replies, Your own spaces, Your notes; Channels; Targets).
+
+Settings: ${JSON.stringify(Object.fromEntries(keep.filter((k) => k in st).map((k) => [k, st[k]]))).slice(0, 4000)}
+
+Their notes (business, voice, offers, rules, log):
+${note("SOT", 9000)}
+
+Today's list (Drafts):
+${note("Drafts", 9000)}`;
+  const hist = (Array.isArray(b.history) ? b.history : []).slice(-6).map((h) => `${h.who === "me" ? "Them" : "You"}: ${s(h.text).slice(0, 800)}`).join("\n");
+  const r = await askClaude(env, "haiku", sys, (hist ? hist + "\n" : "") + "Them: " + q);
+  return { answer: r.text };
+}
+
+// ---------- Today's List (parsed from the Drafts note) ----------
+const ACTIVE = /^(waiting|approved|needs you|write-it-yourself|write it yourself|like only|held)/i;
+export function parseDrafts(text) {
+  const items = [];
+  let cur = null;
+  for (const line of s(text).split("\n")) {
+    const m = line.match(/^(\d+)\.\s+(.*)$/);
+    if (m) { cur = { n: +m[1], raw: line, body: m[2] }; items.push(cur); continue; }
+    if (/^#/.test(line)) { cur = null; continue; }
+    if (cur && line.trim()) { cur.body += "\n" + line; cur.raw += "\n" + line; }
+  }
+  // The newest entry for a number wins (runs append; numbers restart each day).
+  const by = new Map();
+  for (const it of items) by.set(it.n, it);
+  return [...by.values()].map((it) => {
+    const parts = it.body.split(" | ");
+    const status = s(parts[0]).trim();
+    const dm = it.body.match(/DRAFT:\s*"([\s\S]*?)"(?:\s*\||\s*$)/) || it.body.match(/(?:DRAFT|STARTING POINT[^:]*):\s*([\s\S]*?)(?:\s\|\s|$)/);
+    const om = it.body.match(/ORIGINAL:\s*([\s\S]*?)(?:\s\|\s(?:DRAFT|Earlier|Context)|$)/);
+    const link = (it.body.match(/https:\/\/[^\s|)]+/) || [""])[0];
+    return { n: it.n, status, raw: it.raw, head: parts.slice(1, 4).join(" · "), draft: dm ? dm[1].trim() : "", original: om ? om[1].trim() : "", link, risk: (it.body.match(/AI-risk[^|]*/) || [""])[0].trim() };
+  }).filter((x) => ACTIVE.test(x.status)).sort((a, b) => a.n - b.n);
+}
+
+function listPage(drafts) {
+  const items = parseDrafts(drafts);
+  const cards = items.map((it) => `<div class="item${/^approved/i.test(it.status) ? " approved" : ""}" data-n="${it.n}">
+<div class="row"><span class="st">${esc(it.status.split(/\s/)[0])}</span><b>${it.n}.</b><span class="meta">${esc(it.head)}</span>${it.link ? `<a href="${esc(it.link)}" target="_blank" rel="noopener" class="meta">Open ↗</a>` : ""}</div>
+${it.original ? `<div class="orig">${esc(it.original)}</div>` : ""}
+${it.draft ? `<textarea class="draft" aria-label="Draft ${it.n}">${esc(it.draft)}</textarea>` : `<p class="meta">${esc(it.raw.slice(0, 600))}</p>`}
+${it.risk ? `<p class="meta">${esc(it.risk)}</p>` : ""}
+<div class="row"><button type="button" class="btn3 addc" data-do="approve">Approve</button><button type="button" class="btn3" data-do="save">Save edit</button><button type="button" class="btn3 rm" data-do="skip">Skip</button><span class="meta" data-f="msg" role="status"></span></div></div>`).join("");
+  return `<section class="lead"><div class="eye">Today</div><h1>Today's List</h1><p class="big">${items.length ? items.length + " items waiting for you. Approve, edit or skip each one. Approved items are posted by your next run (or say <b>run it now</b> in Claude)." : "Nothing waiting right now. Your next list arrives after your next daily run."}</p></section>
+${cards}
+<div class="chat" id="chat"><h2>Ask Chime In</h2><p class="m">Ask about today's list, your settings or your notes. For example: "why is item 3 on the list?", "make item 5 warmer", "which groups did you read today?"</p><div class="log" id="chat-log"></div><div class="add"><input type="text" id="chat-q" placeholder="Type a question…" aria-label="Ask Chime In"><button type="button" class="btn2" id="chat-go">Send</button></div></div>`;
 }
 
 // Every target: watched ids (imported or typed, e.g. @handle, #tag), home spaces, and every group the
@@ -278,7 +393,14 @@ function shell(title, body, nonce) {
 *{box-sizing:border-box}body{margin:0;background:#FAF8F5;color:#1C1A17;font:15px/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased;padding-bottom:90px}
 header{display:flex;justify-content:space-between;align-items:center;padding:18px 32px;border-bottom:1px solid #E9E3DA;background:#fff}
 .brand{display:flex;gap:10px;align-items:center;font:700 20px 'Space Grotesk',Inter,sans-serif}.who{color:#6B645B;font-size:14px}
-main{max-width:1040px;margin:0 auto;padding:28px 32px}
+.app{display:flex;min-height:calc(100vh - 70px)}.side{flex:0 0 210px;background:#fff;border-right:1px solid #E9E3DA;padding:22px 12px;display:flex;flex-direction:column;gap:4px;position:sticky;top:0;align-self:flex-start;height:100vh}
+.side a{display:block;padding:10px 14px;border-radius:10px;color:#45403A;text-decoration:none;font-weight:600}.side a:hover{background:#FAF8F5}.side a.on{background:#FDF0E7;color:#9A3412}
+main{flex:1;max-width:1040px;margin:0 auto;padding:28px 32px}
+.item{background:#fff;border:1px solid #E9E3DA;border-radius:14px;padding:16px 18px;margin:0 0 12px}.item .meta{font-size:13px;color:#6B645B}.item .orig{background:#FAF8F5;border-radius:10px;padding:10px 12px;margin:8px 0;white-space:pre-wrap;font-size:14px}
+.item .draft{width:100%;min-height:70px;margin:6px 0}.item .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.item.approved{border-color:#86efac}.item.skipped{opacity:.55}.item .st{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:#9A3412}.item.approved .st{color:#166534}
+.usage{margin:6px 0 14px;padding:14px 16px;border:1px solid #F0EBE3;border-radius:12px}.seg{display:inline-flex;border:1px solid #DDD5C9;border-radius:999px;overflow:hidden;margin:8px 0}.seg label{margin:0;flex-direction:row}.seg input{position:absolute;opacity:0}.seg span{padding:8px 18px;cursor:pointer;font-weight:600}.seg input:checked+span{background:#B54A22;color:#fff}
+.chat{background:#fff;border:1px solid #E9E3DA;border-radius:14px;padding:14px 16px;margin-top:18px}.chat .log{max-height:340px;overflow:auto;font-size:14px}.chat .u{margin:8px 0;font-weight:600}.chat .a{margin:4px 0 12px;white-space:pre-wrap;color:#45403A}
+@media (max-width:820px){.app{flex-direction:column}.side{flex-direction:row;height:auto;position:static;overflow-x:auto;border-right:0;border-bottom:1px solid #E9E3DA}}
 section{background:#fff;border:1px solid #E9E3DA;border-radius:16px;padding:22px 24px;margin:0 0 18px}
 section.lead{background:none;border:none;padding:8px 0 4px}
 .eye{font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#C2410C}
@@ -315,6 +437,25 @@ a{color:#B54A22}
 </style></head><body>${body}<script nonce="${nonce}">
 (function(){
 var root=document.getElementById('acct'),save=document.getElementById('save'),msg=document.getElementById('msg'),dirty=false;
+// Usage switch: show what the chosen level means.
+(function(){var say=${JSON.stringify(Object.fromEntries(Object.entries(USAGE).map(([k, u]) => [k, u.say])))};[].slice.call(document.querySelectorAll('input[name=usage]')).forEach(function(r){r.addEventListener('change',function(){var p=document.getElementById('usage-say');if(p&&r.checked)p.textContent=say[r.value];});});})();
+// Left menu: four pages, remembered in the address (#list, #channels, #settings, #targets).
+(function(){var pages=[].slice.call(document.querySelectorAll('.page')),links=[].slice.call(document.querySelectorAll('#side a')),bar=document.querySelector('.bar');
+function go(id){if(!pages.some(function(p){return p.dataset.page===id}))id='list';pages.forEach(function(p){p.hidden=p.dataset.page!==id});links.forEach(function(a){a.classList.toggle('on',a.dataset.go===id)});if(bar)bar.hidden=id==='list';}
+links.forEach(function(a){a.addEventListener('click',function(e){e.preventDefault();history.replaceState(null,'','#'+a.dataset.go);go(a.dataset.go);window.scrollTo(0,0);});});
+go((location.hash||'#list').slice(1));})();
+// Today's List: approve / save edit / skip, with the AI-detector warning on an unedited approve.
+(function(){function H(){return {'content-type':'application/json','x-ci-csrf':root.dataset.csrf};}
+[].slice.call(document.querySelectorAll('.item')).forEach(function(card){var ta=card.querySelector('textarea.draft'),orig=ta?ta.value:'',out=card.querySelector('[data-f=msg]');
+function send(what,force){out.textContent='…';var body={n:+card.dataset.n,do:what,edited:!!(ta&&ta.value!==orig),force:!!force};if(ta)body.draft=ta.value;
+fetch('/account/item',{method:'POST',headers:H(),body:JSON.stringify(body)}).then(function(r){return r.json()}).then(function(d){
+if(d.warn){out.innerHTML='';var t=document.createElement('span');t.textContent=d.message+' ';var b=document.createElement('button');b.className='btn3 addc';b.textContent='Post anyway';b.onclick=function(){send('approve',true)};out.appendChild(t);out.appendChild(b);return;}
+out.textContent=d.message||d.error||'';if(d.ok){orig=ta?ta.value:orig;card.classList.toggle('approved',d.status==='approved');card.classList.toggle('skipped',d.status==='skipped');var st=card.querySelector('.st');if(st)st.textContent=d.status;}}).catch(function(){out.textContent='Not saved. Check your connection.';});}
+card.querySelectorAll('[data-do]').forEach(function(b){b.addEventListener('click',function(){send(b.dataset.do)})});});
+var q=document.getElementById('chat-q'),go=document.getElementById('chat-go'),log=document.getElementById('chat-log'),hist=[];
+function ask(){var t=(q.value||'').trim();if(!t)return;q.value='';var u=document.createElement('div');u.className='u';u.textContent=t;log.appendChild(u);var a=document.createElement('div');a.className='a';a.textContent='…';log.appendChild(a);log.scrollTop=log.scrollHeight;
+fetch('/account/chat',{method:'POST',headers:H(),body:JSON.stringify({q:t,history:hist})}).then(function(r){return r.json()}).then(function(d){a.textContent=d.answer||d.message||'No answer.';hist.push({who:'me',text:t},{who:'ci',text:a.textContent});log.scrollTop=log.scrollHeight;}).catch(function(){a.textContent='Something went wrong. Try again.';});}
+if(go){go.addEventListener('click',ask);q.addEventListener('keydown',function(e){if(e.key==='Enter')ask()});}})();
 function mark(){dirty=true;save.disabled=false;msg.textContent='Unsaved changes.';}
 root.addEventListener('input',mark);root.addEventListener('change',mark);
 function q(sel){return Array.prototype.slice.call(root.querySelectorAll(sel));}
@@ -334,6 +475,7 @@ function collect(){
     if(k==='run_days'){if(el.checked)o[k].push(el.value);}
     else if(k==='dms'){if(!el.disabled)o.dms[el.value]=el.checked;}
     else if(k==='caps'){o.caps[el.dataset.p]=Number(el.value);}
+    else if(el.type==='radio'){if(el.checked)o[k]=el.value;}
     else if(el.type==='checkbox'){o[k]=el.checked;}
     else{o[k]=el.value;}});
   q('.plist').forEach(function(box){o[box.dataset.kind][box.dataset.p]=Array.prototype.map.call(box.querySelectorAll('li'),function(li){return li.dataset.id});});

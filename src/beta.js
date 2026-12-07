@@ -101,6 +101,7 @@ const SETTING_KEYS = {
   home: "object",            // { skool: [ids they run], facebook: [...] }
   groups_per_run: "number",
   ig_accounts_per_run: "number",
+  usage: "string",           // light | medium | heavy (sets caps and max_items; /account Channels)
   ig_imported: "string",     // date the Instagram following/followers import was done (empty = do it in the next run)
   threads_per_group: "number",
   run_days: "array",         // ["Mon","Tue",...]
