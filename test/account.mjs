@@ -84,17 +84,19 @@ ok("step 4 refuses an unknown time zone", r.status === 400);
 r = await postRun({ csrf: runCsrf, usage: "heavy", day: ["Mon", "Wed"], run_time: "05:30", timezone: "Europe/Rome", cap_linkedin: "5", risk_ok: "1" });
 const st3 = JSON.parse((await DB.prepare("SELECT json FROM member_settings WHERE member_id='m1'").first()).json);
 ok("step 3 saves (app daily run on, Heavy = 50 a day) and goes on to Targeting", r.status === 303 && /\/setup\/focus$/.test(r.headers.get("location")) && st3.app_run === true && st3.usage === "heavy" && st3.max_items === 50 && st3.run_days.join() === "Mon,Wed" && st3.caps.linkedin === 5 && st3.caps.skool === 20 && /^\d{4}-\d\d-\d\d$/.test(st3.risk_ok) && st3.watch.skool.length === 2, JSON.stringify(st3));
-{ // Step 4: Targeting (business, themes, own spaces) → step 5: wait or go now
+{ // Step 4: Targeting finds accounts and themes by itself → step 5: wait or go now
   const fp = await (await worker.fetch(new Request(O + "/setup/focus", { headers: ck }), env)).text();
-  ok("step 4 Targeting asks for business, themes and own spaces", /Step 4 of 5/.test(fp) && /<h1>Targeting<\/h1>/.test(fp) && /name="themes"/.test(fp) && /name="home_skool" value="clubclaude"/.test(fp));
+  ok("step 4 Targeting finds accounts and themes by itself (untick what you don't want)", /Step 4 of 5/.test(fp) && /<h1>Targeting<\/h1>/.test(fp) && /id="accts"/.test(fp) && /id="themes"/.test(fp) && /name="extra"/.test(fp) && /fetch\('\/setup\/find',\{method:'POST'\}\)/.test(fp));
+  // What the search found (as the extension's results would leave it)
+  await DB.prepare("INSERT OR REPLACE INTO member_find (member_id,run,json,updated) VALUES ('m1','f1',?,?)").bind(JSON.stringify({ done: true, business: "I help women entrepreneurs use Claude.", themes: ["Claude for business", "Growing a Skool", "Lead magnets"], accounts: [{ platform: "skool", id: "tech-mastery", name: "Tech Mastery", url: "https://www.skool.com/tech-mastery" }, { platform: "skool", id: "someone-elses", name: "Not mine" }, { platform: "linkedin", id: "in/cgward", name: "LinkedIn profile" }] }), new Date().toISOString()).run();
   const fc = (fp.match(/name="csrf" value="([a-f0-9]+)"/) || [])[1];
   const pf = (b) => worker.fetch(new Request(O + "/setup/focus", { method: "POST", headers: { ...ck, origin: O, "content-type": "application/x-www-form-urlencoded" }, body: form(b) }), env);
-  let rr = await pf({ csrf: fc, business: "I help women use Claude", themes: "One" });
-  ok("Targeting needs at least 3 themes", rr.status === 400);
-  rr = await pf({ csrf: fc, business: "I help women entrepreneurs use Claude.", themes: "Claude for business\n- Growing a Skool\nLead magnets", home_skool: ["clubclaude"], home_instagram: "dreamtechbff" });
+  let rr = await pf({ csrf: fc, acct: ["skool|tech-mastery"], theme: ["Claude for business"] });
+  ok("Targeting needs at least 2 themes", rr.status === 400);
+  rr = await pf({ csrf: fc, acct: ["skool|tech-mastery", "linkedin|in/cgward"], theme: ["Claude for business", "Lead magnets"], more_themes: "Pricing a membership", extra: "https://www.instagram.com/dreamtechbff/\nhttps://www.facebook.com/groups/12345/" });
   const st4 = JSON.parse((await DB.prepare("SELECT json FROM member_settings WHERE member_id='m1'").first()).json);
   const sot4 = (await DB.prepare("SELECT content FROM member_notes WHERE member_id='m1' AND file='SOT'").first()).content;
-  ok("Targeting saves home spaces and themes (SOT §1, §2), finishes setup, goes to step 5", rr.status === 303 && /\/setup\/launch$/.test(rr.headers.get("location")) && st4.home.skool[0] === "clubclaude" && st4.home.instagram[0] === "@dreamtechbff" && st4.setup === "complete" && /## §1 Business\nI help women entrepreneurs/.test(sot4) && /## §2 Themes\n- Claude for business\n- Growing a Skool\n- Lead magnets/.test(sot4), sot4);
+  ok("Targeting saves only the ticked accounts + added links, the kept themes, finishes setup, goes to step 5", rr.status === 303 && /\/setup\/launch$/.test(rr.headers.get("location")) && st4.home.skool.join() === "tech-mastery" && st4.home.linkedin[0] === "in/cgward" && st4.home.instagram[0] === "@dreamtechbff" && st4.home.facebook[0] === "12345" && st4.setup === "complete" && /## §1 Business\nI help women entrepreneurs/.test(sot4) && /## §2 Themes\n- Claude for business\n- Lead magnets\n- Pricing a membership/.test(sot4) && !/Growing a Skool/.test(sot4), JSON.stringify(st4.home));
   const lp = await (await worker.fetch(new Request(O + "/setup/launch", { headers: ck }), env)).text();
   ok("step 5 says Wait until <time> or go now", /Step 5 of 5/.test(lp) && /<h1>Wait until \d+:\d\d (AM|PM) [^<]+ or go now<\/h1>/.test(lp) && />Go now</.test(lp), (lp.match(/<h1>[^<]*<\/h1>/) || [""])[0]);
   const lc = (lp.match(/name="csrf" value="([a-f0-9]+)"/) || [])[1];

@@ -6,6 +6,7 @@
 import { installShell, htmlResponse, header, isPhone, phoneNotice } from "./ext.js";
 import { getSettings, cleanSettings, extStatus, todayPlan, nextRunText } from "./beta.js";
 import { startSweep } from "./sweep.js";
+import { startFind, findStatus, accountFromUrl } from "./findme.js";
 import { PLATFORMS, LABEL, DEFAULT_CAPS, PLANS, csrfFor } from "./account.js";
 
 const s = (v) => (v === undefined || v === null ? "" : String(v));
@@ -47,6 +48,9 @@ export async function handleSetupFlow(request, env, url, path, m) {
   if (path === "/setup/focus" && request.method === "POST") return saveFocus(request, env, url, m);
   if (path === "/setup/focus") return focusPage(env, url, m, "");
   if (path === "/setup/suggest" && request.method === "POST") return suggestThemes(request, env, url, m);
+  // Targeting's automatic search: start it (POST) and follow it (GET).
+  if (path === "/setup/find" && request.method === "POST") { if (!sameOrigin(request, url)) return new Response("Bad request", { status: 403 }); return new Response(JSON.stringify(await startFind(env, m)), { headers: { "content-type": "application/json", "cache-control": "no-store" } }); }
+  if (path === "/setup/find") return new Response(JSON.stringify(await findStatus(env, m)), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
   if (path === "/setup/run" && request.method === "POST") return saveRun(request, env, url, m);
   if (path === "/setup/run") return runPage(env, url, m, "");
   // 7 Dec 2026: Chime In runs in the app, with no Claude steps. Old links to them open the app.
@@ -231,72 +235,74 @@ async function launchNow(request, env, url, m) {
   return Response.redirect(url.origin + "/account#list", 303);
 }
 
-// Step 4: Targeting. Which communities and accounts are yours (checked first every run) and the themes you
-// can genuinely help with (what Chime In looks for). Saved to settings.home and SOT §1 and §2.
-const HOME_TXT = { instagram: "Your Instagram handle", linkedin: "Your LinkedIn profile (in/your-name)", youtube: "Your YouTube channel (@handle)", substack: "Your Substack (name.substack.com)" };
-async function focusPage(env, url, m, error, typed) {
-  const { settings: st } = await getSettings(env, m.id);
-  const ext = await extStatus(env, m);
-  const v = typed || {};
-  const home = v.home || st.home || {};
-  const groups = (await env.DB.prepare("SELECT channel, group_id, name, members FROM member_groups WHERE member_id=? AND channel IN ('skool','facebook') ORDER BY channel, members DESC, name").bind(m.id).all()).results;
-  const sot = s((await env.DB.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='SOT'").bind(m.id).first()) || {}.content);
-  const sec = (h) => { const r = new RegExp("## §" + h + "[^\\n]*\\n([\\s\\S]*?)(?=\\n## |$)"); const mm = sot.match(r); return mm ? mm[1].trim() : ""; };
-  const biz = v.business !== undefined ? v.business : sec("1").replace(/^-\s*/gm, "");
-  const themes = v.themes !== undefined ? v.themes : sec("2").replace(/^-\s*/gm, "");
-  const chip = (p, g) => `<label class="chip hc" data-s="${esc((g.name || g.group_id).toLowerCase())}"><input type="checkbox" name="home_${p}" value="${esc(g.group_id)}"${(home[p] || []).includes(g.group_id) ? " checked" : ""}> ${esc(g.name || g.group_id)}${g.members ? ` <span class="m">${Number(g.members).toLocaleString("en-US")}</span>` : ""}</label>`;
-  const block = (p, label) => { const gs = groups.filter((g) => g.channel === p); if (!gs.length) return ""; const mine = gs.filter((g) => (home[p] || []).includes(g.group_id)); return `<div class="hb"><h4>${label} <span class="m">(${gs.length})</span></h4>${gs.length > 12 ? `<input type="search" class="hs" placeholder="Search your ${label} groups…">` : ""}<div class="chips">${mine.concat(gs.filter((g) => !mine.includes(g))).map((g) => chip(p, g)).join("")}</div></div>`; };
-  const handles = ["instagram", "linkedin", "youtube", "substack"].filter((p) => (ext.channels[p] || {}).enabled || (home[p] || []).length).map((p) => `<label class="f">${HOME_TXT[p]}<input type="text" name="home_${p}" value="${esc(((home[p] || [])[0]) || (ext.channels[p] || {}).home_id || "")}"></label>`).join("");
+// Step 4: Targeting. Chime In finds their own accounts and suggests their themes (src/findme.js); they untick
+// what isn't theirs or isn't a fit, add any other pages they own, and save. Saved to settings.home and SOT §1/§2.
+const PL = { skool: "Skool", facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn", youtube: "YouTube", substack: "Substack", web: "Website" };
+const TILE = { skool: ["Sk", "#F59E0B"], facebook: ["f", "#1877F2"], instagram: ["IG", "#DD2A7B"], linkedin: ["in", "#0A66C2"], youtube: ["YT", "#FF0000"], substack: ["Ss", "#FF6719"], web: ["www", "#6B645B"] };
+async function focusPage(env, url, m, error) {
   const nonce = rand(16);
   const body = `${header(m.email)}
 ${steps(4)}
 <main>
-<form class="form" method="post" action="/setup/focus">
+<form class="form" method="post" action="/setup/focus" id="tf">
 <input type="hidden" name="csrf" value="${esc(await csrfFor(m._setupTok))}">
+<input type="hidden" name="business" id="biz" value="">
 <div class="eye">Step 4 of 5</div>
 <h1>Targeting</h1>
-<p class="big">Tell Chime In which spaces are yours and what you can help people with. It checks your own spaces first every run, and looks for conversations about your themes everywhere else.</p>
+<p class="big">Chime In is finding your own accounts and working out what you help people with. Untick anything that isn't yours or isn't a fit.</p>
 ${error ? `<p class="err">${esc(error)}</p>` : ""}
-<div class="box"><h3>Your business</h3><p class="m">One or two sentences: what you do and who you help.</p>
-<textarea name="business" rows="3" id="biz" placeholder="I help women entrepreneurs use Claude for real business work, without being technical.">${esc(biz)}</textarea></div>
-<div class="box"><h3>Your themes</h3><p class="m">5 to 8 topics you can genuinely help with, one per line. Chime In only drafts replies on these.</p>
-<textarea name="themes" rows="7" id="themes" placeholder="Using Claude for everyday business work&#10;Growing a Skool community&#10;Lead magnets that turn into sales">${esc(themes)}</textarea>
-<p><button type="button" class="chipbtn" id="suggest">Suggest themes from my business</button> <span class="m" id="sugmsg"></span></p></div>
-<div class="box"><h3>Your own spaces</h3><p class="m">Tick the communities and groups you run or own. Chime In checks these first every run: comments waiting for you, questions and mentions.</p>
-${block("skool", "Skool") + block("facebook", "Facebook") || `<p class="m">No groups found yet. Your Skool and Facebook groups appear here once those channels are checked.</p>`}
-${handles ? `<div class="grid2">${handles}</div>` : ""}</div>
-<div class="row"><button class="btn" type="submit">Save and continue</button></div>
+<div id="finding" class="box"><p class="big" style="margin:0"><span class="spin"></span> Finding your accounts on Skool, Facebook, LinkedIn and Instagram… this takes about a minute. Small windows may open and close by themselves.</p></div>
+<div class="box"><h3>Your accounts</h3><p class="m">Chime In checks these first every run: comments waiting for you, questions and mentions.</p>
+<div id="accts" class="accts"><p class="m">Looking…</p></div>
+<label class="f" style="margin-top:12px">Other pages you own <span class="m">(one link per line)</span><textarea name="extra" rows="3" placeholder="https://www.skool.com/your-community&#10;https://www.facebook.com/groups/your-group"></textarea></label></div>
+<div class="box"><h3>Your themes</h3><p class="m">What Chime In looks for everywhere else. Untick what you don't want.</p>
+<div id="themes" class="chips"><p class="m">Waiting for your accounts…</p></div>
+<label class="f" style="margin-top:12px">Add a theme <span class="m">(optional, one per line)</span><textarea name="more_themes" rows="2"></textarea></label></div>
+<div class="row"><button class="btn" type="submit" id="go">Save and continue</button></div>
 </form>
 <aside><h3 style="font-size:20px">Why this matters</h3>
 <div class="st"><span class="n">1</span><div><p>Your spaces come first</p><p>Every run starts with the people waiting on you in your own communities.</p></div></div>
 <div class="st"><span class="n">2</span><div><p>Themes keep it relevant</p><p>Chime In skips anything off your themes, so your list stays short and useful.</p></div></div>
-<div class="st"><span class="n">3</span><div><p>Change it any time</p><p>All of this is on your Settings and Targets pages later.</p></div></div></aside>
-</main>${EXTRA_CSS}<style>textarea{width:100%;box-sizing:border-box;font:inherit;font-size:16px;line-height:1.5;padding:12px 14px;border:1px solid #DDD5C9;border-radius:12px}.hb{margin:14px 0}.hb h4{margin:0 0 8px;font-size:16px}.hs{width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid #DDD5C9;border-radius:10px;margin-bottom:10px;font:inherit}.chips{display:flex;flex-wrap:wrap;gap:8px;max-height:260px;overflow:auto}.chip.hc{font-size:14px}.chip.hc .m{font-size:12px}.chipbtn{background:#fff;border:1px solid #DDD5C9;border-radius:999px;padding:7px 14px;font:600 14px Inter,sans-serif;cursor:pointer}</style>`;
-  const js = `(function(){[].slice.call(document.querySelectorAll('.hs')).forEach(function(i){i.addEventListener('input',function(){var q=i.value.toLowerCase();[].slice.call(i.parentNode.querySelectorAll('.hc')).forEach(function(c){c.hidden=q&&c.dataset.s.indexOf(q)<0&&!c.querySelector('input').checked;});});});
-var b=document.getElementById('suggest'),msg=document.getElementById('sugmsg');if(b)b.addEventListener('click',function(){var biz=document.getElementById('biz').value.trim();if(!biz){msg.textContent='Write a sentence about your business first.';return;}b.disabled=true;msg.textContent='Thinking…';
-fetch('/setup/suggest',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({business:biz,csrf:document.querySelector('input[name=csrf]').value})}).then(function(r){return r.json()}).then(function(d){b.disabled=false;if(d.themes&&d.themes.length){var ta=document.getElementById('themes');ta.value=(ta.value.trim()?ta.value.trim()+'\\n':'')+d.themes.join('\\n');msg.textContent='Added. Keep the ones that fit and delete the rest.';}else msg.textContent=d.message||'No suggestions this time.';}).catch(function(){b.disabled=false;msg.textContent='Something went wrong. Try again.';});});})();`;
+<div class="st"><span class="n">3</span><div><p>Change it any time</p><p>On your Settings and Targets pages later.</p></div></div></aside>
+</main>${EXTRA_CSS}<style>
+.spin{display:inline-block;width:.9em;height:.9em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp .8s linear infinite;vertical-align:-.1em;margin-right:8px}@keyframes sp{to{transform:rotate(360deg)}}
+.accts{display:flex;flex-direction:column;gap:8px}.acct{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid #EFE9E0;border-radius:12px;background:#fff;cursor:pointer}.acct input{width:18px;height:18px;accent-color:#B54A22}
+.tile{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:8px;color:#fff;font:800 12px Inter,sans-serif;flex:0 0 30px}.acct b{display:block}.acct .m{font-size:13px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}.tchip{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border:1px solid #E4DED4;border-radius:999px;background:#fff;font-size:15px;cursor:pointer}.tchip input{accent-color:#B54A22}
+textarea{width:100%;box-sizing:border-box;font:inherit;font-size:15px;line-height:1.5;padding:10px 12px;border:1px solid #DDD5C9;border-radius:12px}</style>`;
+  const TILES = JSON.stringify(TILE), PLS = JSON.stringify(PL);
+  const js = `(function(){var T=${TILES},P=${PLS},accts=document.getElementById('accts'),th=document.getElementById('themes'),fd=document.getElementById('finding'),biz=document.getElementById('biz'),shown={},k=0;
+function esc(x){var d=document.createElement('div');d.textContent=x==null?'':String(x);return d.innerHTML;}
+function paint(d){var list=d.accounts||[];if(list.length){if(accts.querySelector('p'))accts.innerHTML='';list.forEach(function(a){var key=a.platform+'|'+a.id;if(shown[key])return;shown[key]=1;var t=T[a.platform]||['?','#999'];var l=document.createElement('label');l.className='acct';l.innerHTML='<input type="checkbox" name="acct" checked value="'+esc(key)+'"><span class="tile" style="background:'+t[1]+'">'+esc(t[0])+'</span><span><b>'+esc(a.name||a.id)+'</b><span class="m">'+esc(P[a.platform]||a.platform)+' · '+esc(a.url||a.id)+(a.members?' · '+Number(a.members).toLocaleString()+' members':'')+'</span></span>';accts.appendChild(l);});}
+if(d.done){fd.hidden=true;if(!list.length)accts.innerHTML='<p class="m">Nothing found automatically. Add your pages below.</p>';if(d.business)biz.value=d.business;
+if(d.themes&&d.themes.length&&!th.dataset.done){th.dataset.done=1;th.innerHTML='';d.themes.forEach(function(x){var l=document.createElement('label');l.className='tchip';l.innerHTML='<input type="checkbox" name="theme" checked value="'+esc(x)+'"> '+esc(x);th.appendChild(l);});}
+else if(!th.dataset.done){th.innerHTML='<p class="m">Couldn\\u2019t work out themes automatically. Add yours below.</p>';}}}
+function poll(){fetch('/setup/find').then(function(r){return r.json()}).then(function(d){paint(d);if(!d.done&&++k<70)setTimeout(poll,3000);else if(!d.done){fd.hidden=true;paint({accounts:d.accounts,done:true,business:d.business,themes:d.themes});}}).catch(function(){if(++k<70)setTimeout(poll,4000);});}
+fetch('/setup/find',{method:'POST'}).then(function(){setTimeout(poll,2500);}).catch(function(){setTimeout(poll,2500);});})();`;
   return htmlResponse(installShell("Targeting · Chime In", body, nonce, js), nonce, error ? 400 : 200);
 }
 async function saveFocus(request, env, url, m) {
   if (!sameOrigin(request, url)) return new Response("Bad request", { status: 403 });
   const f = await request.formData();
   if (s(f.get("csrf")) !== (await csrfFor(m._setupTok))) return Response.redirect(url.origin + "/setup/focus", 303);
-  const business = s(f.get("business")).trim().slice(0, 600);
-  const themes = s(f.get("themes")).split(/\n+/).map((x) => x.replace(/^[-•*\d.)\s]+/, "").trim()).filter(Boolean).slice(0, 12);
+  const found = await findStatus(env, m);
+  const byKey = new Map((found.accounts || []).map((a) => [a.platform + "|" + a.id, a]));
+  const picked = f.getAll("acct").map((k) => byKey.get(s(k))).filter(Boolean);
+  for (const line of s(f.get("extra")).split(/\n+/).map((x) => x.trim()).filter(Boolean).slice(0, 20)) { const a = accountFromUrl(line); if (a) picked.push(a); }
+  const themes = f.getAll("theme").map((x) => s(x).trim()).concat(s(f.get("more_themes")).split(/\n+/).map((x) => x.replace(/^[-•*\d.)\s]+/, "").trim())).filter(Boolean).slice(0, 12);
+  const business = s(f.get("business")).trim().slice(0, 600) || s(found.business);
+  if (themes.length < 2) return focusPage(env, url, m, "Keep or add at least 2 themes, so Chime In knows what to look for.");
   const home = {};
-  for (const p of ["skool", "facebook"]) { const ids = f.getAll("home_" + p).map((x) => s(x).trim()).filter(Boolean); if (ids.length) home[p] = ids.slice(0, 20); }
-  for (const p of ["instagram", "linkedin", "youtube", "substack"]) { const h = s(f.get("home_" + p)).trim().replace(/^https?:\/\/(www\.)?[^/]+\//, "").replace(/\/$/, ""); if (h) home[p] = [p === "instagram" && !h.startsWith("@") ? "@" + h : h]; }
-  const typed = { business, themes: themes.join("\n"), home };
-  if (!business) return focusPage(env, url, m, "Write a sentence or two about your business.", typed);
-  if (themes.length < 3) return focusPage(env, url, m, "Add at least 3 themes, one per line.", typed);
+  for (const a of picked) (home[a.platform] = home[a.platform] || []).includes(a.id) || home[a.platform].push(a.id);
   const { settings: cur } = await getSettings(env, m.id);
-  const next = { ...cur, home: { ...(cur.home || {}), ...home }, focus_done: true, setup: "complete" };
+  const own_pages = picked.filter((a) => a.platform === "web").map((a) => a.url);
+  const next = { ...cur, home: Object.fromEntries(Object.entries(home).filter(([p]) => p !== "web")), focus_done: true, setup: "complete", ...(own_pages.length ? { own_pages } : {}) };
   await env.DB.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(m.id, JSON.stringify(next), new Date().toISOString()).run();
   // SOT §1 Business and §2 Themes (replace those sections, keep the rest).
   const row = await env.DB.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='SOT'").bind(m.id).first();
   let sot = s(row && row.content) || "# SOT\n";
   const put = (n, title, text) => { const r = new RegExp("## §" + n + "[^\\n]*\\n[\\s\\S]*?(?=\\n## |$)"); const blockTxt = `## §${n} ${title}\n${text}\n`; sot = r.test(sot) ? sot.replace(r, blockTxt) : sot.trimEnd() + "\n\n" + blockTxt; };
-  put(1, "Business", business);
+  if (business) put(1, "Business", business);
   put(2, "Themes", themes.map((x) => "- " + x).join("\n"));
   if (row) await env.DB.prepare("UPDATE member_notes SET content=?, updated=? WHERE member_id=? AND file='SOT'").bind(sot, new Date().toISOString(), m.id).run();
   else await env.DB.prepare("INSERT INTO member_notes (member_id,file,content,updated) VALUES (?,?,?,?)").bind(m.id, "SOT", sot, new Date().toISOString()).run();

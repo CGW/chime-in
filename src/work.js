@@ -1,4 +1,5 @@
 import { sweepResult } from "./sweep.js";
+import { findResult } from "./findme.js";
 // Jobs for the extension (0.6.0): "fetch this page", "open this page and send its text", "post this approved
 // reply on Skool". The server decides what to read and reads the results; the extension only does the job.
 // Owner tool chimein_admin_work queues test jobs and shows what came back.
@@ -12,6 +13,7 @@ export const WORK_MIGRATIONS = [
   `CREATE TABLE IF NOT EXISTS sweep_runs (id TEXT PRIMARY KEY, member_id TEXT NOT NULL, started TEXT, finished TEXT, status TEXT DEFAULT 'running', total INTEGER DEFAULT 0, stats TEXT DEFAULT '{}')`,
   `CREATE INDEX IF NOT EXISTS sweep_runs_member ON sweep_runs(member_id, started)`,
   `ALTER TABLE sweep_runs ADD COLUMN kind TEXT DEFAULT 'rerun'`,
+  `CREATE TABLE IF NOT EXISTS member_find (member_id TEXT PRIMARY KEY, run TEXT, json TEXT DEFAULT '{}', updated TEXT)`,
 ];
 
 const s = (x) => (x == null ? "" : String(x));
@@ -36,10 +38,12 @@ export async function handleWork(env, request, m, b) {
       // A posting job: mark the item in today's list posted (or say why it wasn't).
       const row = await db.prepare("SELECT batch, job FROM ext_jobs WHERE id=? AND member_id=?").bind(s(r.id), m.id).first();
       // Sweep pages are read right here, so only a short trace is stored (they can be over 1 MB).
-      const keep = row && s(row.batch).startsWith("sweep:") ? JSON.stringify({ ...r, body: s(r.body).slice(0, 2000) }) : JSON.stringify(r).slice(0, 1_800_000);
+      const keep = row && /^(sweep|find):/.test(s(row.batch)) ? JSON.stringify({ ...r, body: s(r.body).slice(0, 2000) }) : JSON.stringify(r).slice(0, 1_800_000);
       await db.prepare("UPDATE ext_jobs SET status=?, result=?, done_at=? WHERE id=? AND member_id=?").bind(ok ? "done" : "failed", keep, now(), s(r.id), m.id).run();
       // A reading job of an app sweep: Chime In reads it, picks and drafts (src/sweep.js).
       if (row && s(row.batch).startsWith("sweep:")) { try { await sweepResult(env, m, row, r); } catch (e) { console.warn("sweep", e && e.message); } continue; }
+      // Setup's "find my accounts" (src/findme.js).
+      if (row && s(row.batch).startsWith("find:")) { try { await findResult(env, m, row, r); } catch (e) { console.warn("find", e && e.message); } continue; }
       const pm = row && /^post:(.+)$/.exec(s(row.batch));
       if (pm) await markItem(env, m.id, pm[1], ok && r.posted ? "posted" : "failed", ok && r.posted ? (r.already ? "was already there" : "") : s(r.error || "not posted").slice(0, 200)).catch(() => {});
     }

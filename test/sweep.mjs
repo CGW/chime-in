@@ -84,3 +84,27 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   ok("at the run time: the daily app run starts", a.length === 1, JSON.stringify(a));
   ok("only once that day", (await dailySweeps(env, new Date())).length === 0);
 }
+
+// Setup's automatic Targeting: Skool page + profile, Facebook "Groups you manage", LinkedIn /in/me.
+{
+  const { startFind, findStatus } = await import(SRC + "/findme.js");
+  await DB.prepare("CREATE TABLE IF NOT EXISTS member_find (member_id TEXT PRIMARY KEY, run TEXT, json TEXT DEFAULT '{}', updated TEXT)").run().catch(() => {});
+  await DB.prepare("UPDATE device_channels SET enabled=1 WHERE device_id='d1'").run();
+  await DB.prepare("INSERT OR REPLACE INTO device_channels (device_id,channel,enabled,state) VALUES ('d1','linkedin',1,'ready')").run();
+  const f = await startFind(env, { id: "m1" });
+  let jobs = (await handleWork(env, new Request("https://t.test/ext/work"), { id: "m1" }, {})).jobs.filter((j) => j.meta && ["skool_self", "fb_groups", "li_me"].includes(j.meta.step));
+  ok("find queues Skool, Facebook groups and LinkedIn reads", jobs.length === 3, jobs.map((j) => j.url).join(" "));
+  const nd = (pp) => `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: pp } })}</script>`;
+  for (const j of jobs) {
+    if (j.meta.step === "skool_self") await give(j.id, { ok: true, body: nd({ self: { id: "ME", name: "chris-1", allGroups: [{ id: "g1", name: "tech-mastery", metadata: { displayName: "Tech Mastery", owner: JSON.stringify({ id: "ME" }), totalMembers: 792, description: "Claude for entrepreneurs" } }, { id: "g2", name: "other", metadata: { displayName: "Other", owner: "X" } }] } }) });
+    if (j.meta.step === "fb_groups") await give(j.id, { ok: true, body: JSON.stringify({ text: "Groups you manage\nPatente Club\nGroups you've joined\nRandom Group", links: [["https://www.facebook.com/groups/patenteclub/", "Patente Club"], ["https://www.facebook.com/groups/random/", "Random Group"]] }) });
+    if (j.meta.step === "li_me") await give(j.id, { ok: true, body: JSON.stringify({ url: "https://www.linkedin.com/in/cgward/", text: "Christopher Ward. Founder of Skoolgrades. I teach solopreneurs Claude." }) });
+  }
+  jobs = (await handleWork(env, new Request("https://t.test/ext/work"), { id: "m1" }, {})).jobs.filter((j) => j.meta && j.meta.step === "skool_profile");
+  ok("then the Skool profile is read", jobs.length === 1 && /skool\.com\/@chris-1$/.test(jobs[0].url));
+  await give(jobs[0].id, { ok: true, body: nd({ self: { id: "ME", name: "chris-1" }, currentUser: { id: "ME", metadata: { bio: "Founder of Skoolgrades", linkYoutube: "https://www.youtube.com/@DreamTechBFF", linkInstagram: "" }, profileData: { groupsCreatedByUser: [{ id: "g3", name: "skoolgrades-5195", metadata: { displayName: "Skoolgrades", totalMembers: 109 } }] } } }) });
+  const st = await findStatus(env, { id: "m1" });
+  const ids = (st.accounts || []).map((a) => a.platform + ":" + a.id);
+  ok("found: owned Skool groups (not others), managed Facebook group, LinkedIn, YouTube from the Skool profile", ids.includes("skool:tech-mastery") && ids.includes("skool:skoolgrades-5195") && !ids.includes("skool:other") && ids.includes("facebook:patenteclub") && !ids.includes("facebook:random") && ids.includes("linkedin:in/cgward") && ids.includes("youtube:@DreamTechBFF"), ids.join(" "));
+  ok("done, with suggested themes", st.done === true && Array.isArray(st.themes), JSON.stringify({ done: st.done, themes: st.themes, err: st.themes_error }));
+}
