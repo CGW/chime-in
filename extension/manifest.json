@@ -11,7 +11,6 @@
     "cookies"
   ],
   "host_permissions": [
-    "https://chimein.dreamtechbff.com/*",
     "https://chime-in.christopher-ee2.workers.dev/*",
     "https://chime-in-beta.christopher-ee2.workers.dev/*"
   ],
@@ -32,13 +31,10 @@
   "content_scripts": [
     {
       "matches": [
-        "https://chimein.dreamtechbff.com/install*",
-        "https://chimein.dreamtechbff.com/account*",
         "https://chime-in.christopher-ee2.workers.dev/install*",
         "https://chime-in-beta.christopher-ee2.workers.dev/install*",
         "https://chime-in.christopher-ee2.workers.dev/account*",
         "https://chime-in-beta.christopher-ee2.workers.dev/account*",
-        "https://chimein.dreamtechbff.com/setup*",
         "https://chime-in.christopher-ee2.workers.dev/setup*",
         "https://chime-in-beta.christopher-ee2.workers.dev/setup*"
       ],
@@ -74,7 +70,6 @@
         "icons/*"
       ],
       "matches": [
-        "https://chimein.dreamtechbff.com/*",
         "https://chime-in.christopher-ee2.workers.dev/*",
         "https://chime-in-beta.christopher-ee2.workers.dev/*"
       ]
