@@ -11,7 +11,7 @@ const SKOOL_BATCH = 5;
 export function buildJobs(p) {
   const jobs = [];
   const add = (j) => jobs.push({ n: jobs.length + 1, status: "pending", ...j });
-  add({ kind: "prep", title: "Get ready: recheck, notes, Chrome, approved items" });
+  add({ kind: "prep", title: "Get ready: recheck, notes, Chrome" });
   for (const h of p.home || []) add({ kind: "home", platform: h.platform, id: h.id, title: `Home: ${lab(h.platform)} ${h.name || h.id}`, target: h });
   add({ kind: "replies", title: "Replies to you elsewhere (notifications and your recent outside comments)" });
   for (const d of p.dms || []) if (d !== "youtube") add({ kind: "dms", platform: d, title: `DMs on ${lab(d)}` });
@@ -54,7 +54,7 @@ export function jobInstructions(job, daily, p) {
   if (k === "prep") {
     t.push("Call `chimein_extension` recheck (no groups). Read `chimein_notes` SOT, Drafts and History (don't print them). Don't call `chimein_today` plan: these jobs are today's plan.");
     t.push(L("Load Claude in Chrome"));
-    t.push("Drafts items with status `approved`: post them now, one at a time (Part 5 posting rules), unless older than 7 days or not allowed today (mark `expired` with the reason).");
+    t.push("Don't post anything in this run, not even items marked `approved`: posting only happens when they click Approve in the Chime In app.");
     if ((p.wrong_account || []).length) t.push("Before your recheck, the extension saw a wrong account (if the recheck now shows the home account, ignore this): " + p.wrong_account.map((w) => `${lab(w.platform)} is signed in as ${w.signed_in_as}, not ${w.expected}`).join("; ") + ". " + L("**Wrong account (the plan's `wrong_account`).**"));
     if ((p.skip || []).length) t.push("Signed out today (no jobs for them; say so at the top of the list): " + p.skip.map(lab).join(", ") + ".");
     t.push("If SOT §4 Voice is empty: " + L("- **Voice (when SOT §4 is empty)").replace(/^- /, ""));

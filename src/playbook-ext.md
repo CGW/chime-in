@@ -150,8 +150,8 @@ First call `chimein_extension` recheck (no groups) so sign-ins and accounts are 
 If the plan lists `skip` channels: skip them and say so at the top of the list ("Facebook skipped: you were signed out. Sign in to Facebook in Chrome, then say **Chime In, go**.").
 Load Claude in Chrome (one ToolSearch call: tabs_context_mcp, tabs_create_mcp, navigate, computer, find, get_page_text, read_page, javascript_tool, browser_batch, tabs_close_mcp, list_connected_browsers, select_browser). Open your own tab; close it at the end. If Chrome isn't reachable: list_connected_browsers, wait a minute, try once more; then send one message (and a push) "Chime In couldn't run: Chrome wasn't reachable at <time>", the checklist (Part 8A), and "Fix it, then reply **retry** here and I'll run today's list." Append a §8 line and stop.
 
-### 1. Post what's already approved
-Drafts items with status `approved`: post them first (Part 5), unless older than 7 days or today breaks the community's rules (mark `expired` with the reason).
+### 1. Never post during a run
+Daily runs read and draft only; they never post, like or send anything, even items marked `approved`. Posting happens only when the member clicks Approve on Today's List in the Chime In app (Skool replies go out from their browser right then; for other sites the app copies the reply and opens the post for them). Leave `approved` items as they are.
 
 ### 2. Rule refresh
 The plan already includes known rules for today's communities. Call `chimein_get_rules` only for ones marked `rules: unknown`, and re-read on the page any with `rules_changed_recently`, new events, a different shared rule than SOT §6, `last_checked` over 7 days, or where you're about to promote. Update SOT §6; `chimein_report_rules` (unless sharing is off).

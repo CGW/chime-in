@@ -133,8 +133,8 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   const job = await DB.prepare("SELECT id, batch, job FROM ext_jobs WHERE member_id='m1' AND batch='post:1'").first();
   const jj = job && JSON.parse(job.job);
   ok("posting job: skool_comment on the clean post link with the approved text", jj && jj.kind === "skool_comment" && jj.url === "https://www.skool.com/clubclaude/some-post" && jj.text === "Hi Ana, try the Projects tab first." && jj.approved_item === "1", job && job.job);
-  d = await it({ n: 2, do: "approve", force: true }); ok("approve a new promo post → waits for the daily run", d.ok && !d.posting, JSON.stringify(d));
-  d = await it({ n: 3, do: "approve", force: true }); ok("approve on Instagram → waits for the daily run", d.ok && !d.posting);
+  d = await it({ n: 2, do: "approve", force: true }); ok("approve a new promo post → not posted for you", d.ok && !d.posting, JSON.stringify(d));
+  d = await it({ n: 3, do: "approve", force: true }); ok("approve on Instagram → copies the reply and opens the post (no later posting)", d.ok && !d.posting && d.copy && d.copy.text === "Nice one" && /instagram/.test(d.copy.link), JSON.stringify(d));
   d = await it({ n: 1, do: "status" }); ok("status while waiting for the extension", d.ok && !d.done && /Waiting for the Chime In extension/.test(d.message), JSON.stringify(d));
   const { handleWork } = await import(SRC + "/work.js");
   const got = await handleWork(env, new Request(O + "/ext/work"), { id: "m1" }, {});
