@@ -4,7 +4,7 @@
 // and a change made in chat shows up here. Signed in with the same browser sign-in as /setup.
 
 import { ICON_LINKS } from "./icon.js";
-import { getSettings, cleanSettings, extStatus, linkFor } from "./beta.js";
+import { getSettings, cleanSettings, extStatus, linkFor, PLAN_ITEMS, maxItemsFor } from "./beta.js";
 import { communityKey } from "./v4.js";
 import { makeInstallLink } from "./ext.js";
 
@@ -31,7 +31,7 @@ export function stateLine(c) {
   return { text: st + (r.account ? " (" + r.account + ")" : "") + (st === "Signed out" ? ": sign in on the site, then Recheck" : ""), cls: "warn" };
 }
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-export const PLANS = { "Pro": { groups_per_run: 5, threads_per_group: 1, max_items: 15 }, "Max 5x": { groups_per_run: 10, threads_per_group: 2, max_items: 30 }, "Max 20x": { groups_per_run: 18, threads_per_group: 3, max_items: 60 }, "Team": { groups_per_run: 5, threads_per_group: 1, max_items: 15 }, "Enterprise": { groups_per_run: 5, threads_per_group: 1, max_items: 15 }, "Free": { groups_per_run: 2, threads_per_group: 1, max_items: 5 } };
+export const PLANS = { "Pro": { groups_per_run: 5, threads_per_group: 1, max_items: PLAN_ITEMS["Pro"] }, "Max 5x": { groups_per_run: 10, threads_per_group: 2, max_items: PLAN_ITEMS["Max 5x"] }, "Max 20x": { groups_per_run: 18, threads_per_group: 3, max_items: PLAN_ITEMS["Max 20x"] }, "Team": { groups_per_run: 5, threads_per_group: 1, max_items: PLAN_ITEMS["Team"] }, "Enterprise": { groups_per_run: 5, threads_per_group: 1, max_items: PLAN_ITEMS["Enterprise"] }, "Free": { groups_per_run: 2, threads_per_group: 1, max_items: PLAN_ITEMS["Free"] } };
 const DRAFTING = { "draft": "Draft every reply for me", "draft-own-note-first-elsewhere": "Draft in my own communities, note-first elsewhere", "note-first": "Note-first everywhere (I write, Chime In tidies)" };
 const DISCOVERY = { "weekly": "Weekly", "daily": "Up to 3 a day", "off": "Off" };
 export const csrfFor = async (tok) => (await sha256hex("account:" + tok)).slice(0, 32);
@@ -64,7 +64,7 @@ async function accountSave(request, env, url, m) {
   if (Array.isArray(b.run_days)) inp.run_days = DAYS.filter((d) => b.run_days.includes(d));
   if (b.run_time !== undefined) { if (/^([01]\d|2[0-3]):[0-5]\d$/.test(s(b.run_time))) inp.run_time = s(b.run_time); else errors.push("Run time must look like 05:30."); }
   if (b.timezone !== undefined) { try { new Intl.DateTimeFormat("en-US", { timeZone: s(b.timezone) }); inp.timezone = s(b.timezone); } catch { errors.push("Unknown time zone: " + s(b.timezone).slice(0, 40)); } }
-  if (b.max_items !== undefined) { const n = Math.round(Number(b.max_items)); if (n >= 1 && n <= 100) inp.max_items = n; else errors.push("Items a day must be between 1 and 100."); }
+  if (b.max_items !== undefined) { const n = Math.round(Number(b.max_items)); if (n >= 1 && n <= 200) inp.max_items = n; else errors.push("Items a day must be between 1 and 200."); }
   if (b.push !== undefined) inp.push = !!b.push;
   if (b.drafting !== undefined && DRAFTING[b.drafting]) inp.drafting = b.drafting;
   if (b.discovery !== undefined && DISCOVERY[b.discovery]) inp.discovery = b.discovery;
@@ -176,7 +176,7 @@ ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser |
 <label>Claude plan<select data-k="plan">${Object.keys(PLANS).map((p) => `<option${(st.plan || "Pro") === p || (s(st.plan).toLowerCase().replace(/\s/g, "") === p.toLowerCase().replace(/\s/g, "")) ? " selected" : ""}>${p}</option>`).join("")}</select></label>
 <label>Start time<input type="time" data-k="run_time" value="${esc(st.run_time || "05:30")}"></label>
 <label>Time zone<input type="text" data-k="timezone" value="${esc(st.timezone || "Europe/Rome")}"></label>
-<label>Items in the daily list (at most)<input type="number" min="1" max="100" data-k="max_items" value="${esc(st.max_items || 15)}"></label>
+<label>Items in the daily list (at most)<input type="number" min="1" max="200" data-k="max_items" value="${esc(maxItemsFor(st))}"></label>
 </div>
 <div class="days">${DAYS.map((d) => `<label class="chip"><input type="checkbox" data-k="run_days" value="${d}"${!Array.isArray(st.run_days) || !st.run_days.length || st.run_days.map((x) => s(x).slice(0, 3).toLowerCase()).includes(d.toLowerCase()) ? " checked" : ""}> ${d}</label>`).join("")}</div>
 <label class="sw"><input type="checkbox" data-k="push"${st.push !== false ? " checked" : ""}> Send me a notification when the list is ready</label>

@@ -21,6 +21,19 @@ export const BETA_MIGRATIONS = [
 
 export const isBeta = (env) => env && env.BETA === "1";
 
+// How big the daily list can be, per Claude plan (likes batch not counted). Per channel the list is also held to
+// that channel's cap. Raised 7 Dec (S738): 15/30/60 was too small for a full day across six channels.
+export const PLAN_ITEMS = { "Pro": 40, "Max 5x": 80, "Max 20x": 120, "Team": 40, "Enterprise": 40, "Free": 10 };
+const OLD_PLAN_ITEMS = [5, 15, 30, 60];
+export const SKOOL_PER_RUN = 25;
+const planKey = (x) => Object.keys(PLAN_ITEMS).find((k) => k.toLowerCase().replace(/\s/g, "") === String(x || "").toLowerCase().replace(/\s/g, "")) || "Pro";
+// A saved number that is just an old plan default moves up to the new default; a number they chose stays.
+export function maxItemsFor(st) {
+  const def = PLAN_ITEMS[planKey(st.plan)];
+  const n = Number(st.max_items);
+  return !n || OLD_PLAN_ITEMS.includes(n) ? def : n;
+}
+
 // Who may use the beta: owners plus BETA_EMAILS (comma list).
 export function betaAllowed(env, m) {
   if (!m) return false;
@@ -698,8 +711,9 @@ async function todayPlan(env, m, a) {
   for (let i = 0; order.length < pool.length; i++) for (const l of lists) if (l[i]) order.push(l[i]);
   const per = Math.max(1, Number(st.groups_per_run) || 5);
   // Skool is read from its own data feed (cheap, no clicking), so it gets its own, larger share instead of
-  // being squeezed into the same few slots as Facebook, Instagram and LinkedIn.
-  const skoolPer = Math.max(0, st.skool_per_run === 0 ? 0 : Number(st.skool_per_run) || 60);
+  // being squeezed into the same few slots as Facebook, Instagram and LinkedIn. 25 a run, rotated (oldest first):
+  // reading all of them in one run used up the run before DMs, feeds and the other channels (7 Dec).
+  const skoolPer = Math.max(0, st.skool_per_run === 0 ? 0 : Number(st.skool_per_run) || SKOOL_PER_RUN);
   const promoFirst = (x, y) => Number(y.promo_today) - Number(x.promo_today);
   const skoolAll = order.filter((x) => x.platform === "skool").map(withRules);
   const skoolPicked = skoolAll.slice().sort(promoFirst).slice(0, skoolPer);
@@ -748,6 +762,7 @@ async function todayPlan(env, m, a) {
   } catch (e) { /* plan memory is best effort */ }
 
   const otherPool = otherAll.length;
+  const findAll = active.filter((p) => !((st.watch || {})[p] || []).length);
   return {
     ready: true,
     date: today, day, timezone: tz,
@@ -760,12 +775,17 @@ async function todayPlan(env, m, a) {
     promo_today: check_today.filter((g) => g.promo_today).map((g) => ({ platform: g.platform, id: g.id, name: g.name })),
     check_today,
     new_groups,
-    // Channels with nothing watched yet (always every channel on the first run): find places there first (Part 3, E1).
-    find_places: active.filter((p) => !((st.watch || {})[p] || []).length),
+    // Channels with nothing watched yet: find places for ONE of them per run, after everything else (Part 3, E1).
+    find_places: findAll.slice(0, 1),
+    find_places_later: findAll.slice(1),
+    // The order of today's work: cheap, high-value parts first, outside groups with what's left.
+    order: ["A home spaces (every platform)", "A2 replies to you elsewhere", "B DMs", "C2 feeds", "C outside groups (check_today)", "D promos (promo_today)", "E0 newly joined", "E1 find places (find_places)", "E discovery"],
     rotation: { skool: skoolPicked.length + " of " + skoolAll.length + " watched Skool groups this run", others_per_run: per, other_groups_watched: otherPool, other_groups_all_covered_within_days: Math.max(1, Math.ceil(otherPool / per)) },
     threads_per_group: Number(st.threads_per_group) || 1,
-    max_items: Number(st.max_items) || 15,
+    // Overall list size (likes batch not counted) and, per channel, at most that channel's daily cap.
+    max_items: maxItemsFor(st),
     caps: { skool: 15, facebook: 10, linkedin: 8, instagram: 8, youtube: 8, substack: 8, ...(st.caps || {}) },
+    caps_note: "caps = the most items per channel in today's list and the most posted per channel per day; max_items = the whole list (likes batch not counted).",
     drafting: st.drafting || "draft",
     discovery: st.discovery || "off",
     promotion: st.promotion || "",

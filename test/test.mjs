@@ -30,7 +30,7 @@ const m = { id: "mem1", key: "k1", email: "c@example.com", access: "owner", acti
 await DB.prepare("INSERT INTO members (id,key,email,access,active,created) VALUES (?,?,?,?,1,?)").bind(m.id, m.key, m.email, m.access, new Date().toISOString()).run();
 const skool = "skoolers ai-seo-with-julian-goldie-1553 chase-ai-community cliefnotes launchfree mastermind-success-club digital-products-academy-3815 ai-driven-business-summit make-money skool-scale-camp cc-strategic-ai trainer leads-4-services-3548 magneticmemberships empowered-ai-collective leads skool-boss-academy-6504 kings lounge classifieds skoolsummitstage admins email-marketing-skool virtual-event-growth-co-5088 communityaccelerator learn-ai-6341 communityhub the-skoolyard-8137 skool-100 build-a-skool-university-3460 the-empire-room-4163 skooligans the-visionary-vibe-8324 adaptlab thepromolounge summit-backstage-mastermind clubclaude bizdom-bots-academy-8093 the-vibe-marketing-lab the-burnout-proof-community-3555 skoollaunchlab community-profits-5030 summiters mete grow-my-skool-6938 skool-homeroom-6736 skool-nexus-7848 marketing-momentum-collective-7380 skool-made-simple-6151 engage the-aligned-business-academy-3659 compasscoaching".split(" ");
 const settings = {
-  channels: ["skool", "facebook", "instagram", "linkedin"], plan: "max5x", groups_per_run: 10, threads_per_group: 2, max_items: 30, setup: "complete",
+  channels: ["skool", "facebook", "instagram", "linkedin"], plan: "max5x", groups_per_run: 10, threads_per_group: 2, max_items: 30, setup: "complete", skool_per_run: 60,
   home: { instagram: ["@dreamtechbff"], linkedin: ["in/cgward"], skool: ["tech-mastery-for-entrepreneurs", "skoolgrades-5195"] },
   watch: { facebook: ["claudeaicommunity", "1499731707484113", "extraordinarycoaches", "beaconfidententrepreneur", "coursecreatorincubator", "2122446471370185", "1178048806362845", "burnouttoallout", "140933585952905"],
     instagram: ["@claudeai", "@skool", "#claudeai", "#aiforbusiness", "#womeninbusiness", "#skoolcommunity", "#onlinecoach"],
@@ -123,6 +123,30 @@ const plan2 = await callBeta(env, origin, m, "chimein_today", { action: "plan" }
 const ot2 = plan2.check_today.filter((g) => g.platform !== "skool");
 ok("next plan moves on to groups not yet read", ot2.filter((g) => g.last_checked_by_you === null).length >= 9, ot2.filter((g) => g.last_checked_by_you === null).length + " never-read of 10");
 ok("Skool groups carry their last-read time", plan2.check_today.filter((g) => g.platform === "skool").every((g) => g.last_checked_by_you));
+
+// 7b. S738: without an explicit skool_per_run the plan reads 25 Skool groups a run and rotates; order and limits.
+ok("order: home, replies elsewhere, DMs and feeds before outside groups", plan.order[0].startsWith("A home") && plan.order.indexOf("C2 feeds") < plan.order.findIndex((x) => x.startsWith("C outside")));
+ok("places are found for one channel a run", plan.find_places.length <= 1 && Array.isArray(plan.find_places_later));
+ok("old plan default (30 on Max 5x) moves up to 80", plan.max_items === 80, String(plan.max_items));
+{
+  const cur = JSON.parse((await DB.prepare("SELECT json FROM member_settings WHERE member_id=?").bind(m.id).first()).json);
+  const st25 = { ...cur }; delete st25.skool_per_run;
+  await DB.prepare("UPDATE member_settings SET json=? WHERE member_id=?").bind(JSON.stringify(st25), m.id).run();
+  await DB.prepare("DELETE FROM member_sweeps WHERE member_id=?").bind(m.id).run();
+  const a = await callBeta(env, origin, m, "chimein_today", { action: "plan" });
+  const skA = a.check_today.filter((g) => g.platform === "skool");
+  ok("25 Skool groups a run by default", skA.length === 25, skA.length + "");
+  await callBeta(env, origin, m, "chimein_today", { action: "done", checked: skA.map((g) => ({ platform: "skool", id: g.id })) });
+  const b = await callBeta(env, origin, m, "chimein_today", { action: "plan" });
+  const seenA = new Set(skA.filter((g) => !g.promo_today).map((g) => g.id));
+  const again = b.check_today.filter((g) => g.platform === "skool" && !g.promo_today && seenA.has(g.id)).length;
+  ok("next run rotates to Skool groups not read yet", again === 0, again + " re-read");
+  const own = { ...st25, max_items: 45 };
+  await DB.prepare("UPDATE member_settings SET json=? WHERE member_id=?").bind(JSON.stringify(own), m.id).run();
+  const c = await callBeta(env, origin, m, "chimein_today", { action: "plan" });
+  ok("a list size they chose themselves is kept", c.max_items === 45, String(c.max_items));
+  await DB.prepare("UPDATE member_settings SET json=? WHERE member_id=?").bind(JSON.stringify(cur), m.id).run();
+}
 
 // 8. Newly joined groups.
 await ins("skool", "brand-new-group", "Brand New Group", "https://www.skool.com/brand-new-group");

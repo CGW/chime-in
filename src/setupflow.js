@@ -15,7 +15,7 @@ const rand = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) =>
 // tied to this computer and can use Chrome (a task created in a browser chat runs in the cloud without Chrome).
 const START_SETUP = "claude://claude.ai/new?q=" + encodeURIComponent("Start Chime In");
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const PLAN_NOTE = { "Pro": "up to 15 replies a day", "Max 5x": "up to 30 a day", "Max 20x": "up to 60 a day", "Team": "as Pro", "Enterprise": "as Pro", "Free": "run by hand only" };
+const PLAN_NOTE = { "Pro": "up to 40 items a day", "Max 5x": "up to 80 a day", "Max 20x": "up to 120 a day", "Team": "as Pro", "Enterprise": "as Pro", "Free": "run by hand only" };
 
 const steps = (on) => `<div class="steps">${["Sign in", "Install", "Channels", "Daily run", "Add to Claude", "Start Chime In"].map((t, i) => i + 1 < on ? `<span class="done">✓ ${i + 1}. ${t}</span>` : i + 1 === on ? `<span class="on">${i + 1}. ${t}</span>` : `<span>${i + 1}. ${t}</span>`).join("")}</div>`;
 
