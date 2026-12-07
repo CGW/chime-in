@@ -71,9 +71,6 @@
         "allow.js",
         "welcome.html",
         "welcome.js",
-        "channels.js",
-        "config.js",
-        "ui.css",
         "icons/*"
       ],
       "matches": [
