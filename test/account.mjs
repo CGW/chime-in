@@ -208,3 +208,25 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   ok("past items say 24 / 48 hours ago and have a Past content filter", /24 hours ago/.test(pg) && /48 hours ago/.test(pg) && /data-f="past"[^>]*>Past content <span>2<\/span>/.test(pg));
   ok("each card carries its day key", new RegExp('data-k="' + day(1) + '#1"').test(pg));
 }
+
+// Empty list: no Clear and re-run; the next run time and "Start today's run now" (once per calendar day).
+{
+  await DB.prepare("UPDATE members SET access='admin_pass' WHERE id='m1'").run();
+  await DB.prepare("DELETE FROM member_notes WHERE member_id='m1' AND file='Drafts'").run();
+  await DB.prepare("UPDATE sweep_runs SET status='done' WHERE member_id='m1'").run();
+  await DB.prepare("DELETE FROM sweep_runs WHERE member_id='m1' AND kind='daily'").run();
+  const tok3 = "ws_" + "c".repeat(32);
+  await DB.prepare("INSERT INTO web_sessions (hash,member_id,kind,expires,created) VALUES (?,?,?,?,?)").bind(await sha(tok3), "m1", "setup", Date.now() + 1e9, new Date().toISOString()).run();
+  const c3 = { cookie: "ci_setup=" + tok3 };
+  const pg = await (await worker.fetch(new Request(O + "/account", { headers: c3 }), env)).text();
+  ok("empty list hides Clear and re-run", !/id="rerun"/.test(pg));
+  ok("empty list says when the next run is and offers to start today's run", /Your next run is scheduled for \d+:\d\d (AM|PM)/.test(pg) && /id="start-now"[^>]*>Start today's run now/.test(pg) && /once per calendar day/.test(pg));
+  const cs = (pg.match(/data-csrf="([a-f0-9]+)"/) || [])[1];
+  const go = () => worker.fetch(new Request(O + "/account/rerun", { method: "POST", headers: { ...c3, origin: O, "content-type": "application/json", "x-ci-csrf": cs }, body: JSON.stringify({ start: true }) }), env).then((x) => x.json());
+  let d = await go(); ok("Start today's run now starts the daily app run", d.started === true && /^r_/.test(d.run), JSON.stringify(d));
+  await DB.prepare("UPDATE sweep_runs SET status='done' WHERE id=?").bind(d.run).run();
+  d = await go(); ok("only once per calendar day", d.error === "limit", JSON.stringify(d));
+  const pg2 = await (await worker.fetch(new Request(O + "/account", { headers: c3 }), env)).text();
+  ok("after today's run the button is gone", /Today's run is done/.test(pg2) && !/id="start-now"/.test(pg2));
+  await DB.prepare("UPDATE members SET access='owner' WHERE id='m1'").run();
+}

@@ -4,7 +4,7 @@
 // and a change made in chat shows up here. Signed in with the same browser sign-in as /setup.
 
 import { ICON_LINKS } from "./icon.js";
-import { getSettings, cleanSettings, extStatus, linkFor, PLAN_ITEMS, maxItemsFor } from "./beta.js";
+import { getSettings, cleanSettings, extStatus, linkFor, PLAN_ITEMS, maxItemsFor, nextRunText } from "./beta.js";
 import { communityKey } from "./v4.js";
 import { makeInstallLink } from "./ext.js";
 import { call as askClaude, judge, WARN_AT } from "./compare.js";
@@ -200,7 +200,7 @@ async function accountPage(env, url, m) {
 <div class="app"><nav class="side" id="side"><div class="brand sbrand">${LOGO}<span>Chime In</span></div>
 <a href="#list" data-go="list" class="on">Today's List</a><a href="#channels" data-go="channels">Channels</a><a href="#settings" data-go="settings">Settings</a><a href="#targets" data-go="targets">Targets</a><div class="sfoot"><span class="who">Signed in as <b>${esc(m.email)}</b></span><button type="button" class="logout" id="logout">Log out</button></div></nav>
 <main id="acct" data-csrf="${esc(csrf)}" data-email="${esc(m.email)}" data-run="${esc((await runStatus(env, m)).status)}">
-<div class="page" data-page="list">${listPage(drafts, st.timezone, homeKeys(st, groups), m.access === "owner" ? { today: false, left: 99 } : await rerunUse(env, m, st.timezone))}</div>
+<div class="page" data-page="list">${listPage(drafts, st.timezone, homeKeys(st, groups), { ...(m.access === "owner" ? { today: false, left: 99 } : await rerunUse(env, m, st.timezone)), next: nextRunText(st), dailyToday: m.access !== "owner" && await dailyRanToday(env, m, st.timezone), running: (await runStatus(env, m)).status === "running" })}</div>
 <div class="page" data-page="channels" hidden>
 <section class="lead"><div class="eye">Your account</div><h1>Channels</h1>
 <p class="big">The sites Chime In works on, as the Chime In extension sees them in this browser.</p>
@@ -334,6 +334,15 @@ async function rerunUse(env, m, tz) {
 }
 async function rerunAction(env, m, b) {
   const { settings: st } = await getSettings(env, m.id);
+  // "Start today's run now" (empty list): today's daily run, early. Once per calendar day; nothing is cleared.
+  if (b.start) {
+    if (m.access !== "owner" && await dailyRanToday(env, m, st.timezone)) return { error: "limit", message: "Today's run already happened. Your next run is " + nextRunText(st) + "." };
+    if ((await runStatus(env, m)).status === "running") return { error: "running", message: "A run is already going." };
+    const plan = await todayPlan(env, m, { action: "plan" });
+    if (!plan || plan.ready === false) return { error: "not_ready", message: "Today's run couldn't start: " + s((plan && (plan.message || plan.error)) || "your setup isn't finished") + "." };
+    const run = await startSweep(env, m, plan, st, "daily");
+    return { ok: true, started: true, run: run.id, message: `Today's run has started: your Chime In extension is reading ${run.jobs} places. Keep Chrome open; cards appear here as they're ready (about 10 to 20 minutes).` };
+  }
   const u = await rerunUse(env, m, st.timezone);
   // Dreamtech owners test runs all day: no limits for them.
   if (m.access === "owner") { u.today = false; u.left = Math.max(u.left, 99); }
@@ -352,6 +361,14 @@ async function rerunAction(env, m, b) {
   if (!plan || plan.ready === false) return { ok: true, cleared: true, left: u.left - 1, message: "Cleared, but the new run couldn't start: " + s((plan && (plan.message || plan.error)) || "your setup isn't finished") + "." };
   const run = await startSweep(env, m, plan, st);
   return { ok: true, cleared: true, run: run.id, left: u.left - 1, message: `Cleared. Your new run has started: your Chime In extension is reading ${run.jobs} places now. Keep Chrome open; new cards appear here as they're ready (about 5 to 15 minutes).` };
+}
+
+// Has today's daily run already happened in the app (scheduled, or started early with "Start today's run now")?
+async function dailyRanToday(env, m, tz) {
+  const r = await env.DB.prepare("SELECT started FROM sweep_runs WHERE member_id=? AND kind='daily' ORDER BY started DESC LIMIT 1").bind(m.id).first().catch(() => null);
+  if (!r) return false;
+  const d = (x) => { try { return new Date(x).toLocaleDateString("en-CA", { timeZone: tz || "Europe/Rome" }); } catch { return s(x).slice(0, 10); } };
+  return d(r.started) === d(Date.now());
 }
 
 // The latest app run: how far it is (for the live line on Today's List).
@@ -487,8 +504,12 @@ ${it.context ? `<p class="ctx"><b>Context:</b> ${esc(it.context)}</p>` : ""}
 ${/like/i.test(it.kind + " " + it.where + " " + it.title) && !/likes? only/i.test(it.status) && !it.draft ? (it.original ? "" : `<p class="ctx">${esc(it.title || it.where)}</p>`) : `<div class="lbl">Draft</div><textarea class="draft" aria-label="Draft ${i + 1}" placeholder="No draft yet: write yours here">${esc(it.draft)}</textarea>`}
 <div class="ifoot">${it.risk ? `<span class="risk ${lvl(it.risk)}">${esc(it.risk)}</span>` : "<span></span>"}<div class="acts"><button type="button" class="btn3 rm" data-do="skip">Skip</button><button type="button" class="btn3 addc" data-do="approve">Approve</button></div></div>
 <p class="meta" data-f="msg" role="status"></p></div>`).join("");
-  return `<section class="lead"><div class="rerun"><button type="button" class="btn3 rerunb" id="rerun"${rr.today || rr.left <= 0 ? ` disabled title="${rr.today ? "Already re-run today. Next one tomorrow." : "No re-runs left this month."}"` : ""}>Clear and re-run</button><span class="m" id="rerun-msg" role="status"></span></div>
-<dialog id="rerun-dlg" class="dlg"><h2>Clear and re-run?</h2><p>This clears today's list and starts a fresh run now. Your Chime In extension reads your channels in Chrome, and new cards appear here as they're ready.</p><p class="m">You can do this once a day. <b>${rr.left}</b> left this month.</p><div class="dbtns"><button type="button" class="btn3 rm" id="rerun-no">Cancel</button><button type="button" class="btn3 addc" id="rerun-yes">Yes, clear and re-run</button></div></dialog><div class="eye">Today ${esc(today)}</div><h1>Today's List</h1><p class="big">${items.length ? (items.length - count("past")) + " new today" + (count("past") ? ", " + count("past") + " still open from the last 48 hours" : "") + ". Edit, approve or skip each one. Nothing is ever posted without your Approve: a Skool reply goes out right away from your browser; for other sites, Approve copies your reply and gives you a link to the post to paste it." : "Nothing waiting right now. Your next list arrives after your next daily run."}</p>
+  const rerunBtn = items.length && !rr.running ? `<div class="rerun"><button type="button" class="btn3 rerunb" id="rerun"${rr.today || rr.left <= 0 ? ` disabled title="${rr.today ? "Already re-run today. Next one tomorrow." : "No re-runs left this month."}"` : ""}>Clear and re-run</button><span class="m" id="rerun-msg" role="status"></span></div>` : `<span id="rerun-msg" role="status" hidden></span>`;
+  // Empty list: say when the next run is, and offer to start today's run now (once per calendar day).
+  const empty = rr.running ? `<p class="big" id="run-live">Your run is going: your Chime In extension is reading your channels. New cards appear here as they're ready.</p>`
+    : `<p class="big">Nothing waiting right now. ${rr.dailyToday ? "Today's run is done." : ""} Your next run is scheduled for ${esc(rr.next || "your run time")}.</p>${rr.dailyToday ? "" : `<p><button type="button" class="btn3 rerunb" id="start-now">Start today's run now</button></p><p class="m">You can use this once per calendar day to start today's run right away instead of waiting.</p>`}<p class="m" id="start-msg" role="status"></p>`;
+  return `<section class="lead">${rerunBtn}
+<dialog id="rerun-dlg" class="dlg"><h2>Clear and re-run?</h2><p>This clears today's list and starts a fresh run now. Your Chime In extension reads your channels in Chrome, and new cards appear here as they're ready.</p><p class="m">You can do this once a day. <b>${rr.left}</b> left this month.</p><div class="dbtns"><button type="button" class="btn3 rm" id="rerun-no">Cancel</button><button type="button" class="btn3 addc" id="rerun-yes">Yes, clear and re-run</button></div></dialog><div class="eye">Today ${esc(today)}</div><h1>Today's List</h1>${items.length ? '<p class="big">' : ""}${items.length ? (items.length - count("past")) + " new today" + (count("past") ? ", " + count("past") + " still open from the last 48 hours" : "") + ". Edit, approve or skip each one. Nothing is ever posted without your Approve: a Skool reply goes out right away from your browser; for other sites, Approve copies your reply and gives you a link to the post to paste it."  : ""}${items.length ? "</p>" : empty}
 </section>
 <div class="lcols"><div class="lmain">${filters}${cards}</div>
 <aside class="chat" id="chat"><div class="chead"><h2>Ask Chime In</h2><button type="button" class="cclose" id="chat-close" aria-label="Close chat">×</button></div><p class="m">Ask about today's list, your settings or your notes. For example: "why is item 3 on the list?", "make item 5 warmer", "which groups did you read today?"</p><div class="log" id="chat-log"></div><div class="cin"><textarea id="chat-q" rows="5" placeholder="Type a question… (Enter sends, Shift+Enter for a new line)" aria-label="Ask Chime In"></textarea><div class="cbtns"><button type="button" class="clr" id="chat-clear">Clear chat</button><button type="button" class="btn2" id="chat-go">Send</button></div></div></aside></div>
@@ -656,8 +677,11 @@ document.getElementById('rerun-no').addEventListener('click',function(){dlg.clos
 document.getElementById('rerun-yes').addEventListener('click',function(){var y=this;y.disabled=true;y.textContent='Clearing…';
 fetch('/account/rerun',{method:'POST',headers:{'content-type':'application/json','x-ci-csrf':root.dataset.csrf},body:JSON.stringify({confirm:true})}).then(function(r){return r.json()}).then(function(d){dlg.close();y.disabled=false;y.textContent='Yes, clear and re-run';
 msg.textContent=d.message||d.error||'';if(d.cleared){b.disabled=true;[].slice.call(document.querySelectorAll('.lmain .item')).forEach(function(c){c.remove()});try{window.dispatchEvent(new Event('chimein-work'));}catch(e){}watchRun();}}).catch(function(){dlg.close();y.disabled=false;y.textContent='Yes, clear and re-run';msg.textContent='Something went wrong. Try again.';});});})();
+// Empty list: "Start today's run now".
+(function(){var b=document.getElementById('start-now'),msg=document.getElementById('start-msg');if(!b)return;
+b.addEventListener('click',function(){b.disabled=true;b.textContent='Starting…';fetch('/account/rerun',{method:'POST',headers:{'content-type':'application/json','x-ci-csrf':document.getElementById('acct').dataset.csrf},body:JSON.stringify({start:true})}).then(function(r){return r.json()}).then(function(d){msg.textContent=d.message||d.error||'';if(d.started){b.hidden=true;try{window.dispatchEvent(new Event('chimein-work'));}catch(e){}watchRun();}else{b.disabled=false;b.textContent='Start today\u2019s run now';}}).catch(function(){b.disabled=false;b.textContent='Start today\u2019s run now';msg.textContent='Something went wrong. Try again.';});});})();
 // While an app run is going, check every 20 seconds and reload when new cards are ready.
-function watchRun(){var last=null,k=0;(function tick(){fetch('/account/run',{headers:{'x-ci-csrf':document.getElementById('acct').dataset.csrf}}).then(function(r){return r.json()}).then(function(d){var m=document.getElementById('rerun-msg');if(d.status==='running'&&m)m.textContent='Reading your channels… '+d.done+' of '+d.total+' places done, '+d.items+' new cards so far.';
+function watchRun(){var last=null,k=0;(function tick(){fetch('/account/run',{headers:{'x-ci-csrf':document.getElementById('acct').dataset.csrf}}).then(function(r){return r.json()}).then(function(d){var m=document.getElementById('start-msg')||document.getElementById('run-live')||document.getElementById('rerun-msg');if(d.status==='running'&&m){m.hidden=false;m.textContent='Reading your channels… '+d.done+' of '+d.total+' places done, '+d.items+' new cards so far.';}
 if(last!==null&&d.items>last||d.status==='done'){location.reload();return;}last=d.items;if(++k<120)setTimeout(tick,20000);}).catch(function(){if(++k<120)setTimeout(tick,20000);});})();}
 if(document.getElementById('acct')&&document.getElementById('acct').dataset.run==='running')watchRun();
 // Log out (bottom of the left menu).
