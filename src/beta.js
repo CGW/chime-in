@@ -114,7 +114,8 @@ const SETTING_KEYS = {
   discovery: "string",       // daily | weekly | off
   promotion: "string",       // free text: what and how often
   push: "boolean",
-  app_run: "boolean",        // the daily run happens in the Chime In app (extension + server), not in a Claude task
+  app_run: "boolean",
+  focus_done: "boolean",     // setup step 3 (home spaces and themes) saved        // the daily run happens in the Chime In app (extension + server), not in a Claude task
   setup: "string",           // "step N done" | "complete"
   known_groups: "object",    // { platform: [ids] } groups already seen/offered, so only newly joined ones are suggested
   own_names: "array",

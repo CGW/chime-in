@@ -150,6 +150,8 @@ async function accountRecheck(request, env, url, m) {
 async function accountPage(env, url, m) {
   const db = env.DB;
   const { settings: st, updated } = await getSettings(env, m.id);
+  // Setup not finished (a new member, or after a reset): back into the setup steps.
+  if (st.setup !== "complete") return Response.redirect(url.origin + "/setup", 302);
   const ext = await extStatus(env, m);
   const groups = (await db.prepare("SELECT channel, group_id, name, url, members FROM member_groups WHERE member_id=? ORDER BY channel, members DESC, name").bind(m.id).all()).results;
   const notes = (await db.prepare("SELECT file, content, updated FROM member_notes WHERE member_id=?").bind(m.id).all()).results;

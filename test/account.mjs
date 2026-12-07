@@ -73,7 +73,7 @@ ok("step 4 needs sign-in", r.status === 302 && /\/setup$/.test(r.headers.get("lo
 r = await worker.fetch(new Request(O + "/setup/run", { headers: ck }), env);
 const runHtml = await r.text();
 if (process.env.DUMP3) (await import("node:fs")).writeFileSync(process.env.DUMP3, runHtml);
-ok("step 4 (of 4) shows how much each day, days and the account note, no caps, no Claude steps", r.status === 200 && /Your daily run/.test(runHtml) && /Step 4 of 4/.test(runHtml) && /name="usage" value="heavy"/.test(runHtml) && !/Add to Claude/.test(runHtml) && /NEVER post without your explicit approval/.test(runHtml) && /name="day"/.test(runHtml) && !/cap_linkedin|Most posts per day/.test(runHtml) && /name="risk_ok"/.test(runHtml) && /4\. Daily run/.test(runHtml));
+ok("step 3 (of 5) Settings shows how much each day, days and the account note, no caps, no Claude steps", r.status === 200 && /Your settings/.test(runHtml) && /Step 3 of 5/.test(runHtml) && /4\. Targeting/.test(runHtml) && /name="usage" value="heavy"/.test(runHtml) && !/Add to Claude/.test(runHtml) && /NEVER post without your explicit approval/.test(runHtml) && /name="day"/.test(runHtml) && !/cap_linkedin|Most posts per day/.test(runHtml) && /name="risk_ok"/.test(runHtml) && /3\. Settings/.test(runHtml));
 const runCsrf = (runHtml.match(/name="csrf" value="([a-f0-9]+)"/) || [])[1];
 const form = (o) => { const f = new URLSearchParams(); for (const [k, v] of Object.entries(o)) (Array.isArray(v) ? v : [v]).forEach((x) => f.append(k, x)); return f; };
 const postRun = (o) => worker.fetch(new Request(O + "/setup/run", { method: "POST", headers: { ...ck, origin: O, "content-type": "application/x-www-form-urlencoded" }, body: form(o) }), env);
@@ -83,7 +83,24 @@ r = await postRun({ csrf: runCsrf, plan: "Max 5x", day: ["Mon", "Wed"], run_time
 ok("step 4 refuses an unknown time zone", r.status === 400);
 r = await postRun({ csrf: runCsrf, usage: "heavy", day: ["Mon", "Wed"], run_time: "05:30", timezone: "Europe/Rome", cap_linkedin: "5", risk_ok: "1" });
 const st3 = JSON.parse((await DB.prepare("SELECT json FROM member_settings WHERE member_id='m1'").first()).json);
-ok("step 4 finishes setup: app daily run on, Heavy = 50 a day, then the app opens", r.status === 303 && /\/account\?welcome=1#list$/.test(r.headers.get("location")) && st3.app_run === true && st3.setup === "complete" && st3.usage === "heavy" && st3.max_items === 50 && st3.run_days.join() === "Mon,Wed" && st3.caps.linkedin === 5 && st3.caps.skool === 20 && /^\d{4}-\d\d-\d\d$/.test(st3.risk_ok) && st3.watch.skool.length === 2, JSON.stringify(st3));
+ok("step 3 saves (app daily run on, Heavy = 50 a day) and goes on to Targeting", r.status === 303 && /\/setup\/focus$/.test(r.headers.get("location")) && st3.app_run === true && st3.usage === "heavy" && st3.max_items === 50 && st3.run_days.join() === "Mon,Wed" && st3.caps.linkedin === 5 && st3.caps.skool === 20 && /^\d{4}-\d\d-\d\d$/.test(st3.risk_ok) && st3.watch.skool.length === 2, JSON.stringify(st3));
+{ // Step 4: Targeting (business, themes, own spaces) → step 5: wait or go now
+  const fp = await (await worker.fetch(new Request(O + "/setup/focus", { headers: ck }), env)).text();
+  ok("step 4 Targeting asks for business, themes and own spaces", /Step 4 of 5/.test(fp) && /<h1>Targeting<\/h1>/.test(fp) && /name="themes"/.test(fp) && /name="home_skool" value="clubclaude"/.test(fp));
+  const fc = (fp.match(/name="csrf" value="([a-f0-9]+)"/) || [])[1];
+  const pf = (b) => worker.fetch(new Request(O + "/setup/focus", { method: "POST", headers: { ...ck, origin: O, "content-type": "application/x-www-form-urlencoded" }, body: form(b) }), env);
+  let rr = await pf({ csrf: fc, business: "I help women use Claude", themes: "One" });
+  ok("Targeting needs at least 3 themes", rr.status === 400);
+  rr = await pf({ csrf: fc, business: "I help women entrepreneurs use Claude.", themes: "Claude for business\n- Growing a Skool\nLead magnets", home_skool: ["clubclaude"], home_instagram: "dreamtechbff" });
+  const st4 = JSON.parse((await DB.prepare("SELECT json FROM member_settings WHERE member_id='m1'").first()).json);
+  const sot4 = (await DB.prepare("SELECT content FROM member_notes WHERE member_id='m1' AND file='SOT'").first()).content;
+  ok("Targeting saves home spaces and themes (SOT §1, §2), finishes setup, goes to step 5", rr.status === 303 && /\/setup\/launch$/.test(rr.headers.get("location")) && st4.home.skool[0] === "clubclaude" && st4.home.instagram[0] === "@dreamtechbff" && st4.setup === "complete" && /## §1 Business\nI help women entrepreneurs/.test(sot4) && /## §2 Themes\n- Claude for business\n- Growing a Skool\n- Lead magnets/.test(sot4), sot4);
+  const lp = await (await worker.fetch(new Request(O + "/setup/launch", { headers: ck }), env)).text();
+  ok("step 5 says Wait until <time> or go now", /Step 5 of 5/.test(lp) && /<h1>Wait until \d+:\d\d (AM|PM) [^<]+ or go now<\/h1>/.test(lp) && />Go now</.test(lp), (lp.match(/<h1>[^<]*<\/h1>/) || [""])[0]);
+  const lc = (lp.match(/name="csrf" value="([a-f0-9]+)"/) || [])[1];
+  rr = await worker.fetch(new Request(O + "/setup/launch", { method: "POST", headers: { ...ck, origin: O, "content-type": "application/x-www-form-urlencoded" }, body: form({ csrf: lc }) }), env);
+  ok("Go now starts the run and opens the app", rr.status === 303 && /\/account#list$/.test(rr.headers.get("location")));
+}
 r = await worker.fetch(new Request(O + "/setup/claude", { headers: ck }), env);
 ok("old Add to Claude link opens the app", r.status === 302 && /\/account#list$/.test(r.headers.get("location")));
 r = await worker.fetch(new Request(O + "/setup/run", { method: "POST", headers: { ...ck, origin: "null", "content-type": "application/x-www-form-urlencoded" }, body: form({ csrf: runCsrf, plan: "Pro", day: ["Tue"], run_time: "06:00", timezone: "Europe/Rome", risk_ok: "1" }) }), env);
@@ -155,6 +172,8 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
 // Clear and re-run: asks first, then clears, then once a day only.
 {
   await DB.prepare("UPDATE members SET access='admin_pass' WHERE id='m1'").run();
+  await DB.prepare("UPDATE sweep_runs SET status='done' WHERE member_id='m1'").run();
+  await DB.prepare("DELETE FROM sweep_runs WHERE member_id='m1' AND kind='daily'").run();
   const page = await (await worker.fetch(new Request(O + "/account", { headers: ck }), env)).text();
   ok("Clear and re-run button with a confirm modal", /id="rerun"/.test(page) && /<dialog id="rerun-dlg"/.test(page) && /<b>8<\/b> left this month/.test(page) && !/Clears this list and runs a fresh sweep now/.test(page));
   const rr = (body) => worker.fetch(new Request(O + "/account/rerun", { method: "POST", headers: { ...ck, origin: O, "content-type": "application/json", "x-ci-csrf": csrf }, body: JSON.stringify(body) }), env).then((x) => x.json());
