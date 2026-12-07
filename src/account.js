@@ -311,7 +311,10 @@ export function parseDrafts(text) {
     const dm = it.body.match(/DRAFT:\s*"([\s\S]*?)"(?:\s*\||\s*$)/) || it.body.match(/(?:DRAFT|STARTING POINT[^:]*):\s*([\s\S]*?)(?:\s\|\s|$)/);
     const om = it.body.match(/ORIGINAL:\s*([\s\S]*?)(?:\s\|\s(?:DRAFT|Earlier|Context)|$)/);
     const link = (it.body.match(/https:\/\/[^\s|)]+/) || [""])[0];
-    return { n: it.n, status, raw: it.raw, head: parts.slice(1, 4).join(" · "), draft: dm ? dm[1].trim() : "", original: om ? om[1].trim() : "", link, risk: (it.body.match(/AI-risk[^|]*/) || [""])[0].trim() };
+    const cm = it.body.match(/(?:Context|Earlier):\s*([\s\S]*?)(?:\s\|\s|$)/);
+    const where = s(parts[1]).trim();
+    const plat = (where.match(/^(Skool|Facebook|Instagram|LinkedIn|YouTube|Substack|promo)\b/i) || [""])[0];
+    return { n: it.n, status, raw: it.raw, head: parts.slice(1, 4).join(" · "), where: plat ? where.slice(plat.length).trim() || where : where, plat, kind: s(parts[2]).trim().replace(/^https?:.*/, ""), context: cm ? cm[1].trim() : "", draft: dm ? dm[1].trim() : "", original: om ? om[1].trim() : "", link, risk: (it.body.match(/AI-risk[^|]*/) || [""])[0].trim() };
   }).filter((x) => ACTIVE.test(x.status)).sort((a, b) => a.n - b.n);
 }
 
@@ -319,12 +322,14 @@ function listPage(drafts, tz) {
   let today;
   try { today = new Date().toLocaleDateString("en-US", { timeZone: tz || "Europe/Rome", month: "short", day: "numeric", year: "numeric" }); } catch { today = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); }
   const items = parseDrafts(drafts);
+  const lvl = (r) => /high/i.test(r) ? "high" : /medium/i.test(r) ? "medium" : "low";
   const cards = items.map((it) => `<div class="item${/^approved/i.test(it.status) ? " approved" : ""}" data-n="${it.n}">
-<div class="row"><span class="st">${esc(it.status.split(/\s/)[0])}</span><b>${it.n}.</b><span class="meta">${esc(it.head)}</span>${it.link ? `<a href="${esc(it.link)}" target="_blank" rel="noopener" class="meta">Open ↗</a>` : ""}</div>
-${it.original ? `<div class="orig">${esc(it.original)}</div>` : ""}
-${it.draft ? `<textarea class="draft" aria-label="Draft ${it.n}">${esc(it.draft)}</textarea>` : `<p class="meta">${esc(it.raw.slice(0, 600))}</p>`}
-${it.risk ? `<p class="meta">${esc(it.risk)}</p>` : ""}
-<div class="row"><button type="button" class="btn3 addc" data-do="approve">Approve</button><button type="button" class="btn3" data-do="save">Save edit</button><button type="button" class="btn3 rm" data-do="skip">Skip</button><span class="meta" data-f="msg" role="status"></span></div></div>`).join("");
+<div class="ihead"><span class="num">${it.n}</span>${it.plat ? `<span class="plat">${esc(it.plat)}</span>` : ""}<span class="where">${esc(it.where)}</span>${it.kind ? `<span class="kind">${esc(it.kind)}</span>` : ""}<span class="st">${esc(it.status.split(/\s/)[0])}</span>${it.link ? `<a href="${esc(it.link)}" target="_blank" rel="noopener" class="open">Open ↗</a>` : ""}</div>
+${it.original ? `<div class="lbl">They wrote</div><div class="orig">${esc(it.original.replace(/^"|"$/g, ""))}</div>` : ""}
+${it.context ? `<p class="ctx"><b>Context:</b> ${esc(it.context)}</p>` : ""}
+${it.draft ? `<div class="lbl">Your reply</div><textarea class="draft" aria-label="Draft ${it.n}">${esc(it.draft)}</textarea>` : `<p class="meta">${esc(it.raw.slice(0, 600))}</p>`}
+<div class="ifoot">${it.risk ? `<span class="risk ${lvl(it.risk)}">${esc(it.risk)}</span>` : "<span></span>"}<div class="acts"><button type="button" class="btn3 rm" data-do="skip">Skip</button><button type="button" class="btn3" data-do="save">Save edit</button><button type="button" class="btn3 addc" data-do="approve">Approve</button></div></div>
+<p class="meta" data-f="msg" role="status"></p></div>`).join("");
   return `<section class="lead"><div class="eye">Today ${esc(today)}</div><h1>Today's List</h1><p class="big">${items.length ? items.length + " items waiting for you. Approve, edit or skip each one. Approved items are posted by your next run (or say <b>run it now</b> in Claude)." : "Nothing waiting right now. Your next list arrives after your next daily run."}</p></section>
 <div class="lcols"><div class="lmain">${cards}</div>
 <aside class="chat" id="chat"><h2>Ask Chime In</h2><p class="m">Ask about today's list, your settings or your notes. For example: "why is item 3 on the list?", "make item 5 warmer", "which groups did you read today?"</p><div class="log" id="chat-log"></div><div class="add"><input type="text" id="chat-q" placeholder="Type a question…" aria-label="Ask Chime In"><button type="button" class="btn2" id="chat-go">Send</button></div></aside></div>`;
@@ -398,8 +403,22 @@ header{display:flex;justify-content:space-between;align-items:center;padding:18p
 .app{display:flex;min-height:calc(100vh - 70px)}.side{flex:0 0 210px;background:#fff;border-right:1px solid #E9E3DA;padding:22px 12px;display:flex;flex-direction:column;gap:4px;position:sticky;top:0;align-self:flex-start;height:100vh}
 .side a{display:block;padding:10px 14px;border-radius:10px;color:#45403A;text-decoration:none;font-weight:600}.side a:hover{background:#FAF8F5}.side a.on{background:#FDF0E7;color:#9A3412}
 main{flex:1;max-width:1040px;margin:0 auto;padding:28px 32px}
-.item{background:#fff;border:1px solid #E9E3DA;border-radius:14px;padding:16px 18px;margin:0 0 12px}.item .meta{font-size:13px;color:#6B645B}.item .orig{background:#FAF8F5;border-radius:10px;padding:10px 12px;margin:8px 0;white-space:pre-wrap;font-size:14px}
-.item .draft{width:100%;min-height:70px;margin:6px 0}.item .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.item.approved{border-color:#86efac}.item.skipped{opacity:.55}.item .st{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:#9A3412}.item.approved .st{color:#166534}
+.item{background:#fff;border:1px solid #E9E3DA;border-radius:16px;padding:18px 20px;margin:0 0 14px;box-shadow:0 1px 2px rgba(28,26,23,.04)}
+.item .meta{font-size:14px;color:#333;margin:6px 0 0}
+.ihead{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.ihead .num{width:28px;height:28px;border-radius:50%;background:#1C1A17;color:#fff;font:700 13px Inter,sans-serif;display:inline-flex;align-items:center;justify-content:center}
+.ihead .plat{font-size:12px;font-weight:700;padding:3px 10px;border-radius:999px;background:#FDF0E7;color:#9A3412}
+.ihead .where{font-weight:700;font-size:15px;color:#1C1A17}.ihead .kind{font-size:14px;color:#333}
+.ihead .st{font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#9A3412;background:#FAF8F5;border:1px solid #F0EBE3;padding:2px 8px;border-radius:999px}
+.ihead .open{margin-left:auto;font-size:14px;font-weight:600}
+.lbl{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#6B645B;margin:10px 0 4px}
+.item .orig{background:#FAF8F5;border-left:3px solid #DDD5C9;border-radius:8px;padding:10px 14px;white-space:pre-wrap;font-size:15px;line-height:1.55;color:#1C1A17}
+.ctx{font-size:14px;color:#333;margin:8px 0 0}
+.item .draft{width:100%;min-height:84px;font-size:15px;line-height:1.55;border:1px solid #DDD5C9;border-radius:10px;padding:10px 12px}
+.item .draft:focus{outline:2px solid #F4C9AE;border-color:#B54A22}
+.ifoot{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}.ifoot .acts{display:flex;gap:6px}.ifoot .btn3{padding:8px 14px;font-size:13.5px}
+.risk{font-size:13px;font-weight:600;padding:4px 10px;border-radius:999px;max-width:60%}.risk.low{background:#ECFDF3;color:#166534}.risk.medium{background:#FEF9C3;color:#854D0E}.risk.high{background:#FEE2E2;color:#991B1B}
+.item.approved{border-color:#86efac;background:#FBFFFC}.item.approved .ihead .st{color:#166534;background:#ECFDF3;border-color:#BBF7D0}.item.skipped{opacity:.5}
 .usage{margin:6px 0 14px;padding:16px 18px;border:1px solid #F0EBE3;border-radius:12px}.usage>b{display:block;margin-bottom:10px}.seg{display:inline-flex;border:1px solid #DDD5C9;border-radius:999px;overflow:hidden;margin:0 0 10px}.usage .m{margin:0}.seg label{margin:0;flex-direction:row}.seg input{position:absolute;opacity:0}.seg span{padding:8px 18px;cursor:pointer;font-weight:600}.seg input:checked+span{background:#B54A22;color:#fff}
 .lcols{display:flex;gap:20px;align-items:flex-start}.lmain{flex:1;min-width:0}
 .chat{flex:0 0 340px;background:#fff;border:1px solid #E9E3DA;border-radius:14px;padding:14px 16px;position:sticky;top:20px;display:flex;flex-direction:column;max-height:calc(100vh - 40px)}.chat .log{flex:1;min-height:120px;overflow:auto;font-size:14px}
