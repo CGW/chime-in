@@ -570,7 +570,8 @@ async function oauthEmail(request, env) {
 // Should approving open a new Claude chat with the setup message? Only while their setup isn't finished.
 async function opensSetupChat(env, memberId) {
   if (!BETA_MODE) return false;
-  try { const { settings: st } = await getSettings(env, memberId); return st.setup !== "complete"; } catch (e) { return false; }
+  // 7 Dec (S739): Claude is optional; adding it from the app's Claude tab always ends in the Claude desktop app.
+  return true;
 }
 // Approving also opens a new Claude chat with "Start Chime In" typed in, while this window finishes connecting.
 function openChatScript(id, ev) {
@@ -580,12 +581,12 @@ function openChatScript(id, ev) {
 }
 
 // What to do after connecting, on the last page people see before they land back in Claude.
-const START_SETUP_URL = "claude://claude.ai/new?q=" + encodeURIComponent("Start Chime In");
+const START_SETUP_URL = "claude://claude.ai/new?q=" + encodeURIComponent("What's on my Chime In list today?");
 const APP_DOWNLOAD = "https://claude.ai/download";
 function nextStepNote() {
   if (!BETA_MODE) return "";
   return `<div style="margin-top:22px;padding:16px 18px;border-radius:12px;background:#FDF0E7">
-<p style="margin:0"><b>Approving opens the Claude app</b> with <b>Start Chime In</b> typed in: press Enter there. If Chrome asks "Open Claude?", click <b>Open</b>.</p></div>`;
+<p style="margin:0"><b>Approving opens the Claude app</b> with a first question about your Chime In list typed in: press Enter there. If Chrome asks "Open Claude?", click <b>Open</b>.</p></div>`;
 }
 
 // Once, the first time a member's Claude connects while setup isn't finished: an email with the next step,
@@ -604,9 +605,9 @@ async function connectedEmail(env, memberId) {
     body: JSON.stringify({
       from: env.MAIL_FROM || "Chime In <onboarding@resend.dev>",
       to: [m.email],
-      subject: "Chime In is connected to Claude: one last step",
-      text: `Chime In is now connected to your Claude.\n\nOne last step, on your computer: open the Claude desktop app (not claude.ai in your browser), start a new chat and say "Start Chime In". Your daily run has to be created in the app so it can use your Chrome.\n\nDon't have the app? Download it: ${APP_DOWNLOAD}\n\nTip: choose Sonnet in the model menu first. It uses much less of your Claude allowance.\n\nChime In by Dreamtech`,
-      html: `<p>Chime In is now connected to your Claude.</p><p><b>One last step, on your computer:</b> open the <b>Claude desktop app</b> (not claude.ai in your browser), start a new chat and say <b>Start Chime In</b>. Your daily run has to be created in the app so it can use your Chrome.</p><p>Don't have the app? <a href="${APP_DOWNLOAD}">Download Claude for your computer</a>.</p><p style="color:#6B645B">Tip: choose Sonnet in the model menu first. It uses much less of your Claude allowance.</p><p style="color:#888">Chime In by Dreamtech</p>`,
+      subject: "Chime In is connected to Claude",
+      text: `Chime In is now connected to your Claude.\n\nIn any Claude chat you can ask about your Chime In list, your groups or your notes, for example "What's on my Chime In list today?". Your daily run and posting still happen in the Chime In app.\n\nDon't have the Claude app? Download it: ${APP_DOWNLOAD}\n\nChime In by Dreamtech`,
+      html: `<p>Chime In is now connected to your Claude.</p><p>In any Claude chat you can ask about your Chime In list, your groups or your notes, for example <b>What's on my Chime In list today?</b>. Your daily run and posting still happen in the Chime In app.</p><p>Don't have the Claude app? <a href="${APP_DOWNLOAD}">Download Claude for your computer</a>.</p><p style="color:#888">Chime In by Dreamtech</p>`,
     }),
   });
 }

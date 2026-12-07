@@ -113,7 +113,7 @@ ok("step 4 accepts Chrome's 'null' origin (no-referrer pages) with the page toke
 r = await worker.fetch(new Request(O + "/setup/run", { method: "POST", headers: { ...ck, origin: "https://evil.example", "content-type": "application/x-www-form-urlencoded" }, body: form({ csrf: runCsrf, plan: "Pro", day: ["Tue"], run_time: "06:00", timezone: "Europe/Rome", risk_ok: "1" }) }), env);
 ok("step 4 refuses another site", r.status === 403);
 { const pa = await (await worker.fetch(new Request(O + "/account", { headers: ck }), env)).text();
-  ok("Settings offers Chime In in Claude as an optional extra", /Chime In in Claude <span class="opt">Optional<\/span>/.test(pa) && pa.includes("connectorName=Chime%20In&amp;connectorUrl=" + encodeURIComponent(O + "/mcp"))); }
+  ok("Claude tab offers adding Chime In to Claude (optional)", pa.includes('data-go="claude"') && pa.includes('data-page="claude"') && pa.includes("connectorName=Chime%20In&amp;connectorUrl=" + encodeURIComponent(O + "/mcp"))); }
 await DB.prepare("INSERT INTO oauth_tokens (hash,member_id,client_id,expires,created) VALUES ('h1','m1','c1',?,?)").bind(Date.now() + 1e9, new Date().toISOString()).run();
 { const pa = await (await worker.fetch(new Request(O + "/account", { headers: ck }), env)).text();
   ok("once connected, Settings says so", /Chime In is connected to your Claude/.test(pa)); }
