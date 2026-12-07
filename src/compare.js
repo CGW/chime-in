@@ -7,8 +7,8 @@ const API = "https://api.anthropic.com/v1/messages";
 const MODELS = { haiku: "claude-haiku-5-5", sonnet: "claude-sonnet-5-5" };
 // USD per million tokens (platform.claude.com pricing, 7 Dec 2026).
 // Decisions 7 Dec (Christopher): Haiku for everything; rewrite when the detector scores 6+; warn on approval at 4+.
-export const REWRITE_AT = 6;
-export const WARN_AT = 4;
+export const REWRITE_AT = 5; // 7 Dec: drafts must score 4/10 or lower
+export const WARN_AT = 5;
 const PRICE = { haiku: { in: 0.10, out: 0.50 }, sonnet: { in: 2, out: 10 } };
 
 export const COMPARE_TOOLS = [{
@@ -152,4 +152,19 @@ export async function comparePage(env, id) {
 <p><button id="rv">Show which is which</button></p>${cards}
 <script nonce="__N__">document.getElementById('rv').onclick=function(){document.querySelectorAll('.rv').forEach(function(e){e.hidden=false})}</script></body></html>`;
   return html;
+}
+
+// Make a draft read like a person typed it, until the AI detector scores it 4/10 or lower (2 tries, keeps the
+// best). Used for new drafts and for "Fix this" on Today's List.
+export async function humanize(env, draft, original, why) {
+  let best = { text: String(draft || "").trim(), score: 10, why: why || "" };
+  try { const d = await judge(env, best.text, original); best.score = d.score; best.why = d.why; } catch (e) {}
+  for (let i = 0; i < 2 && best.score >= REWRITE_AT; i++) {
+    const re = await call(env, "haiku", "Rewrite this reply so it reads like a busy person typed it quickly in a community: shorter, plainer, one point, casual, no stock phrases, no slogans, no dashes, no lists, no sign-off. Keep every fact, name and any [CHECK: ...]. Output only the reply.", `Original post:\n"""${String(original || "").slice(0, 1500)}"""\n\nWhy it reads as AI-written: ${best.why}\n\nReply to rewrite:\n"""${best.text}"""`);
+    const text = String(re.text || "").trim().replace(/^"+|"+$/g, "");
+    if (!text) break;
+    const d = await judge(env, text, original);
+    if (d.score < best.score) best = { text, score: d.score, why: d.why };
+  }
+  return best;
 }

@@ -287,3 +287,8 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   const { versionLess } = await import(SRC + "/work.js");
   ok("version compare", versionLess("0.6.16", "0.7.0") && !versionLess("0.7.0", "0.7.0") && !versionLess("0.10.0", "0.7.0"), "");
 }
+
+{
+  const c = await import(SRC + "/compare.js");
+  ok("drafts must score 4/10 or lower (rewrite and warn from 5)", c.REWRITE_AT === 5 && c.WARN_AT === 5 && typeof c.humanize === "function", "");
+}

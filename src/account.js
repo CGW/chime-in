@@ -8,7 +8,7 @@ import { ICON_LINKS } from "./icon.js";
 import { getSettings, cleanSettings, extStatus, linkFor, PLAN_ITEMS, maxItemsFor, nextRunText } from "./beta.js";
 import { communityKey } from "./v4.js";
 import { makeInstallLink } from "./ext.js";
-import { call as askClaude, judge, WARN_AT } from "./compare.js";
+import { call as askClaude, judge, WARN_AT, humanize } from "./compare.js";
 import { queueJobs, skoolPostUrl } from "./work.js";
 import { startSweep, expandSweep } from "./sweep.js";
 import { todayPlan } from "./beta.js";
@@ -289,6 +289,16 @@ async function itemAction(env, m, b) {
     const o = { ...it.o };
     if (!o.found && it.day) o.found = it.day;
     if (draft && draft !== it.draft) { o.draft = draft; o.edited = true; }
+    // "Fix this": rewrite until the AI detector scores 4/10 or lower, save it, and show it (nothing is posted).
+    if (b.do === "fix") {
+      if (!env.ANTHROPIC_API_KEY || !(o.draft || "")) return { error: "no_fix", message: "Couldn't rewrite this one. Edit it yourself, then Approve." };
+      const f = await humanize(env, o.draft, it.original);
+      o.draft = f.text; o.detector = f.score + "/10 - " + f.why; o.fixed = true;
+      const j0 = text.lastIndexOf(it.raw);
+      if (j0 < 0) return { error: "changed", message: "Your list changed meanwhile. Reload the page." };
+      await db.prepare("UPDATE member_notes SET content=?, updated=? WHERE member_id=? AND file='Drafts'").bind(text.slice(0, j0) + "ITEM " + JSON.stringify(o) + text.slice(j0 + it.raw.length), new Date().toISOString(), m.id).run();
+      return { ok: true, fixed: true, draft: f.text, score: f.score, message: f.score < WARN_AT ? `Rewritten. AI detector now ${f.score}/10. Read it, then Approve.` : `Rewritten, but it still scores ${f.score}/10. Make it sound more like you, then Approve.` };
+    }
     if (b.do === "approve" && !b.force && !b.edited && env.ANTHROPIC_API_KEY && (draft || it.draft)) {
       try { const d = await judge(env, draft || it.draft, it.original); if (d.score >= WARN_AT) return { warn: true, score: d.score, why: d.why, message: `AI detector: ${d.score}/10 (${d.why}). Post it anyway, or edit it first?` }; } catch (e) { /* no warning if the detector is down */ }
     }
@@ -795,7 +805,7 @@ input.num{width:72px}textarea{resize:vertical}input[type=checkbox]{width:17px;he
 .tt{max-height:560px;overflow:auto;border:1px solid #F0EBE3;border-radius:12px}.tt table{margin:0}.tt thead th{position:sticky;top:0;background:#fff;z-index:1}
 .tt td{font-size:13.5px}.tt td.r{color:#45403A;max-width:300px}.tag{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 8px;border-radius:999px;background:#F3F0EB;color:#6B645B;margin-left:6px}.tag.home{background:#FDF0E7;color:#9A3412}
 .tadd{margin-top:10px;max-width:640px}.tadd select{flex:0 0 140px}
-.btn3{background:#fff;border:1px solid #DDD5C9;border-radius:8px;padding:5px 10px;font:600 12.5px Inter,sans-serif;cursor:pointer;margin-right:4px}.btn3.rm{color:#9A3412}.btn3.addc{background:#B54A22;color:#fff;border-color:#B54A22}.btn3:disabled{opacity:.5}
+.btn3{background:#fff;border:1px solid #DDD5C9;border-radius:8px;padding:5px 10px;font:600 12.5px Inter,sans-serif;cursor:pointer;margin-right:4px}.btn3.rm{color:#9A3412}.btn3.addc{background:#B54A22;color:#fff;border-color:#B54A22}.btn3:disabled{opacity:.5}.btn3.addc:disabled{background:#D6D0C7;border-color:#D6D0C7;color:#fff;opacity:1;cursor:default}
 .acts{white-space:nowrap}.swc{width:76px}.swc iframe{width:72px;height:44px;border:0;display:block;background:transparent}.addnote{white-space:normal;max-width:240px;margin-top:6px;color:#9A3412}.chn{white-space:nowrap}.chn img{vertical-align:middle;margin-right:10px;border-radius:5px}.mk{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;margin-right:10px;border-radius:5px;background:#F3F0EB;color:#6B645B;font-size:10px;font-weight:700;vertical-align:middle}
 .state{font-weight:600}.state.checking{color:#6B645B;display:flex;align-items:center;gap:8px}
 .spin{width:14px;height:14px;border:2px solid #E9E3DA;border-top-color:#C2410C;border-radius:50%;display:inline-block;animation:ci-spin .8s linear infinite;flex:none}
@@ -861,17 +871,22 @@ document.addEventListener('click',function(e){var b=e.target.closest&&e.target.c
 // Today's List: approve / save edit / skip, with the AI-detector warning on an unedited approve.
 (function(){function H(){return {'content-type':'application/json','x-ci-csrf':root.dataset.csrf};}
 [].slice.call(document.querySelectorAll('.item')).forEach(function(card){var ta=card.querySelector('textarea.draft'),first=ta?ta.value:'',orig=first,out=card.querySelector('[data-f=msg]'),tm=null;
-function send(what,force){busy(out,what==='approve'?'Posting…':what==='skip'?'Skipping…':'Saving…');var body={n:+card.dataset.n,key:card.dataset.k,do:what,edited:!!(ta&&ta.value!==first),force:!!force};if(ta)body.draft=ta.value;
+// Approve greys out from the click until it's posted (or cancelled, or the draft needs a look).
+function lock(on){var a=card.querySelector('[data-do=approve]');if(a)a.disabled=!!on;}
+function fix(){lock(true);send('fix');}
+function send(what,force){busy(out,what==='approve'?'Posting…':what==='skip'?'Skipping…':what==='fix'?'Rewriting so it sounds like you…':'Saving…');var body={n:+card.dataset.n,key:card.dataset.k,do:what,edited:!!(ta&&ta.value!==first),force:!!force};if(ta)body.draft=ta.value;
 fetch('/account/item',{method:'POST',headers:H(),body:JSON.stringify(body)}).then(function(r){return r.json()}).then(function(d){
-if(d.warn){out.innerHTML='';var t=document.createElement('span');t.textContent=d.message+' ';var b=document.createElement('button');b.className='btn3 addc';b.textContent='Post anyway';b.onclick=function(){approveSoon(true)};out.appendChild(t);out.appendChild(b);return;}
-out.textContent=d.message||d.error||'';if(d.ok){orig=ta?ta.value:orig;card.classList.toggle('approved',d.status==='approved');card.classList.toggle('skipped',d.status==='skipped');var st=card.querySelector('.st');if(st)st.textContent=d.status;if(d.posting)follow();if(d.copy){try{navigator.clipboard.writeText(d.copy.text)}catch(e){}out.textContent='Copied your reply. ';var a=document.createElement('a');a.href=d.copy.link;a.target='_blank';a.rel='noopener';a.className='btn3 addc';a.textContent='Open the post ↗';out.appendChild(a);out.appendChild(document.createTextNode(' and paste it there.'));}}}).catch(function(){out.textContent='Not saved. Check your connection.';});}
+if(d.warn){lock(false);out.innerHTML='';var t=document.createElement('span');t.textContent='This draft may read as AI-written ('+d.score+'/10). ';var fx=document.createElement('button');fx.type='button';fx.className='btn3 addc';fx.textContent='Fix this';fx.onclick=function(){fix()};var b=document.createElement('button');b.type='button';b.className='btn3';b.textContent='Post anyway';b.onclick=function(){approveSoon(true)};out.appendChild(t);out.appendChild(fx);out.appendChild(document.createTextNode(' '));out.appendChild(b);return;}
+if(d.fixed){lock(false);if(ta){ta.value=d.draft;first=orig=d.draft;}say(out,d.message);return;}
+if(what==='approve'&&(!d.ok||d.status!=='approved'))lock(false);
+out.textContent=d.message||d.error||'';if(d.ok){orig=ta?ta.value:orig;card.classList.toggle('approved',d.status==='approved');card.classList.toggle('skipped',d.status==='skipped');var st=card.querySelector('.st');if(st)st.textContent=d.status;if(d.posting)follow();if(d.copy){try{navigator.clipboard.writeText(d.copy.text)}catch(e){}out.textContent='Copied your reply. ';var a=document.createElement('a');a.href=d.copy.link;a.target='_blank';a.rel='noopener';a.className='btn3 addc';a.textContent='Open the post ↗';out.appendChild(a);out.appendChild(document.createTextNode(' and paste it there.'));}}}).catch(function(){lock(false);out.textContent='Not saved. Check your connection.';});}
 // Approved Skool replies: wake the extension now, then show how the post is going.
 function follow(){if(document.documentElement.getAttribute('data-chimein-ext')!=='1')out.textContent='Approved. The Chime In extension isn’t in this browser, so it posts from the browser where it is, within a minute or two.';
 try{window.dispatchEvent(new Event('chimein-work'));}catch(e){}var k=0;(function tick(){fetch('/account/item',{method:'POST',headers:H(),body:JSON.stringify({n:+card.dataset.n,key:card.dataset.k,do:'status'})}).then(function(r){return r.json()}).then(function(d){if(d.message)say(out,d.message);var st=card.querySelector('.st');if(st&&d.status)st.textContent=d.status;if(d.status==='posted'){card.classList.add('posted');if(ta)ta.readOnly=true;card.querySelectorAll('[data-do]').forEach(function(b){b.disabled=true});}
 if(!d.done&&++k<60)setTimeout(tick,4000);}).catch(function(){if(++k<60)setTimeout(tick,4000);});})();}
 // Approve waits 5 seconds with a Cancel button before anything is sent.
-var wait=null;function cancelWait(){clearInterval(wait);wait=null;out.textContent='Cancelled. Nothing was posted.';}
-function approveSoon(force){if(wait)return;var left=5;out.innerHTML='';var t=document.createElement('span'),c=document.createElement('button');c.type='button';c.className='btn3 rm';c.textContent='Cancel';c.onclick=cancelWait;out.appendChild(t);out.appendChild(c);
+var wait=null;function cancelWait(){clearInterval(wait);wait=null;lock(false);out.textContent='Cancelled. Nothing was posted.';}
+function approveSoon(force){if(wait)return;lock(true);var left=5;out.innerHTML='';var t=document.createElement('span'),c=document.createElement('button');c.type='button';c.className='btn3 rm';c.textContent='Cancel';c.onclick=cancelWait;out.appendChild(t);out.appendChild(c);
 t.textContent='Posting in '+left+'… ';wait=setInterval(function(){left--;if(left>0){t.textContent='Posting in '+left+'… ';return;}clearInterval(wait);wait=null;send('approve',force);},1000);}
 card.querySelectorAll('[data-do]').forEach(function(b){b.addEventListener('click',function(){if(b.dataset.do==='approve')approveSoon();else send(b.dataset.do)})});
 // Edits save by themselves a moment after typing stops (and when leaving the box).

@@ -12,7 +12,7 @@
 // Nothing is ever posted here. Posting only happens when the member clicks Approve in the app.
 
 import { queueJobs } from "./work.js";
-import { call, judge, system, REWRITE_AT } from "./compare.js";
+import { call, judge, system, REWRITE_AT, WARN_AT, humanize } from "./compare.js";
 
 export const SWEEP_MIGRATIONS = [
   `CREATE TABLE IF NOT EXISTS sweep_runs (id TEXT PRIMARY KEY, member_id TEXT NOT NULL, started TEXT, finished TEXT, status TEXT DEFAULT 'running', total INTEGER DEFAULT 0, stats TEXT DEFAULT '{}')`,
@@ -259,14 +259,12 @@ async function checkDrafts(env, items) {
   for (const it of items) {
     if (!it.draft) continue;
     try {
-      let d = await judge(env, it.draft, it.original);
-      if (d.score >= REWRITE_AT) {
-        const re = await call(env, "haiku", "Rewrite this reply so it reads like a busy person typed it quickly: shorter, plainer, one point, no stock phrases, no dashes, no lists. Keep every fact and any [CHECK: ...]. Output only the reply.", `Original post:\n"""${s(it.original).slice(0, 1500)}"""\n\nReply to rewrite:\n"""${it.draft}"""`);
-        const d2 = await judge(env, re.text, it.original);
-        if (d2.score < d.score) { it.draft = re.text.trim(); d = d2; }
-      }
+      const d = await humanize(env, it.draft, it.original);
+      it.draft = d.text;
       it.detector = d.score + "/10 - " + d.why;
-      it.warn_on_approval = d.score >= 4;
+      it.warn_on_approval = d.score >= WARN_AT;
+      // Still above 4/10 after two rewrites: not offered as ready to post.
+      if (d.score >= WARN_AT) it.detector += " (still reads as AI: edit before posting)";
     } catch (e) { it.detector = ""; }
   }
   return items;
