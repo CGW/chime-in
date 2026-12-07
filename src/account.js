@@ -346,8 +346,10 @@ export function parseDrafts(text) {
     const title = plain.slice(1).find((x) => x !== kindPart && !KIND.test(x) && x.length < 120) || "";
     return { n: it.n, json: false, raw: it.raw, status, plat, where: plat ? where.slice(plat.length).trim() || where : where, title, author: "", summary: "", kind: kindPart, link, original: om ? unq(om[1]) : "", context: cm ? cm[1].trim() : "", draft, risk: (it.body.match(/AI-risk[^|]*/) || [""])[0].trim() };
   });
+  // Once a run has saved items in the new format, the old one-line entries are history: show only the new ones.
+  const list = out.some((x) => x.json) ? out.filter((x) => x.json) : out;
   const by = new Map();
-  for (const it of out) by.set(it.n, it); // the newest entry for a number wins
+  for (const it of list) by.set(it.n, it); // the newest entry for a number wins
   return [...by.values()].filter((x) => ACTIVE.test(x.status)).sort((a, b) => a.n - b.n);
 }
 
@@ -364,7 +366,7 @@ ${it.context ? `<p class="ctx"><b>Context:</b> ${esc(it.context)}</p>` : ""}
 <div class="lbl">Draft</div><textarea class="draft" aria-label="Draft ${it.n}" placeholder="No draft yet: write yours here">${esc(it.draft)}</textarea>
 <div class="ifoot">${it.risk ? `<span class="risk ${lvl(it.risk)}">${esc(it.risk)}</span>` : "<span></span>"}<div class="acts"><button type="button" class="btn3 rm" data-do="skip">Skip</button><button type="button" class="btn3" data-do="save">Save edit</button><button type="button" class="btn3 addc" data-do="approve">Approve</button></div></div>
 <p class="meta" data-f="msg" role="status"></p></div>`).join("");
-  return `<section class="lead"><div class="eye">Today ${esc(today)}</div><h1>Today's List</h1><p class="big">${items.length ? items.length + " items waiting for you. Approve, edit or skip each one. Approved items are posted by your next run (or say <b>run it now</b> in Claude)." : "Nothing waiting right now. Your next list arrives after your next daily run."}</p></section>
+  return `<section class="lead"><div class="eye">Today ${esc(today)}</div><h1>Today's List</h1><p class="big">${items.length ? items.length + " items for you to look at. Approve, edit or skip each one. What you approve is posted at the start of your next daily run, or sooner if you say <b>run it now</b> in your Chime In chat in Claude." : "Nothing waiting right now. Your next list arrives after your next daily run."}</p></section>
 <div class="lcols"><div class="lmain">${cards}</div>
 <aside class="chat" id="chat"><div class="chead"><h2>Ask Chime In</h2><button type="button" class="cclose" id="chat-close" aria-label="Close chat">×</button></div><p class="m">Ask about today's list, your settings or your notes. For example: "why is item 3 on the list?", "make item 5 warmer", "which groups did you read today?"</p><div class="log" id="chat-log"></div><div class="add"><input type="text" id="chat-q" placeholder="Type a question…" aria-label="Ask Chime In"><button type="button" class="btn2" id="chat-go">Send</button></div></aside></div>
 <button type="button" class="chatfab" id="chatfab" aria-controls="chat">💬 Ask Chime In</button>`;
