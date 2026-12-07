@@ -9,7 +9,7 @@ import { communityKey } from "./v4.js";
 import { makeInstallLink } from "./ext.js";
 import { call as askClaude, judge, WARN_AT } from "./compare.js";
 import { queueJobs, skoolPostUrl } from "./work.js";
-import { startSweep } from "./sweep.js";
+import { startSweep, expandSweep } from "./sweep.js";
 import { todayPlan } from "./beta.js";
 
 const s = (v) => (v === undefined || v === null ? "" : String(v));
@@ -335,6 +335,21 @@ async function rerunUse(env, m, tz) {
 async function rerunAction(env, m, b) {
   const { settings: st } = await getSettings(env, m.id);
   // "Start today's run now" (empty list): today's daily run, early. Once per calendar day; nothing is cleared.
+  // "Expand the list for today?": more places than today's run covered. Once a day for members.
+  if (b.expand) {
+    if ((await runStatus(env, m)).status === "running") return { error: "running", message: "A run is already going. Try again when it's done." };
+    if (m.access !== "owner") {
+      const r = await env.DB.prepare("SELECT started FROM sweep_runs WHERE member_id=? AND kind='expand' ORDER BY started DESC LIMIT 1").bind(m.id).first().catch(() => null);
+      const d = (x) => { try { return new Date(x).toLocaleDateString("en-CA", { timeZone: st.timezone || "Europe/Rome" }); } catch { return s(x).slice(0, 10); } };
+      if (r && d(r.started) === d(Date.now())) return { error: "limit", message: "You've already expanded today's list. Tomorrow's run reads the next places." };
+    }
+    await env.DB.prepare("DELETE FROM sweep_plans WHERE member_id=?").bind(m.id).run().catch(() => {});
+    const plan = await todayPlan(env, m, { action: "plan" });
+    if (!plan || plan.ready === false) return { error: "not_ready", message: "Couldn't expand: " + s((plan && (plan.message || plan.error)) || "your setup isn't finished") + "." };
+    const run = await expandSweep(env, m, plan, st);
+    if (!run.jobs) return { ok: true, started: false, message: run.places && (run.off || []).length ? `Couldn't expand: ${run.off.map((c) => CH_LABEL[c] || c).join(", ")} ${run.off.length === 1 ? "is" : "are"} switched off in your Chime In extension. Switch them on on the Channels page first.` : "Nothing more to read today: every place you watch has been read. To find more, add groups or accounts on the Targets page." };
+    return { ok: true, started: true, run: run.id, message: `Expanding today's list: ${run.places ? `reading ${run.places} more place${run.places === 1 ? "" : "s"} you watch` : "every place you watch was read today, so"} ${run.places ? "and " : ""}scrolling further in your feeds. New cards appear here as they're ready.` };
+  }
   if (b.start) {
     if (m.access !== "owner" && await dailyRanToday(env, m, st.timezone)) return { error: "limit", message: "Today's run already happened. Your next run is " + nextRunText(st) + "." };
     if ((await runStatus(env, m)).status === "running") return { error: "running", message: "A run is already going." };
@@ -484,6 +499,42 @@ export function bucketOf(it, keys) {
   return "outreach";
 }
 
+// "From today's run": one tidy row per channel (read / fresh / kept, why things were left out, what to do).
+const CH_LABEL = { skool: "Skool", facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn", youtube: "YouTube", substack: "Substack" };
+const CH_TILE = { skool: ["Sk", "#F59E0B"], facebook: ["f", "#1877F2"], instagram: ["IG", "linear-gradient(135deg,#F58529,#DD2A7B 55%,#8134AF)"], linkedin: ["in", "#0A66C2"], youtube: ["YT", "#FF0000"], substack: ["Ss", "#FF6719"] };
+const chTile = (ch) => { const c = CH_TILE[ch] || [s(ch).slice(0, 2), "#9A9186"]; return `<span class="rn-tile" style="background:${c[1]}" aria-hidden="true">${c[0]}</span>`; };
+function summaryOf(x) {
+  const o = x.o || {};
+  if (o.stats) return { ch: s(o.platform), st: o.stats, dropped: o.dropped || {}, state: o.state, advice: s(o.advice) };
+  // older summaries saved as one sentence: "Skool: read 0 pages, 0 fresh, 0 kept (dropped: 27 Skool is switched off). ..."
+  const m = s(x.original).match(/^(\w+): read (\d+) pages?, (\d+) fresh, (\d+) kept(?: \(dropped: ([^)]*)\))?/);
+  if (!m) return null;
+  const dropped = {};
+  for (const part of s(m[5]).split(/,\s*/)) { const d = part.match(/^(\d+)\s+(.*)$/); if (d) dropped[d[2]] = +d[1]; }
+  const read = +m[2], kept = +m[4];
+  const off = !read && Object.keys(dropped).some((k) => /switched off/i.test(k));
+  return { ch: m[1].toLowerCase(), st: { read, found: +m[3], kept }, dropped, state: off ? "off" : !read ? "unread" : kept ? "ok" : "empty", advice: "" };
+}
+function runNotes(notes, open) {
+  if (!notes.length) return "";
+  const sums = notes.map(summaryOf).filter(Boolean);
+  const other = notes.filter((x) => !summaryOf(x));
+  // Shown only when something came up empty: a channel with 0 kept, one that couldn't be read, or a notice.
+  if (!other.length && !sums.some((x) => !x.st.kept)) return "";
+  const offAll = sums.filter((x) => x.state === "off");
+  const go = `<a href="#channels" class="btn3 rerunb" data-go-page="channels">Go to Channels</a>`;
+  let banner = "";
+  if (offAll.length) banner = `<div class="rn-banner"><b>${offAll.length === sums.length ? "Nothing could be read." : "Some channels weren't read."}</b> ${offAll.map((x) => `<span class="rn-inl">${chTile(x.ch)}${esc(CH_LABEL[x.ch] || x.ch)}</span>`).join(" ")} ${offAll.length === 1 ? "is" : "are"} switched off in your Chime In extension. On the Channels page, click <b>Switch on and recheck all</b>, then start the run again.<div>${go}</div></div>`;
+  const rows = sums.filter((x) => x.state !== "off").map((x) => {
+    const badge = x.state === "ok" ? `<span class="rn-badge ok">${x.st.kept} new card${x.st.kept === 1 ? "" : "s"}</span>` : x.state === "unread" ? `<span class="rn-badge warn">Couldn't read</span>` : `<span class="rn-badge none">Nothing new</span>`;
+    const chips = Object.entries(x.dropped).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `<span class="rn-chip">${v} ${esc(k)}</span>`).join("");
+    return `<div class="rn-row"><div class="rn-ch">${chTile(x.ch)}${esc(CH_LABEL[x.ch] || x.ch)}</div><div class="rn-stats"><span><b>${x.st.read}</b> read</span><span><b>${x.st.found}</b> fresh</span><span><b>${x.st.kept}</b> kept</span></div>${badge}${chips ? `<div class="rn-chips"><span class="rn-why">Left out:</span>${chips}</div>` : ""}${x.advice ? `<p class="rn-tip">${esc(x.advice)}</p>` : ""}</div>`;
+  }).join("");
+  const extra = other.filter((x) => !(offAll.length && /switched off/i.test(x.original))).map((x) => `<div class="rn-banner">${esc(x.original)}${x.o && x.o.action === "channels" ? `<div>${go}</div>` : ""}</div>`).join("");
+  const expand = offAll.length === sums.length && sums.length ? "" : `<div class="rn-more"><div><b>Want more to answer today?</b> Chime In can read the places you watch that today's run didn't get to, and scroll further in your feeds.</div><button type="button" class="btn3 rerunb" id="expand">Expand the list for today?</button><p class="m" id="expand-msg" role="status"></p></div>`;
+  return `<details class="runnotes"${open ? " open" : ""}><summary>From today's run: channels that came up empty</summary>${banner}${extra}${rows ? `<div class="rn-rows">${rows}</div>` : ""}${expand}</details>`;
+}
+
 const SCAN = (show) => `<div class="scan"${show ? "" : " hidden"} id="scan" aria-hidden="true"><div class="track">${["sk", "fb", "ig", "li", "yt", "ss", "sk", "fb", "ig", "li", "yt", "ss"].map((c) => `<span class="pg ${c}"><i></i><i></i><i></i></span>`).join("")}</div><div class="glass"><span class="lens"></span><span class="handle"></span></div></div>`;
 function listPage(drafts, tz, keys = new Set(), rr = { today: false, left: RERUN_PER_MONTH }) {
   let today;
@@ -515,7 +566,7 @@ ${/like/i.test(it.kind + " " + it.where + " " + it.title) && !/likes? only/i.tes
   return `<section class="lead">${rr.running ? "" : SCAN(false)}${rerunBtn}
 <dialog id="rerun-dlg" class="dlg"><h2>Clear and re-run?</h2><p>This clears today's list and starts a fresh run now. Your Chime In extension reads your channels in Chrome, and new cards appear here as they're ready.</p><p class="m">You can do this once a day. <b>${rr.left}</b> left this month.</p><div class="dbtns"><button type="button" class="btn3 rm" id="rerun-no">Cancel</button><button type="button" class="btn3 addc" id="rerun-yes">Yes, clear and re-run</button></div></dialog><div class="eye">Today ${esc(today)}</div><h1>Today's List</h1>${items.length ? '<p class="big">' : ""}${items.length ? (items.length - count("past")) + " new today" + (count("past") ? ", " + count("past") + " still open from the last 48 hours" : "") + ". Edit, approve or skip each one. Nothing is ever posted without your Approve: a Skool reply goes out right away from your browser; for other sites, Approve copies your reply and gives you a link to the post to paste it."  : ""}${items.length ? "</p>" : empty}
 </section>
-<div class="lcols"><div class="lmain">${notes.length ? `<details class="runnotes"${items.length ? "" : " open"}><summary>From today's run: what was read and why things were left out (${notes.length})</summary><ul>${notes.map((x) => `<li>${esc(x.original)}</li>`).join("")}</ul></details>` : ""}${filters}${cards}</div>
+<div class="lcols"><div class="lmain">${filters}${cards}${runNotes(notes, true)}</div>
 <aside class="chat" id="chat"><div class="chead"><h2>Ask Chime In</h2><button type="button" class="cclose" id="chat-close" aria-label="Close chat">×</button></div><p class="m">Ask about today's list, your settings or your notes. For example: "why is item 3 on the list?", "make item 5 warmer", "which groups did you read today?"</p><div class="log" id="chat-log"></div><div class="cin"><textarea id="chat-q" rows="5" placeholder="Type a question… (Enter sends, Shift+Enter for a new line)" aria-label="Ask Chime In"></textarea><div class="cbtns"><button type="button" class="clr" id="chat-clear">Clear chat</button><button type="button" class="btn2" id="chat-go">Send</button></div></div></aside></div>
 <button type="button" class="chatfab" id="chatfab" aria-controls="chat">💬 Ask Chime In</button>`;
 }
@@ -609,7 +660,16 @@ main{flex:1;max-width:1040px;margin:0 auto;padding:28px 32px}
 .lcols{display:flex;gap:20px;align-items:flex-start}.lmain{flex:1;min-width:0}
 .ifilter{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}.ifilter button{font:inherit;font-size:14px;font-weight:700;padding:7px 14px;border-radius:999px;border:1px solid #E4DED4;background:#fff;color:#1C1A17;cursor:pointer}.ifilter button span{font-weight:600;color:#6B645B;margin-left:4px}.ifilter button.on{background:#1C1A17;color:#fff;border-color:#1C1A17}.ifilter button.on span{color:#d8d2c8}.ifilter button:disabled{opacity:.45;cursor:default}.lmain .item[hidden]{display:none}
 .item .ago{font-size:12px;font-weight:700;color:#6B645B;background:#F3EFE9;border-radius:999px;padding:2px 9px}.item.past{background:#FCFBF9}
-.lead{position:relative}.rerun{position:absolute;top:0;right:0;display:flex;flex-direction:column;align-items:flex-end;gap:6px;max-width:320px;text-align:right}.rerun .m{color:#6B645B;font-size:13px}.runnotes{background:#fff;border:1px solid #E9E3DA;border-radius:12px;padding:12px 16px;margin:0 0 16px;font-size:14px;color:#45403A}.runnotes summary{cursor:pointer;font-weight:700;color:#1C1A17}.runnotes ul{margin:10px 0 0;padding-left:18px}.runnotes li{margin:6px 0;line-height:1.5}
+.lead{position:relative}.rerun{position:absolute;top:0;right:0;display:flex;flex-direction:column;align-items:flex-end;gap:6px;max-width:320px;text-align:right}.rerun .m{color:#6B645B;font-size:13px}.runnotes{background:#fff;border:1px solid #E9E3DA;border-radius:14px;padding:16px 18px;margin:0 0 18px;font-size:14px;color:#45403A}.runnotes summary{cursor:pointer;font:700 15px Inter,sans-serif;color:#1C1A17;list-style:none}.runnotes summary::-webkit-details-marker{display:none}.runnotes summary::before{content:"▸";display:inline-block;margin-right:8px;color:#B54A22;transition:transform .15s}.runnotes[open] summary::before{transform:rotate(90deg)}
+.rn-banner{margin:14px 0 4px;padding:14px 16px;border-radius:12px;background:#FDF0E7;border:1px solid #F5D3BF;color:#7C2D12;line-height:1.55}.rn-banner div{margin-top:10px}.rn-banner a.rerunb{display:inline-block;text-decoration:none}
+.rn-rows{margin-top:12px;display:flex;flex-direction:column}.rn-row{display:grid;grid-template-columns:150px 1fr auto;gap:6px 14px;align-items:center;padding:12px 0;border-top:1px solid #F1ECE4}.rn-row:first-child{border-top:0}
+.rn-ch{font-weight:700;color:#1C1A17;display:flex;align-items:center;gap:10px}.rn-tile{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:7px;color:#fff;font:800 12px Inter,sans-serif;letter-spacing:-.3px;flex:0 0 26px}.rn-inl{display:inline-flex;align-items:center;gap:6px;margin:2px 6px 2px 0;font-weight:700;vertical-align:middle}.rn-inl .rn-tile{width:20px;height:20px;flex-basis:20px;font-size:10px;border-radius:5px}.rn-dot{width:10px;height:10px;border-radius:50%;background:#bbb}.rn-dot.skool{background:#F59E0B}.rn-dot.facebook{background:#1877F2}.rn-dot.instagram{background:#E1306C}.rn-dot.linkedin{background:#0A66C2}.rn-dot.youtube{background:#FF0000}.rn-dot.substack{background:#FF6719}
+.rn-stats{display:flex;gap:16px;color:#6B645B;font-size:13px}.rn-stats b{color:#1C1A17;font-size:15px;margin-right:3px}
+.rn-badge{font-size:12px;font-weight:700;border-radius:999px;padding:3px 10px;white-space:nowrap}.rn-badge.ok{background:#ECFDF3;color:#166534}.rn-badge.none{background:#F3EFE9;color:#6B645B}.rn-badge.warn{background:#FEF3C7;color:#92400E}
+.rn-chips{grid-column:2 / 4;display:flex;flex-wrap:wrap;gap:6px;align-items:center}.rn-why{font-size:12px;color:#8A8378;margin-right:2px}.rn-chip{font-size:12px;background:#FAF8F5;border:1px solid #EFE9E0;border-radius:999px;padding:2px 9px;color:#45403A}
+.rn-more{margin-top:14px;padding:14px 16px;border-radius:12px;background:#FAF8F5;border:1px dashed #E4DED4;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}.rn-more>div{flex:1 1 260px;line-height:1.5}.rn-more .m{flex-basis:100%;margin:0;color:#6B645B;font-size:13px}
+.rn-tip{grid-column:2 / 4;margin:0;font-size:13px;color:#6B645B}
+@media (max-width:820px){.rn-row{grid-template-columns:1fr auto}.rn-stats{grid-column:1 / 3}.rn-chips,.rn-tip{grid-column:1 / 3}}
 .scan{position:relative;height:96px;margin:18px 0 6px;max-width:520px;overflow:hidden;border-radius:14px;background:#fff;border:1px solid #EFE9E0;-webkit-mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent);mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent)}
 .scan .track{position:absolute;top:22px;left:0;display:flex;gap:22px;width:max-content;animation:ci-slide 9s linear infinite}
 .scan .pg{position:relative;width:40px;height:52px;border-radius:6px;background:#fff;border:1.5px solid #E4DED4;box-shadow:0 2px 6px rgba(28,26,23,.06);padding:9px 7px;box-sizing:border-box;display:flex;flex-direction:column;gap:5px;animation:ci-read 9s linear infinite}
@@ -702,9 +762,14 @@ msg.textContent=d.message||d.error||'';if(d.cleared){b.disabled=true;[].slice.ca
 (function(){var b=document.getElementById('start-now'),msg=document.getElementById('start-msg');if(!b)return;
 b.addEventListener('click',function(){b.disabled=true;busy(b,'Starting…');fetch('/account/rerun',{method:'POST',headers:{'content-type':'application/json','x-ci-csrf':document.getElementById('acct').dataset.csrf},body:JSON.stringify({start:true})}).then(function(r){return r.json()}).then(function(d){msg.textContent=d.message||d.error||'';if(d.started){b.hidden=true;try{window.dispatchEvent(new Event('chimein-work'));}catch(e){}watchRun();}else{b.disabled=false;b.textContent='Start today\u2019s run now';}}).catch(function(){b.disabled=false;b.textContent='Start today\u2019s run now';msg.textContent='Something went wrong. Try again.';});});})();
 // While an app run is going, check every 20 seconds and reload when new cards are ready.
-function watchRun(){var last=null,k=0;(function tick(){fetch('/account/run',{headers:{'x-ci-csrf':document.getElementById('acct').dataset.csrf}}).then(function(r){return r.json()}).then(function(d){var m=document.getElementById('start-msg')||document.getElementById('run-live')||document.getElementById('rerun-msg');var sc=document.getElementById('scan');if(sc)sc.hidden=d.status!=='running';if(d.status==='running'&&m){m.hidden=false;busy(m,'Reading your channels… '+d.done+' of '+d.total+' places done, '+d.items+' new cards so far.');}
+function watchRun(){var last=null,k=0;(function tick(){fetch('/account/run',{headers:{'x-ci-csrf':document.getElementById('acct').dataset.csrf}}).then(function(r){return r.json()}).then(function(d){var m=document.getElementById('start-msg')||document.getElementById('run-live')||document.getElementById('expand-msg')||document.getElementById('rerun-msg');var sc=document.getElementById('scan');if(sc)sc.hidden=d.status!=='running';if(d.status==='running'&&m){m.hidden=false;busy(m,'Reading your channels… '+d.done+' of '+d.total+' places done, '+d.items+' new cards so far.');}
 if(last!==null&&d.items>last||d.status==='done'){location.reload();return;}last=d.items;if(++k<120)setTimeout(tick,20000);}).catch(function(){if(++k<120)setTimeout(tick,20000);});})();}
 if(document.getElementById('acct')&&document.getElementById('acct').dataset.run==='running')watchRun();
+// "Expand the list for today?"
+(function(){var b=document.getElementById('expand'),msg=document.getElementById('expand-msg');if(!b)return;
+b.addEventListener('click',function(){b.disabled=true;busy(b,'Starting…');fetch('/account/rerun',{method:'POST',headers:{'content-type':'application/json','x-ci-csrf':document.getElementById('acct').dataset.csrf},body:JSON.stringify({expand:true})}).then(function(r){return r.json()}).then(function(d){say(msg,d.message||d.error||'');if(d.started){b.hidden=true;try{window.dispatchEvent(new Event('chimein-work'));}catch(e){}var sc=document.getElementById('scan');if(sc){sc.hidden=false;b.parentNode.insertBefore(sc,msg);}watchRun();}else{b.disabled=false;b.textContent='Expand the list for today?';}}).catch(function(){b.disabled=false;b.textContent='Expand the list for today?';msg.textContent='Something went wrong. Try again.';});});})();
+// "Go to Channels" inside the run notes.
+document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('[data-go-page]');if(!a)return;e.preventDefault();var l=document.querySelector('#side a[data-go="'+a.getAttribute('data-go-page')+'"]');if(l)l.click();});
 // Log out (bottom of the left menu).
 (function(){var b=document.getElementById('logout');if(!b)return;b.addEventListener('click',function(){b.disabled=true;busy(b,'Logging out…');fetch('/account/logout',{method:'POST'}).then(function(){location.href='/setup';},function(){location.href='/setup';});});})();
 // Left menu: four pages, remembered in the address (#list, #channels, #settings, #targets).

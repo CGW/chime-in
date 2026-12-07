@@ -74,8 +74,8 @@ export async function startSweep(env, m, plan, st, kind = "rerun") {
   await db.prepare("INSERT INTO sweep_runs (id, member_id, started, status, total, stats, kind) VALUES (?,?,?,?,?,?,?)").bind(id, m.id, now(), "running", ids.length, JSON.stringify(stats), kind).run();
   await appendDrafts(env, m.id, `\n## Sweep ${today(st)} (Chime In app ${kind === "daily" ? "daily run" : "re-run"}, run ${id}, started ${now().slice(11, 16)} UTC)`);
   const notes = [];
-  if (!ext.connected) notes.push({ status: "info", platform: "", kind: "fyi", original: "Your Chime In extension isn't connected in Chrome, so nothing could be read. Open the Channels page and connect this browser, then start the run again.", draft: "" });
-  else if (off.length) notes.push({ status: "info", platform: "", kind: "fyi", original: `Not read: ${off.map((c) => LABEL[c] || c).join(", ")}. ${off.length === 1 ? "It's" : "They're"} switched off in your Chime In extension in this browser. Go to Channels and click "Switch on and recheck all", then start the run again.`, draft: "" });
+  if (!ext.connected) notes.push({ status: "info", platform: "", kind: "notice", action: "channels", original: "Your Chime In extension isn't connected in Chrome, so nothing could be read. Open the Channels page and connect this browser, then start the run again.", draft: "" });
+  else if (off.length) notes.push({ status: "info", platform: "", kind: "notice", action: "channels", off, original: `Not read: ${off.map((c) => LABEL[c] || c).join(", ")}. ${off.length === 1 ? "It's" : "They're"} switched off in your Chime In extension in this browser. Go to Channels and click "Switch on and recheck all", then start the run again.`, draft: "" });
   if (notes.length) await saveItems(env, m.id, st, notes);
   if (!ids.length) await db.prepare("UPDATE sweep_runs SET status='done', finished=? WHERE id=?").bind(now(), id).run();
   return { id, jobs: ids.length, off };
@@ -98,6 +98,8 @@ export async function sweepResult(env, m, jobRow, r) {
     else if (meta.step === "yt_videos") await ytVideos(env, m, runId, meta, r, add);
     else if (meta.step === "text") items.push(...await fromText(env, m, st, meta, job, r, add));
   } catch (e) { add.failed = 1; add.dropped["error: " + s(e && e.message).slice(0, 80)] = 1; }
+  if (add.read && meta.id && !meta.home && (meta.step === "skool_feed" || (meta.step === "text" && meta.ch !== "instagram" && !/feed/i.test(s(meta.name))) || meta.step === "ig_profile"))
+    await env.DB.prepare("INSERT INTO member_sweeps (member_id,platform,group_id,last_swept) VALUES (?,?,?,?) ON CONFLICT(member_id,platform,group_id) DO UPDATE SET last_swept=excluded.last_swept").bind(m.id, ch, s(meta.id), now()).run().catch(() => {});
   if (items.length) await saveItems(env, m.id, st, items);
   add.kept = items.filter((x) => x.status !== "info").length;
   await bump(env, runId, ch, add);
@@ -324,7 +326,8 @@ async function maybeFinish(env, m, runId, st) {
     const why = Object.entries(c.dropped || {}).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${v} ${k}`).join(", ");
     let t = `${LABEL[ch] || ch}: read ${c.read} page${c.read === 1 ? "" : "s"}, ${c.found} fresh, ${c.kept} kept` + (why ? ` (dropped: ${why})` : "") + (c.failed ? `. ${c.failed} couldn't be read` : "") + ".";
     if (!c.kept) t += " " + (c.read === 0 ? `Nothing was read on ${LABEL[ch] || ch}: check the channel is switched on and you're signed in there in Chrome (Channels page, Recheck).` : HOW_MORE[ch] || "");
-    lines.push({ status: "info", platform: ch, kind: "fyi", original: t, draft: "" });
+    const off = c.read === 0 && Object.keys(c.dropped || {}).some((k) => /switched off/i.test(k));
+    lines.push({ status: "info", platform: ch, kind: "summary", stats: { read: c.read, found: c.found, kept: c.kept, failed: c.failed }, dropped: c.dropped || {}, state: off ? "off" : c.read === 0 ? "unread" : c.kept ? "ok" : "empty", advice: c.kept ? "" : c.read === 0 ? (off ? "" : "Check you're signed in to " + (LABEL[ch] || ch) + " in Chrome, then Recheck on the Channels page.") : (HOW_MORE[ch] || ""), original: t, draft: "" });
   }
   if (lines.length) await saveItems(env, m.id, st, lines);
 }
@@ -382,4 +385,15 @@ export async function dailySweeps(env, at = new Date()) {
     started.push({ member: r.id, run: run.id, jobs: run.jobs });
   }
   return started;
+}
+
+// "Expand the list for today?": read the watched places that today's runs haven't read yet (the plan picks the
+// least recently read first), plus a deeper scroll of the feeds. Home spaces were already covered.
+export async function expandSweep(env, m, plan, st) {
+  const day = today(st);
+  const tz = st.timezone || "Europe/Rome";
+  const notToday = (g) => !g.last_checked_by_you || new Date(g.last_checked_by_you).toLocaleDateString("en-CA", { timeZone: tz }) !== day;
+  const more = (plan.check_today || []).filter(notToday);
+  const p2 = { ...plan, home: [], check_today: more, feeds: plan.feeds || [] };
+  return { ...(await startSweep(env, m, p2, st, "expand")), places: more.length };
 }

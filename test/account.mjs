@@ -240,4 +240,14 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   await DB.prepare("INSERT INTO web_sessions (hash,member_id,kind,expires,created) VALUES (?,?,?,?,?)").bind(await sha(tok4), "m1", "setup", Date.now() + 1e9, new Date().toISOString()).run();
   const pg = await (await worker.fetch(new Request(O + "/account", { headers: { cookie: "ci_setup=" + tok4 } }), env)).text();
   ok("run notes show (open when there are no cards)", /<details class="runnotes" open><summary>From today's run/.test(pg) && /Not read: Skool/.test(pg));
+  await DB.prepare("UPDATE member_notes SET content=? WHERE member_id='m1' AND file='Drafts'").bind("## Sweep " + today + "\nITEM " + JSON.stringify({ n: 1, status: "info", kind: "fyi", original: "Skool: read 0 pages, 0 fresh, 0 kept (dropped: 27 Skool is switched off). 27 couldn't be read." }) + "\nITEM " + JSON.stringify({ n: 2, status: "info", kind: "summary", platform: "facebook", stats: { read: 6, found: 12, kept: 2 }, dropped: { "promo": 5, "off-theme": 3 }, state: "ok" })).run();
+  const pg5 = await (await worker.fetch(new Request(O + "/account", { headers: { cookie: "ci_setup=" + tok4 } }), env)).text();
+  ok("switched-off channels become one banner with Go to Channels", /class="rn-banner"><b>Some channels weren't read\.<\/b> <span class="rn-inl">.*?Skool<\/span> is switched off/.test(pg5) && /data-go-page="channels"/.test(pg5));
+  ok("Expand the list for today? offered in the panel", /id="expand"[^>]*>Expand the list for today\?/.test(pg5));
+  const cs5 = (pg5.match(/data-csrf="([a-f0-9]+)"/) || [])[1];
+  await DB.prepare("UPDATE sweep_runs SET status='done' WHERE member_id='m1'").run();
+  const ex = await worker.fetch(new Request(O + "/account/rerun", { method: "POST", headers: { cookie: "ci_setup=" + tok4, origin: O, "content-type": "application/json", "x-ci-csrf": cs5 }, body: JSON.stringify({ expand: true }) }), env).then((x) => x.json());
+  ok("Expand answers in plain words (here: Skool is switched off in the extension)", ex.ok && /switched off|Nothing more to read|Expanding today's list/.test(ex.message), JSON.stringify(ex));
+  ok("the panel sits at the bottom, after the cards", pg5.indexOf('class="runnotes"') > pg5.indexOf('class="lmain"'));
+  ok("read channels get a tidy row: read / fresh / kept, badge, left-out chips", /rn-tile" style="background:#1877F2/.test(pg5) && /<b>6<\/b> read/.test(pg5) && /2 new cards/.test(pg5) && /rn-chip">5 promo/.test(pg5));
 }
