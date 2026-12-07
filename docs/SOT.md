@@ -1,6 +1,6 @@
 # Chime In: Source of Truth (pointer)
 
-Last updated: 3 Dec 2026, 17:00 Rome (S735)
+Last updated: 7 Dec 2026, 21:50 Rome (S739)
 
 **The full, current SOT lives in the Claude project "Dreamtech / Tech Mastery For Entrepreneurs", doc `chime-in/SOT.md`.** This repo copy is a pointer so the two can't drift apart. The Chrome Web Store sheet (every field, reviewer account, assets) is the project doc `chime-in/CWS-listing.md`.
 
@@ -19,3 +19,4 @@ Last updated: 3 Dec 2026, 17:00 Rome (S735)
 | Date | Change |
 | --- | --- |
 | 2026-12-03 | S735: beta extension flow; sweep parity with "Chime-In: Skool"; server tests; extension 0.4.1 (working popup button); privacy page with Limited Use statement; submitted to the Chrome Web Store. Full SOT moved to the Claude project; this file is now a pointer. |
+| 2026-12-07 | S739 (`fb74ce4`, 250 checks): Claude-free web app (Today's List, Approve posts via the extension, cron daily runs, live progress, ready email), web setup with automatic Targeting, drafts held to AI detector 4/10, extension 0.7.0 with the screens on the site (generic Allow control, page bridge, version gating, kill switch); 0.7.0 submitted to the Chrome Web Store. Full state: project doc `chime-in/SOT.md`. |
