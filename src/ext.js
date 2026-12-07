@@ -1,6 +1,6 @@
 import { ICON_LINKS } from "./icon.js";
 import { helpBody, HELP_CSS } from "./help.js";
-import { handleWork, workCount } from "./work.js";
+import { handleWork, workCount, callWorkAdmin } from "./work.js";
 // Chime In extension: server side (install link, pairing, channels, heartbeat).
 //
 // The extension is thin: it reads posts as plain data and posts what it is told. Everything
@@ -357,6 +357,8 @@ export async function handleExt(request, env, url, path) {
 // ---------- owner tool ----------
 export async function callExtAdmin(env, origin, m, name, a) {
   if (name !== "chimein_admin_extension") return undefined;
+  // Same owner-only test as chimein_admin_work, reachable from clients that still have the older tool list.
+  if (a.work_action) return callWorkAdmin(env, m, { ...a, action: a.work_action });
   const email = s(a.email).trim().toLowerCase();
   const target = email ? await env.DB.prepare("SELECT * FROM members WHERE email=? ORDER BY active DESC, created LIMIT 1").bind(email).first() : m;
   if (!target) throw new Error("No member with that email.");
