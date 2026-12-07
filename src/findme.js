@@ -122,7 +122,16 @@ export async function findResult(env, m, jobRow, r) {
       if (step === "ss_me") { const h = s(r.body); const d = (h.match(/<meta[^>]+name="description"[^>]+content="([^"]*)"/i) || h.match(/<meta[^>]+property="og:description"[^>]+content="([^"]*)"/i) || [])[1]; data.sources.substack = s(d).slice(0, 800); }
     } else data.sources["error_" + step] = s(r && r.error).slice(0, 120);
   } catch (e) { data.sources["error_" + step] = s(e && e.message).slice(0, 120); }
-  if ((job.meta || {}).extra) { await save(env, m.id, run, data); return; }
+  if ((job.meta || {}).extra) {
+    // A bonus read can land while the themes are being made: merge just what it found into the latest
+    // saved search, never write back the copy read before (that undid a finished search).
+    const fresh = await load(env, m.id);
+    if (fresh.run !== run) return;
+    fresh.data.sources = { ...(fresh.data.sources || {}), ...data.sources };
+    for (const a of data.accounts || []) addAcct(fresh.data, a);
+    await save(env, m.id, run, fresh.data);
+    return;
+  }
   data.pending = Math.max(0, (data.pending || 1) - 1);
   await save(env, m.id, run, data);
   if (!data.pending) await finish(env, m, run, data);
@@ -201,6 +210,9 @@ async function finish(env, m, run, data) {
       data.themes = (Array.isArray(j.themes) ? j.themes : []).map((x) => s(x).trim()).filter(Boolean).slice(0, 10);
     } catch (e) { data.themes_error = s(e && e.message).slice(0, 120); }
   }
+  // Keep anything a bonus read added while Haiku was working.
+  const fresh = await load(env, m.id);
+  if (fresh.run === run && fresh.data) { data.sources = { ...(fresh.data.sources || {}), ...data.sources }; for (const a of fresh.data.accounts || []) addAcct(data, a); }
   await save(env, m.id, run, data);
 }
 
@@ -215,6 +227,11 @@ export async function findStatus(env, m) {
       const nowOn = Object.keys(ext.channels).filter((c) => ext.channels[c].enabled).sort().join();
       if (nowOn && nowOn !== st.data.channels_on.slice().sort().join()) { await startFind(env, m); st = await load(env, m.id); }
     }
+  }
+  // Safety net: nothing left to wait for but not marked done (a lost write, a crash): finish now.
+  if (st.run && st.data && !st.data.done && !st.data.pending && Date.now() - Date.parse(st.data.started || 0) > 8000) {
+    await finish(env, m, st.run, st.data);
+    st = await load(env, m.id);
   }
   return { run: st.run || null, updated: st.updated, ...st.data };
 }

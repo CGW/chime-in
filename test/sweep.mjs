@@ -118,3 +118,13 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const st = await findStatus(env, { id: "m1" });
   ok("instant: done in the same request with the community they run", st.done === true && (st.accounts || []).some((a) => a.id === "tech-mastery") && Date.now() - t0 < 5000, JSON.stringify({ done: st.done, n: (st.accounts || []).length }));
 }
+
+// A bonus read (Instagram bio) landing after the search finished must not undo it.
+{
+  const { startFind, findResult, findStatus } = await import(SRC + "/findme.js");
+  await startFind(env, { id: "m1" });
+  const st0 = await findStatus(env, { id: "m1" });
+  await findResult(env, { id: "m1" }, { batch: "find:" + st0.run, job: JSON.stringify({ meta: { step: "ig_me", extra: true } }) }, { ok: true, body: JSON.stringify({ text: "bio here" }) });
+  const st = await findStatus(env, { id: "m1" });
+  ok("late Instagram bio keeps the search finished", st.done === true && st.sources.instagram === "bio here", JSON.stringify({ done: st.done, ig: st.sources && st.sources.instagram }));
+}
