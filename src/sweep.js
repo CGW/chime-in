@@ -234,7 +234,9 @@ async function fromText(env, m, st, meta, job, r, add) {
   for (const [k, v] of Object.entries(parsed.dropped || {})) add.dropped[k] = (add.dropped[k] || 0) + (+v || 1);
   const items = [];
   for (const x of (parsed.items || []).slice(0, 3)) {
-    const li = /^\[?L(\d+)\]?$/.exec(s(x.link).trim()); const link = li && links[+li[1]] ? links[+li[1]].split(" ")[1] : s(x.link);
+    // A single post or video page: the card links to that page itself (the links on it point at OTHER posts).
+    const onePost = /instagram\.com\/(?:[^/]+\/)?(p|reel)\/|youtube\.com\/(watch|shorts)|\/posts\/|\/permalink\//.test(s(job.url));
+    const li = /^\[?L(\d+)\]?$/.exec(s(x.link).trim()); const link = onePost ? s(job.url) : li && links[+li[1]] ? links[+li[1]].split(" ")[1] : s(x.link);
     items.push({ platform: meta.ch, community: meta.name, post_title: s(x.post_title).slice(0, 140), post_author: s(x.post_author), kind: s(x.kind) || "comment", person: s(x.person), link: /^https:\/\//.test(link) ? link : job.url, post_date: s(x.post_date), original: s(x.original).slice(0, 3000), context: s(x.context).slice(0, 400), draft: s(x.draft), tag: s(x.tag), bucket: meta.home ? "home" : "outreach", rule: meta.home ? "home" : "outside", ai_risk: s(x.ai_risk) || "low" });
   }
   return await checkDrafts(env, items);
@@ -302,7 +304,7 @@ function pickSystem(sot, st) {
   return `${system(sot)}
 
 You are also choosing what is worth answering. You get one page of a social site (as text) or one thread.
-Keep only real questions, struggles or discussions that fit their themes below, from the last 48 hours (own spaces: last 7 days), that nobody has already answered well, and that they have NOT already answered themselves. Skip ads, promos, memes, news, giveaways, job posts and anything the community rules forbid. At most 3 items.
+Keep only real questions, struggles or discussions that fit their themes below, from the last 48 hours (own spaces: last 7 days). Ages on the page are often short ("5h", "3d", "2w", "7w", "1y"): anything shown in weeks ("w"), months or years is too old, and when you can't tell an item's age, leave it out. Keep only items that nobody has already answered well, and that they have NOT already answered themselves. Skip ads, promos, memes, news, giveaways, job posts and anything the community rules forbid. At most 3 items.
 ${themes}
 ${avoid}
 

@@ -268,6 +268,7 @@ ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser |
 <h3 style="margin-top:18px">Post for me</h3>
 <p class="m">When you approve a reply, Chime In posts it for you through the extension (Chrome, extension 0.7.1 or newer). Skool always. Switch these on to have Facebook and Instagram replies posted too; off, the reply is copied and the post opens for you to paste. Instagram and Facebook watch for automated activity: posting a few approved replies a day, spaced out, keeps the risk low but not zero.</p>
 <label class="sw"><input type="checkbox" data-k="post_for_me" value="facebook"${st.post_for_me && st.post_for_me.facebook ? " checked" : ""}> Facebook</label>
+<p class="m">Limits: up to 5 Instagram and 10 Facebook replies posted for you in any 24 hours. After that, you post the rest yourself (the reply is copied and the post opens).</p>
 <label class="sw"><input type="checkbox" data-k="post_for_me" value="instagram"${st.post_for_me && st.post_for_me.instagram ? " checked" : ""}> Instagram</label></section>
 
 <section><h2>Your own spaces</h2><p class="m">Communities, pages and accounts you run. Chime In checks these first every run.</p><div class="lists">${listBlock("home", "Home", HINTS)}</div></section>
@@ -314,10 +315,20 @@ const POST_RECIPES = {
   instagram: { editors: ['textarea[aria-label*="omment" i]', 'textarea[aria-label*="ommento" i]', "form textarea"], submit: "button", submit_text: ["Post", "Pubblica", "Publicar", "Publier", "Posten", "Share"] },
   facebook: { editors: ['div[role="textbox"][contenteditable="true"][aria-label*="omment" i]', 'div[role="textbox"][contenteditable="true"][aria-label*="ommento" i]', 'div[role="textbox"][contenteditable="true"][aria-label*="isposta" i]', 'div[role="textbox"][contenteditable="true"]'], submit: "enter" },
 };
-// "Post for me" is on for this site, and the browser's extension can do it (0.7.1+).
+// Posted for them at most this many a day per site; after that, they post the rest themselves (copied + opened).
+// Instagram is the strictest about automated activity.
+export const POST_PER_DAY = { instagram: 5, facebook: 10 };
+async function postedToday(env, m, p) {
+  const since = new Date(Date.now() - 24 * 36e5).toISOString();
+  const host = p === "instagram" ? "%instagram.com%" : "%facebook.com%";
+  const r = await env.DB.prepare("SELECT COUNT(*) AS n FROM ext_jobs WHERE member_id=? AND batch LIKE 'post:%' AND created>? AND job LIKE '%\"kind\":\"comment\"%' AND job LIKE ?").bind(m.id, since, host).first().catch(() => null);
+  return (r && r.n) || 0;
+}
+// "Post for me" is on for this site, the browser's extension can do it (0.7.1+), and today's limit isn't reached.
 async function canPostFor(env, m, p) {
   const { settings: st } = await getSettings(env, m.id);
   if (!(st.post_for_me && st.post_for_me[p])) return false;
+  if (POST_PER_DAY[p] && (await postedToday(env, m, p)) >= POST_PER_DAY[p]) return "limit";
   const ext = await extStatus(env, m).catch(() => null);
   const v = s(ext && ext.browsers && ext.browsers[0] && ext.browsers[0].version);
   const { versionLess } = await import("./work.js");
@@ -369,7 +380,7 @@ async function itemAction(env, m, b) {
     const reply = o.draft || "";
     const isLike = /like/i.test(s(o.kind)) && !reply;
     const isNewPost = /promo|new post|own post|intro/i.test(s(o.kind)) && !/comment|reply/i.test(s(o.kind));
-    let posting = false;
+    let posting = false, limitHit = false;
     const isSkool = /^skool/i.test(s(o.platform));
     // Likes card: like every post and comment on it (Skool's own vote call, through the extension).
     if (to2 === "approved" && isSkool && Array.isArray(o.like_targets) && o.like_targets.length) {
@@ -383,7 +394,7 @@ async function itemAction(env, m, b) {
     }
     // Facebook and Instagram (extension 0.7.1+, only with "Post for me" switched on for that site): the extension
     // types the approved reply into the post's comment box. Otherwise it's copied and the post opened.
-    else if (to2 === "approved" && POST_RECIPES[s(o.platform).toLowerCase()] && reply && /^https:\/\//.test(s(o.link)) && !isLike && !isNewPost && await canPostFor(env, m, s(o.platform).toLowerCase())) {
+    else if (to2 === "approved" && POST_RECIPES[s(o.platform).toLowerCase()] && reply && /^https:\/\//.test(s(o.link)) && !isLike && !isNewPost && (limitHit = await canPostFor(env, m, s(o.platform).toLowerCase())) === true) {
       const p = s(o.platform).toLowerCase(), rc = POST_RECIPES[p];
       const text = p === "instagram" && /reply/i.test(s(o.kind)) && o.person && !/^@/.test(reply) && !/\s/.test(s(o.person)) ? "@" + s(o.person).replace(/^@/, "") + " " + reply : reply;
       const [id] = await queueJobs(env, m.id, [{ kind: "comment", url: o.link, text, ...rc, approved_item: String(o.n) }], "post:" + it.key);
@@ -397,7 +408,7 @@ async function itemAction(env, m, b) {
     const j = text.lastIndexOf(it.raw);
     if (j < 0) return { error: "changed", message: "Your list changed meanwhile. Reload the page." };
     await db.prepare("UPDATE member_notes SET content=?, updated=? WHERE member_id=? AND file='Drafts'").bind(text.slice(0, j) + raw + text.slice(j + it.raw.length), new Date().toISOString(), m.id).run();
-    return { ok: true, status: o.status, posting, copy: to2 === "approved" && !posting && reply && o.link ? { text: reply, link: o.link } : null, message: posting ? (Array.isArray(o.like_targets) && o.like_targets.length ? "Approved. Liking them on Skool now…" : o.channel_id ? "Approved. Sending your message on Skool now…" : "Approved. Posting on " + (LABEL[s(o.platform).toLowerCase()] || "Skool") + " now…") : to2 === "approved" ? (reply && o.link ? "Copied your reply. Open the post and paste it there." : isLike ? "Approved. Likes aren't sent for you yet: open the post and like them yourself." : "Approved. Chime In can't post this one for you: open it and post it yourself.") : to2 === "skipped" ? "Skipped." : "Saved." };
+    return { ok: true, status: o.status, posting, copy: to2 === "approved" && !posting && reply && o.link ? { text: reply, link: o.link } : null, limit: limitHit === "limit" ? `You've had ${POST_PER_DAY[s(o.platform).toLowerCase()]} ${LABEL[s(o.platform).toLowerCase()]} replies posted for you in the last 24 hours, the most Chime In posts a day to keep your account safe. Post this one yourself:` : "", message: posting ? (Array.isArray(o.like_targets) && o.like_targets.length ? "Approved. Liking them on Skool now…" : o.channel_id ? "Approved. Sending your message on Skool now…" : "Approved. Posting on " + (LABEL[s(o.platform).toLowerCase()] || "Skool") + " now…") : to2 === "approved" ? (reply && o.link ? "Copied your reply. Open the post and paste it there." : isLike ? "Approved. Likes aren't sent for you yet: open the post and like them yourself." : "Approved. Chime In can't post this one for you: open it and post it yourself.") : to2 === "skipped" ? "Skipped." : "Saved." };
   }
   if (draft && draft !== it.draft) {
     raw = it.draft && raw.includes(it.draft) ? raw.replace(it.draft, draft.replace(/"/g, "'")) : raw + ` | DRAFT: "${draft.replace(/"/g, "'")}" | edited in the app`;
@@ -971,7 +982,7 @@ fetch('/account/item',{method:'POST',headers:H(),body:JSON.stringify(body)}).the
 if(d.warn){lock(false);out.innerHTML='';var t=document.createElement('span');t.textContent='This draft may read as AI-written ('+d.score+'/10). ';var fx=document.createElement('button');fx.type='button';fx.className='btn3 addc';fx.textContent='Fix this';fx.onclick=function(){fix()};var b=document.createElement('button');b.type='button';b.className='btn3';b.textContent='Post anyway';b.onclick=function(){approveSoon(true)};out.appendChild(t);out.appendChild(fx);out.appendChild(document.createTextNode(' '));out.appendChild(b);return;}
 if(d.fixed){lock(false);if(ta){ta.value=d.draft;first=orig=d.draft;}say(out,d.message);return;}
 if(what==='approve'&&(!d.ok||d.status!=='approved'))lock(false);
-out.textContent=d.message||d.error||'';if(d.ok){orig=ta?ta.value:orig;card.classList.toggle('approved',d.status==='approved');card.classList.toggle('skipped',d.status==='skipped');var st=card.querySelector('.st');if(st)st.textContent=d.status;if(d.posting)follow();if(d.copy){try{navigator.clipboard.writeText(d.copy.text)}catch(e){}out.textContent='Copied your reply. ';var a=document.createElement('a');a.href=d.copy.link;a.target='_blank';a.rel='noopener';a.className='btn3 addc';a.textContent='Open the post ↗';out.appendChild(a);out.appendChild(document.createTextNode(' and paste it there.'));}}}).catch(function(){lock(false);out.textContent='Not saved. Check your connection.';});}
+out.textContent=d.message||d.error||'';if(d.ok){orig=ta?ta.value:orig;card.classList.toggle('approved',d.status==='approved');card.classList.toggle('skipped',d.status==='skipped');var st=card.querySelector('.st');if(st)st.textContent=d.status;if(d.posting)follow();if(d.copy){try{navigator.clipboard.writeText(d.copy.text)}catch(e){}out.textContent=(d.limit?d.limit+' ':'')+'Copied your reply. ';var a=document.createElement('a');a.href=d.copy.link;a.target='_blank';a.rel='noopener';a.className='btn3 addc';a.textContent='Open the post ↗';out.appendChild(a);out.appendChild(document.createTextNode(' and paste it there.'));}}}).catch(function(){lock(false);out.textContent='Not saved. Check your connection.';});}
 // Approved Skool replies: wake the extension now, then show how the post is going.
 function follow(){if(document.documentElement.getAttribute('data-chimein-ext')!=='1')out.textContent='Approved. The Chime In extension isn’t in this browser, so it posts from the browser where it is, within a minute or two.';
 try{window.dispatchEvent(new Event('chimein-work'));}catch(e){}var k=0;(function tick(){fetch('/account/item',{method:'POST',headers:H(),body:JSON.stringify({n:+card.dataset.n,key:card.dataset.k,do:'status'})}).then(function(r){return r.json()}).then(function(d){if(d.message)say(out,d.message);var st=card.querySelector('.st');if(st&&d.status)st.textContent=d.status;if(d.status==='posted'){card.classList.add('posted');if(ta)ta.readOnly=true;card.querySelectorAll('[data-do]').forEach(function(b){b.disabled=true});}
