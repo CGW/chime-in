@@ -271,3 +271,11 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   const r0 = await worker.fetch(new Request(O + "/"), env);
   ok("/ opens the app", r0.status === 302 && /\/account$/.test(r0.headers.get("location")), r0.status + " " + r0.headers.get("location"));
 }
+
+{
+  const { describeJob } = await import(SRC + "/account.js");
+  const a = describeJob({ meta: { ch: "skool", step: "skool_feed", name: "Tech Mastery" } });
+  const b = describeJob({ meta: { ch: "facebook", step: "text", name: "Women in AI", what: "a Facebook group feed: posts from the last 48 hours" } });
+  const c = describeJob({ meta: { ch: "linkedin", step: "text", name: "LinkedIn feed", what: "their LinkedIn feed: posts from the last 48 hours" } });
+  ok("run progress says what it's doing", /newest posts in Tech Mastery/.test(a) && /Women in AI \(Facebook\)/.test(b) && /your LinkedIn feed/.test(c), [a, b, c].join(" | "));
+}

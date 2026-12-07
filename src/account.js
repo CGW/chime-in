@@ -400,7 +400,41 @@ async function runStatus(env, m) {
   const d = await env.DB.prepare("SELECT COUNT(*) AS n FROM ext_jobs WHERE member_id=? AND batch=? AND status IN ('done','failed')").bind(m.id, "sweep:" + r.id).first();
   const row = await env.DB.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='Drafts'").bind(m.id).first();
   const tail = s(row && row.content).split("run " + r.id)[1] || "";
-  return { status: r.status, total: r.total, done: (d && d.n) || 0, items: (tail.match(/^ITEM /gm) || []).length, started: r.started };
+  const done = (d && d.n) || 0;
+  const items = (tail.match(/^ITEM /gm) || []).length;
+  let doing = "";
+  if (r.status === "running") {
+    // What's in the browser right now (oldest job picked up), else what's next in line.
+    const cur = await env.DB.prepare("SELECT job, status FROM ext_jobs WHERE member_id=? AND batch=? AND status IN ('sent','pending') ORDER BY CASE status WHEN 'sent' THEN 0 ELSE 1 END, created LIMIT 1").bind(m.id, "sweep:" + r.id).first().catch(() => null);
+    let j = {}; try { j = JSON.parse((cur && cur.job) || "{}"); } catch (e) {}
+    if (!cur) doing = items ? "Writing your reply drafts and checking each one sounds like you…" : "Choosing which conversations are worth your time and drafting replies…";
+    else if (!done && cur.status === "pending") doing = "Waking up the Chime In extension in your browser…";
+    else doing = describeJob(j);
+  }
+  return { status: r.status, total: r.total, done, items, started: r.started, doing };
+}
+// One plain line for what the extension is reading right now.
+const CH_NAME = { skool: "Skool", facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn", youtube: "YouTube", substack: "Substack" };
+export function describeJob(j) {
+  const mt = (j && j.meta) || {};
+  const ch = CH_NAME[mt.ch] || "";
+  const name = s(mt.name).slice(0, 60);
+  const own = mt.home ? "your " : "";
+  switch (mt.step) {
+    case "skool_feed": return `Reading the newest posts in ${name || "a Skool community"} (Skool)…`;
+    case "skool_comments": return `Reading the comments on a post in ${name || "a Skool community"} to see who's waiting for a reply…`;
+    case "ig_profile": return mt.home ? `Opening your Instagram ${name} to find your recent posts…` : `Opening ${name} on Instagram to find their recent posts…`;
+    case "yt_videos": return `Listing ${own || "the "}recent YouTube videos on ${name || "the channel"}…`;
+  }
+  const w = s(mt.what);
+  if (/LinkedIn/.test(w) && /notifications/.test(w)) return "Reading your LinkedIn notifications for comments and mentions on your posts…";
+  if (/feed: posts/.test(w) && /^their /.test(w)) return `Scrolling your ${ch} feed for posts from the last 48 hours…`;
+  if (/Facebook group/.test(w)) return `Reading the last 48 hours of posts in ${name || "a Facebook group"} (Facebook)…`;
+  if (/Instagram post/.test(w)) return mt.home ? "Reading the comments on one of your Instagram posts…" : `Reading a recent Instagram post from ${name || "an account you follow"}…`;
+  if (/YouTube video/.test(w)) return "Reading viewer comments on one of your YouTube videos…";
+  if (/own page/.test(w)) return `Reading comments on your recent ${ch} posts…`;
+  if (w) return `Reading ${name || "a page"}${ch ? " on " + ch : ""}…`;
+  return "Reading your channels…";
 }
 
 // "Ask Chime In": Haiku on Dreamtech's key, with this member's notes, list and settings. Answers only.
@@ -787,7 +821,7 @@ msg.textContent=d.message||d.error||'';if(d.cleared){b.disabled=true;[].slice.ca
 (function(){var b=document.getElementById('start-now'),msg=document.getElementById('start-msg');if(!b)return;
 b.addEventListener('click',function(){b.disabled=true;busy(b,'Starting…');fetch('/account/rerun',{method:'POST',headers:{'content-type':'application/json','x-ci-csrf':document.getElementById('acct').dataset.csrf},body:JSON.stringify({start:true})}).then(function(r){return r.json()}).then(function(d){msg.textContent=d.message||d.error||'';if(d.started){b.hidden=true;try{window.dispatchEvent(new Event('chimein-work'));}catch(e){}watchRun();}else{b.disabled=false;b.textContent='Start today\u2019s run now';}}).catch(function(){b.disabled=false;b.textContent='Start today\u2019s run now';msg.textContent='Something went wrong. Try again.';});});})();
 // While an app run is going, check every 20 seconds and reload when new cards are ready.
-function watchRun(){var last=null,k=0;(function tick(){fetch('/account/run',{headers:{'x-ci-csrf':document.getElementById('acct').dataset.csrf}}).then(function(r){return r.json()}).then(function(d){var m=document.getElementById('start-msg')||document.getElementById('run-live')||document.getElementById('expand-msg')||document.getElementById('rerun-msg');var sc=document.getElementById('scan');if(sc)sc.hidden=d.status!=='running';if(d.status==='running'&&m){m.hidden=false;busy(m,'Reading your channels… '+d.done+' of '+d.total+' places done, '+d.items+' new cards so far.');}
+function watchRun(){var last=null,k=0;(function tick(){fetch('/account/run',{headers:{'x-ci-csrf':document.getElementById('acct').dataset.csrf}}).then(function(r){return r.json()}).then(function(d){var m=document.getElementById('start-msg')||document.getElementById('run-live')||document.getElementById('expand-msg')||document.getElementById('rerun-msg');var sc=document.getElementById('scan');if(sc)sc.hidden=d.status!=='running';if(d.status==='running'&&m){m.hidden=false;busy(m,(d.doing||'Reading your channels…')+' ('+d.done+' of '+d.total+' places read, '+d.items+' new card'+(d.items===1?'':'s')+' so far)');}
 if(last!==null&&d.items>last||d.status==='done'){location.reload();return;}last=d.items;if(++k<120)setTimeout(tick,20000);}).catch(function(){if(++k<120)setTimeout(tick,20000);});})();}
 if(document.getElementById('acct')&&document.getElementById('acct').dataset.run==='running')watchRun();
 // "Expand the list for today?"
