@@ -339,6 +339,24 @@ async function maybeFinish(env, m, runId, st) {
     lines.push({ status: "info", platform: ch, kind: "summary", stats: { read: c.read, found: c.found, kept: c.kept, failed: c.failed }, dropped: c.dropped || {}, state: off ? "off" : c.read === 0 ? "unread" : c.kept ? "ok" : "empty", advice: c.kept ? "" : c.read === 0 ? (off ? "" : "Check you're signed in to " + (LABEL[ch] || ch) + " in Chrome, then Recheck on the Channels page.") : (HOW_MORE[ch] || ""), original: t, draft: "" });
   }
   if (lines.length) await saveItems(env, m.id, st, lines);
+  const kept = Object.values(stats.ch || {}).reduce((a, c) => a + (c.kept || 0), 0);
+  // A daily run with nothing new stays quiet; a run they started always gets its email.
+  if (kept || run.kind !== "daily") await readyEmail(env, m, kept).catch(() => {});
+}
+// "Your list is ready": so they can close the tab and come back.
+async function readyEmail(env, m, kept) {
+  if (!env.RESEND_API_KEY) return;
+  let email = m.email;
+  if (!email) { const r = await env.DB.prepare("SELECT email FROM members WHERE id=?").bind(m.id).first().catch(() => null); email = r && r.email; }
+  if (!email) return;
+  const url = (env.PUBLIC_ORIGIN || "https://chime-in-beta.christopher-ee2.workers.dev") + "/account#list";
+  const head = kept ? `Your Chime In list is ready: ${kept} new card${kept === 1 ? "" : "s"}` : "Your Chime In run is done: nothing new this time";
+  const body = kept ? "Each card has a draft reply waiting for you. Nothing is posted until you click Approve." : "Chime In read your channels and found nothing worth your time right now. The run notes at the bottom of your list say what was read and how to find more.";
+  await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json" },
+    body: JSON.stringify({ from: env.MAIL_FROM || "Chime In <onboarding@resend.dev>", to: [email], subject: head, text: `${head}.\n\n${body}\n\nOpen your list: ${url}\n\nChime In by Dreamtech`, html: `<p style="font-size:17px"><b>${head}.</b></p><p>${body}</p><p><a href="${url}" style="display:inline-block;background:#C2410C;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:700">Open today's list</a></p><p style="color:#888">Chime In by Dreamtech</p>` }),
+  });
 }
 const HOW_MORE = {
   skool: "To find more: join 2 or 3 active groups where your people ask questions (Targets page) or let discovery suggest some.",

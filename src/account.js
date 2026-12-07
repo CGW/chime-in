@@ -411,7 +411,14 @@ async function runStatus(env, m) {
     else if (!done && cur.status === "pending") doing = "Waking up the Chime In extension in your browser…";
     else doing = describeJob(j);
   }
-  return { status: r.status, total: r.total, done, items, started: r.started, doing };
+  // Rough time left: the pace so far (or ~25 s a place before the first one is back), plus ~20 s to draft.
+  let eta = 0;
+  if (r.status === "running") {
+    const spent = Math.max(0, (Date.now() - Date.parse(r.started)) / 1000);
+    const per = done ? Math.min(120, Math.max(8, spent / done)) : 25;
+    eta = Math.round(Math.max(0, (r.total || 0) - done) * per + 20);
+  }
+  return { status: r.status, total: r.total, done, items, started: r.started, doing, eta };
 }
 // One plain line for what the extension is reading right now.
 const CH_NAME = { skool: "Skool", facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn", youtube: "YouTube", substack: "Substack" };
@@ -618,7 +625,7 @@ ${/like/i.test(it.kind + " " + it.where + " " + it.title) && !/likes? only/i.tes
 <p class="meta" data-f="msg" role="status"></p></div>`).join("");
   const rerunBtn = items.length && !rr.running ? `<div class="rerun"><button type="button" class="btn3 rerunb" id="rerun"${rr.today || rr.left <= 0 ? ` disabled title="${rr.today ? "Already re-run today. Next one tomorrow." : "No re-runs left this month."}"` : ""}>Clear and re-run</button><span class="m" id="rerun-msg" role="status"></span></div>` : `<span id="rerun-msg" role="status" hidden></span>`;
   // Empty list: say when the next run is, and offer to start today's run now (once per calendar day).
-  const empty = rr.running ? `${SCAN(true)}<p class="big" id="run-live"><span class="spinner" aria-hidden="true"></span>Your run is going: your Chime In extension is reading your channels. New cards appear here as they're ready.</p>`
+  const empty = rr.running ? `${SCAN(true)}<p class="big" id="run-live"><span class="spinner" aria-hidden="true"></span>Your run is going: your Chime In extension is reading your channels. New cards appear here as soon as each one is found.</p>`
     : `<p class="big">Nothing waiting right now. ${rr.dailyToday ? "Today's run is done." : ""} Your next run is scheduled for ${esc(rr.next || "your run time")}.</p>${rr.dailyToday ? "" : `<p><button type="button" class="btn3 rerunb" id="start-now">Start today's run now</button></p><p class="m">You can use this once per calendar day to start today's run right away instead of waiting.</p>`}<p class="m" id="start-msg" role="status"></p>`;
   return `<section class="lead">${rr.running ? "" : SCAN(false)}${rerunBtn}
 <dialog id="rerun-dlg" class="dlg"><h2>Clear and re-run?</h2><p>This clears today's list and starts a fresh run now. Your Chime In extension reads your channels in Chrome, and new cards appear here as they're ready.</p><p class="m">You can do this once a day. <b>${rr.left}</b> left this month.</p><div class="dbtns"><button type="button" class="btn3 rm" id="rerun-no">Cancel</button><button type="button" class="btn3 addc" id="rerun-yes">Yes, clear and re-run</button></div></dialog><div class="eye">Today ${esc(today)}</div><h1>Today's List</h1>${items.length ? '<p class="big">' : ""}${items.length ? (items.length - count("past")) + " new today" + (count("past") ? ", " + count("past") + " still open from the last 48 hours" : "") + ". Edit, approve or skip each one. Nothing is ever posted without your Approve: a Skool reply goes out right away from your browser; for other sites, Approve copies your reply and gives you a link to the post to paste it."  : ""}${items.length ? "</p>" : empty}
@@ -821,8 +828,11 @@ msg.textContent=d.message||d.error||'';if(d.cleared){b.disabled=true;[].slice.ca
 (function(){var b=document.getElementById('start-now'),msg=document.getElementById('start-msg');if(!b)return;
 b.addEventListener('click',function(){b.disabled=true;busy(b,'Starting…');fetch('/account/rerun',{method:'POST',headers:{'content-type':'application/json','x-ci-csrf':document.getElementById('acct').dataset.csrf},body:JSON.stringify({start:true})}).then(function(r){return r.json()}).then(function(d){msg.textContent=d.message||d.error||'';if(d.started){b.hidden=true;try{window.dispatchEvent(new Event('chimein-work'));}catch(e){}watchRun();}else{b.disabled=false;b.textContent='Start today\u2019s run now';}}).catch(function(){b.disabled=false;b.textContent='Start today\u2019s run now';msg.textContent='Something went wrong. Try again.';});});})();
 // While an app run is going, check every 20 seconds and reload when new cards are ready.
-function watchRun(){var last=null,k=0;(function tick(){fetch('/account/run',{headers:{'x-ci-csrf':document.getElementById('acct').dataset.csrf}}).then(function(r){return r.json()}).then(function(d){var m=document.getElementById('start-msg')||document.getElementById('run-live')||document.getElementById('expand-msg')||document.getElementById('rerun-msg');var sc=document.getElementById('scan');if(sc)sc.hidden=d.status!=='running';if(d.status==='running'&&m){m.hidden=false;busy(m,(d.doing||'Reading your channels…')+' ('+d.done+' of '+d.total+' places read, '+d.items+' new card'+(d.items===1?'':'s')+' so far)');}
-if(last!==null&&d.items>last||d.status==='done'){location.reload();return;}last=d.items;if(++k<120)setTimeout(tick,20000);}).catch(function(){if(++k<120)setTimeout(tick,20000);});})();}
+function watchRun(){var last=null,k=0;(function tick(){fetch('/account/run',{headers:{'x-ci-csrf':document.getElementById('acct').dataset.csrf}}).then(function(r){return r.json()}).then(function(d){var m=document.getElementById('start-msg')||document.getElementById('run-live')||document.getElementById('expand-msg')||document.getElementById('rerun-msg');var sc=document.getElementById('scan');if(sc)sc.hidden=d.status!=='running';if(d.status==='running'&&m){m.hidden=false;var e=d.eta||0,el=e<60?'under a minute':e<90?'about a minute':'about '+Math.round(e/60)+' minutes';busy(m,(d.doing||'Reading your channels…')+' ('+d.done+' of '+d.total+' places read, '+d.items+' new card'+(d.items===1?'':'s')+' so far. '+el+' left)');var cn=document.getElementById('close-note');if(!cn){cn=document.createElement('p');cn.id='close-note';cn.className='m';cn.textContent='You can close this tab and come back later: we’ll email you when your list is ready. Keep Chrome open so the extension can keep reading.';m.parentNode.insertBefore(cn,m.nextSibling);}}
+if((last!==null&&d.items>last)||d.status==='done'){if(!busyEditing()){try{sessionStorage.setItem('ci-y',String(window.scrollY));}catch(x){}location.reload();return;}}else last=d.items;if(++k<360)setTimeout(tick,5000);}).catch(function(){if(++k<360)setTimeout(tick,5000);});})();}
+// New cards show up as they're found (the page refreshes itself), but never while they're typing in a draft or a post is counting down.
+function busyEditing(){var a=document.activeElement;if(a&&(a.tagName==='TEXTAREA'||a.tagName==='INPUT'))return true;return [].some.call(document.querySelectorAll('.item [data-f=msg]'),function(o){return /Posting|Editing|Saving/.test(o.textContent);});}
+try{var y=sessionStorage.getItem('ci-y');if(y!==null){sessionStorage.removeItem('ci-y');window.scrollTo(0,+y);}}catch(x){}
 if(document.getElementById('acct')&&document.getElementById('acct').dataset.run==='running')watchRun();
 // "Expand the list for today?"
 (function(){var b=document.getElementById('expand'),msg=document.getElementById('expand-msg');if(!b)return;
