@@ -7,6 +7,7 @@
 import { fileURLToPath } from "node:url";
 import { webcrypto } from "node:crypto";
 import assert from "node:assert/strict";
+import { checkVerdict } from "../src/beta.js";
 const SRC = process.env.SRC || fileURLToPath(new URL("../src", import.meta.url));
 const { D1 } = await import("./d1.mjs");
 const worker = (await import(SRC + "/index.js")).default;
@@ -275,6 +276,7 @@ console.log(process.exitCode ? "\nSOME TESTS FAILED" : "\nALL TESTS PASSED");
   ok("check run: the next run is a normal sweep", st3.mode === "daily");
   await set({ check_pending: "start" });
   const bad = await set({ check_result: { chrome: "no_tools", extension: "connected" } });
-  ok("check run: no Chrome tools says to fix it in the app", bad.check_ok === false && /help\/create-run/.test(bad.message) && /Claude app/.test(bad.message));
+  ok("a passing check offers run it now", /run it now/.test(checkVerdict({ chrome: "ok", extension: "connected", signed_out: [] }, {}, "https://x").message));
+ok("check run: no Chrome tools says to fix it in the app", bad.check_ok === false && /help\/create-run/.test(bad.message) && /Claude app/.test(bad.message));
 }
 console.log(process.exitCode ? "\nSOME TESTS FAILED (see above)" : "\nALL TESTS PASSED (second block)");

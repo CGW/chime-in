@@ -498,8 +498,9 @@ export function checkVerdict(r, st, origin) {
   if (chrome === "no_tools") message = `❌ **Your daily run was created from the wrong place.** It has to be created from the **Claude app** on your computer, not from claude.ai in a web browser. Here's how, step by step: ${H}create-run`;
   else if (chrome !== "ok") message = `❌ **Your daily run couldn't open your Chrome.** Usually one of these: Chrome wasn't open, or the free **Claude in Chrome** helper isn't added to your Chrome yet (it's different from the Chime In one). Follow these steps (about 3 minutes), then type **fix my daily run** in your Chime In chat: ${H}chrome`;
   else if (ext !== "connected") message = `❌ **Your daily run opened Chrome, but the Chime In helper in your Chrome isn't connected to your account.** Follow these steps (1 minute), then type **fix my daily run** in your Chime In chat: ${H}extension`;
-  else if (out.length) { ok = true; message = `✅ **Your Chime In daily run works.** One thing: you're signed out of ${out.join(", ")} in Chrome. Sign in there before your next run, ${when}.`; }
-  else { ok = true; message = `✅ **Your Chime In daily run works.** It opened your Chrome and your sites are signed in. Your first list arrives ${when}.`; }
+  const NOW = " Don't want to wait? Type **run it now** in your Chime In chat and your first list arrives in about 20 minutes.";
+  if (chrome === "ok" && ext === "connected" && out.length) { ok = true; message = `✅ **Your Chime In daily run works.** One thing: you're signed out of ${out.join(", ")} in Chrome. Sign in there before your next run, ${when}.` + NOW; }
+  else if (chrome === "ok" && ext === "connected") { ok = true; message = `✅ **Your Chime In daily run works.** It opened your Chrome and your sites are signed in. Your first list arrives ${when}.` + NOW; }
   return { chrome, extension: ext, signed_out: out, note: String(r.note || "").slice(0, 200), ok, message, at: now() };
 }
 
