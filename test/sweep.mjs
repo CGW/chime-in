@@ -106,5 +106,5 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const st = await findStatus(env, { id: "m1" });
   const ids = (st.accounts || []).map((a) => a.platform + ":" + a.id);
   ok("found: owned Skool groups (not others), YouTube from the Skool profile", ids.includes("skool:tech-mastery") && ids.includes("skool:skoolgrades-5195") && !ids.includes("skool:other") && ids.includes("youtube:@DreamTechBFF"), ids.join(" "));
-  ok("done, with suggested themes", st.done === true && Array.isArray(st.themes), JSON.stringify({ done: st.done, themes: st.themes, err: st.themes_error }));
+  ok("done right after the Skool read (the profile is a bonus, not waited for)", st.done === true && Array.isArray(st.themes), JSON.stringify({ done: st.done, themes: st.themes, err: st.themes_error }));
 }

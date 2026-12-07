@@ -104,16 +104,16 @@ export async function findResult(env, m, jobRow, r) {
   try {
     if (r && r.ok !== false && !r.error) {
       if (step === "skool_self" || step === "skool_profile") readSkool(data, s(r.body), step);
-      if (step === "skool_self" && data.skool_handle) {
-        await queueJobs(env, m.id, [{ kind: "fetch", fast: true, url: "https://www.skool.com/@" + data.skool_handle, meta: { step: "skool_profile" } }], "find:" + run);
-        data.pending = (data.pending || 0) + 1;
-      }
+      // Their profile (bio, links) is a bonus: the page doesn't wait for it (the extension picks it up on its
+      // next check); what it finds is added if it arrives before they save.
+      if (step === "skool_self" && data.skool_handle) await queueJobs(env, m.id, [{ kind: "fetch", fast: true, url: "https://www.skool.com/@" + data.skool_handle, meta: { step: "skool_profile", extra: true } }], "find:" + run);
       if (step === "fb_groups") readFacebook(data, r.body);
       if (step === "li_me") readLinkedIn(data, r.body);
       if (step === "ig_me") { let pg = {}; try { pg = JSON.parse(s(r.body)); } catch {} data.sources.instagram = s(pg.text).slice(0, 1500); }
       if (step === "ss_me") { const h = s(r.body); const d = (h.match(/<meta[^>]+name="description"[^>]+content="([^"]*)"/i) || h.match(/<meta[^>]+property="og:description"[^>]+content="([^"]*)"/i) || [])[1]; data.sources.substack = s(d).slice(0, 800); }
     } else data.sources["error_" + step] = s(r && r.error).slice(0, 120);
   } catch (e) { data.sources["error_" + step] = s(e && e.message).slice(0, 120); }
+  if ((job.meta || {}).extra) { await save(env, m.id, run, data); return; }
   data.pending = Math.max(0, (data.pending || 1) - 1);
   await save(env, m.id, run, data);
   if (!data.pending) await finish(env, m, run, data);
