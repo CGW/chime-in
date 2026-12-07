@@ -499,7 +499,7 @@ function shell(title, body, nonce) {
 header{display:none;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid #E9E3DA;background:#fff}.sbrand{padding:2px 14px 18px}
 .brand{display:flex;gap:10px;align-items:center;font:700 20px 'Space Grotesk',Inter,sans-serif}.who{color:#6B645B;font-size:13px;overflow-wrap:anywhere}.who b{display:block;color:#1C1A17;font-weight:600}
 .sfoot{margin-top:auto;padding:14px;border-top:1px solid #E9E3DA;display:flex;flex-direction:column;gap:10px}.logout{align-self:flex-start;background:#fff;border:1px solid #DDD5C9;border-radius:8px;padding:7px 14px;font:inherit;font-size:14px;font-weight:600;color:#45403A;cursor:pointer}.logout:hover{background:#FAF8F5}
-.app{display:flex;min-height:100vh}.side{flex:0 0 210px;background:#fff;border-right:1px solid #E9E3DA;padding:22px 12px;display:flex;flex-direction:column;gap:4px;position:sticky;top:0;align-self:flex-start;height:100vh}
+.app{display:flex;min-height:100vh}.side{flex:0 0 210px;background:#fff;border-right:1px solid #E9E3DA;padding:22px 12px;display:flex;flex-direction:column;gap:4px;position:sticky;top:0;align-self:flex-start;height:100vh;box-sizing:border-box;overflow-y:auto}
 .side a{display:block;padding:10px 14px;border-radius:10px;color:#45403A;text-decoration:none;font-weight:600}.side a:hover{background:#FAF8F5}.side a.on{background:#FDF0E7;color:#9A3412}
 main{flex:1;max-width:1040px;margin:0 auto;padding:28px 32px}
 .item{background:#fff;border:1px solid #E9E3DA;border-radius:16px;padding:18px 20px;margin:0 0 14px;box-shadow:0 1px 2px rgba(28,26,23,.04)}
