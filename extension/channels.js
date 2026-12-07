@@ -173,12 +173,13 @@ async function harvestSkoolCommunities() {
 // visible: true opens a small window in front instead (used while the member is watching setup).
 const SEPIA = `html{filter:sepia(.85) saturate(.7) brightness(.98)!important}
 body::before{content:"Chime In is reading this page \\2014  it closes by itself";position:fixed;z-index:2147483647;left:50%;top:10px;transform:translateX(-50%);background:#7C2D12;color:#fff;font:600 13px/1 -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;padding:9px 14px;border-radius:999px;box-shadow:0 4px 14px rgba(0,0,0,.25);pointer-events:none}`;
-export async function harvestInTab(url, func, maxMs = 60000, visible = false, world = "ISOLATED", args = []) {
+export async function harvestInTab(url, func, maxMs = 60000, visible = false, world = "ISOLATED", args = [], wide = false) {
   let win = null, tab;
   if (visible) {
     // A window in the bottom-right corner. Facebook only lists everything when the window is big enough:
     // 380x460 read 30 of 354 groups, 280x360 zoomed to 35% also read only 30, 560x820 read all. Keep 560x820.
-    const W = 560, H = 820;
+    // wide: Facebook shows "Groups you manage" only in its sidebar, which needs a wide window.
+    const W = wide ? 1280 : 560, H = 820;
     const cur = await chrome.windows.getLastFocused().catch(() => null);
     const pos = cur && cur.width ? { left: Math.max(0, cur.left + cur.width - W - 8), top: Math.max(0, cur.top + cur.height - H - 8) } : {};
     win = await chrome.windows.create({ url, type: "popup", width: W, height: H, focused: true, ...pos });

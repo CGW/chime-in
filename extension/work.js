@@ -145,7 +145,7 @@ async function doSkoolComment(job, ch) {
 async function doPage(job, ch) {
   // Facebook (and LinkedIn's feed) only load posts in a visible window; the server can ask for one per job.
   const visible = ch.id === "facebook" || !!job.visible;
-  const res = await harvestInTab(job.url, readPage, Math.min(job.max_ms || 60000, 120000), visible, "ISOLATED", [{ scrolls: Math.min(job.scrolls || 0, 15), wait: job.wait || 0, html: !!job.html, links: !!job.links }]);
+  const res = await harvestInTab(job.url, readPage, Math.min(job.max_ms || 60000, 120000), visible, "ISOLATED", [{ scrolls: Math.min(job.scrolls || 0, 15), wait: job.wait || 0, html: !!job.html, links: !!job.links }], !!job.wide);
   const body = JSON.stringify(res || {});
   return { ok: true, status: 200, url: (res && res.url) || job.url, body: body.slice(0, MAX_BYTES), cut: body.length > MAX_BYTES, channel: ch.id };
 }

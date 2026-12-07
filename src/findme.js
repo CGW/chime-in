@@ -38,7 +38,13 @@ const addAcct = (data, a) => {
 // Channels is done, so Targeting usually opens with everything already found). force: always start a new one.
 export async function startFindOnce(env, m, force) {
   const cur = await load(env, m.id);
-  if (!force && cur.run && cur.data && cur.data.started && Date.now() - Date.parse(cur.data.started) < 30 * 60 * 1000) return { run: cur.run, reused: true };
+  // Reuse it only if the same channels are switched on (switching one on later means a new search).
+  if (!force && cur.run && cur.data && cur.data.started && Date.now() - Date.parse(cur.data.started) < 30 * 60 * 1000) {
+    const { extStatus } = await import("./beta.js");
+    const ext = await extStatus(env, m).catch(() => ({ channels: {} }));
+    const nowOn = Object.keys(ext.channels || {}).filter((c) => ext.channels[c].enabled).sort().join();
+    if (nowOn === (cur.data.channels_on || []).slice().sort().join()) return { run: cur.run, reused: true };
+  }
   return startFind(env, m);
 }
 // Start (or restart) finding. Only channels switched on in their extension are read.
@@ -47,12 +53,13 @@ export async function startFind(env, m) {
   const ext = await extStatus(env, m).catch(() => ({ channels: {} }));
   const on = (c) => ext.channels && ext.channels[c] && ext.channels[c].enabled;
   const run = rid();
-  const data = { started: now(), accounts: [], sources: {}, done: false };
+  const ALL = ["skool", "facebook", "instagram", "linkedin", "youtube", "substack"];
+  const data = { started: now(), accounts: [], sources: {}, done: false, channels_on: ALL.filter(on), channels_off: ALL.filter((c) => !on(c)) };
   // What the extension already knows from its channel checks (their own account on each site).
   for (const [p, c] of Object.entries(ext.channels || {})) if (c && c.home_id) addAcct(data, accountFor(p, c.home_id, c.account_name));
   const jobs = [];
   if (on("skool")) jobs.push({ kind: "fetch", url: "https://www.skool.com/", meta: { step: "skool_self" } });
-  if (on("facebook")) jobs.push({ kind: "page", url: "https://www.facebook.com/groups/joins/?nav_source=tab", visible: true, scrolls: 2, wait: 2500, links: true, meta: { step: "fb_groups" } });
+  if (on("facebook")) jobs.push({ kind: "page", url: "https://www.facebook.com/groups/joins/?nav_source=tab", visible: true, wide: true, scrolls: 1, wait: 4000, links: true, meta: { step: "fb_groups" } });
   if (on("linkedin")) jobs.push({ kind: "page", url: "https://www.linkedin.com/in/me/", visible: true, wait: 2500, meta: { step: "li_me" } });
   const ig = (data.accounts.find((a) => a.platform === "instagram") || {}).id;
   if (on("instagram") && ig) jobs.push({ kind: "page", url: "https://www.instagram.com/" + ig.replace(/^@/, "") + "/", wait: 2500, meta: { step: "ig_me" } });
