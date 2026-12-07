@@ -326,8 +326,8 @@ ${it.draft ? `<textarea class="draft" aria-label="Draft ${it.n}">${esc(it.draft)
 ${it.risk ? `<p class="meta">${esc(it.risk)}</p>` : ""}
 <div class="row"><button type="button" class="btn3 addc" data-do="approve">Approve</button><button type="button" class="btn3" data-do="save">Save edit</button><button type="button" class="btn3 rm" data-do="skip">Skip</button><span class="meta" data-f="msg" role="status"></span></div></div>`).join("");
   return `<section class="lead"><div class="eye">Today ${esc(today)}</div><h1>Today's List</h1><p class="big">${items.length ? items.length + " items waiting for you. Approve, edit or skip each one. Approved items are posted by your next run (or say <b>run it now</b> in Claude)." : "Nothing waiting right now. Your next list arrives after your next daily run."}</p></section>
-${cards}
-<div class="chat" id="chat"><h2>Ask Chime In</h2><p class="m">Ask about today's list, your settings or your notes. For example: "why is item 3 on the list?", "make item 5 warmer", "which groups did you read today?"</p><div class="log" id="chat-log"></div><div class="add"><input type="text" id="chat-q" placeholder="Type a question…" aria-label="Ask Chime In"><button type="button" class="btn2" id="chat-go">Send</button></div></div>`;
+<div class="lcols"><div class="lmain">${cards}</div>
+<aside class="chat" id="chat"><h2>Ask Chime In</h2><p class="m">Ask about today's list, your settings or your notes. For example: "why is item 3 on the list?", "make item 5 warmer", "which groups did you read today?"</p><div class="log" id="chat-log"></div><div class="add"><input type="text" id="chat-q" placeholder="Type a question…" aria-label="Ask Chime In"><button type="button" class="btn2" id="chat-go">Send</button></div></aside></div>`;
 }
 
 // Every target: watched ids (imported or typed, e.g. @handle, #tag), home spaces, and every group the
@@ -401,7 +401,10 @@ main{flex:1;max-width:1040px;margin:0 auto;padding:28px 32px}
 .item{background:#fff;border:1px solid #E9E3DA;border-radius:14px;padding:16px 18px;margin:0 0 12px}.item .meta{font-size:13px;color:#6B645B}.item .orig{background:#FAF8F5;border-radius:10px;padding:10px 12px;margin:8px 0;white-space:pre-wrap;font-size:14px}
 .item .draft{width:100%;min-height:70px;margin:6px 0}.item .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.item.approved{border-color:#86efac}.item.skipped{opacity:.55}.item .st{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:#9A3412}.item.approved .st{color:#166534}
 .usage{margin:6px 0 14px;padding:14px 16px;border:1px solid #F0EBE3;border-radius:12px}.seg{display:inline-flex;border:1px solid #DDD5C9;border-radius:999px;overflow:hidden;margin:8px 0}.seg label{margin:0;flex-direction:row}.seg input{position:absolute;opacity:0}.seg span{padding:8px 18px;cursor:pointer;font-weight:600}.seg input:checked+span{background:#B54A22;color:#fff}
-.chat{background:#fff;border:1px solid #E9E3DA;border-radius:14px;padding:14px 16px;margin-top:18px}.chat .log{max-height:340px;overflow:auto;font-size:14px}.chat .u{margin:8px 0;font-weight:600}.chat .a{margin:4px 0 12px;white-space:pre-wrap;color:#45403A}
+.lcols{display:flex;gap:20px;align-items:flex-start}.lmain{flex:1;min-width:0}
+.chat{flex:0 0 340px;background:#fff;border:1px solid #E9E3DA;border-radius:14px;padding:14px 16px;position:sticky;top:20px;display:flex;flex-direction:column;max-height:calc(100vh - 40px)}.chat .log{flex:1;min-height:120px;overflow:auto;font-size:14px}
+main:has(.page[data-page="list"]:not([hidden])){max-width:1320px}
+@media (max-width:1000px){.lcols{flex-direction:column}.chat{position:static;width:100%;flex:none;max-height:none}}.chat .u{margin:8px 0;font-weight:600}.chat .a{margin:4px 0 12px;white-space:pre-wrap;color:#45403A}
 @media (max-width:820px){.app{flex-direction:column}.side{flex-direction:row;height:auto;position:static;overflow-x:auto;border-right:0;border-bottom:1px solid #E9E3DA}}
 section{background:#fff;border:1px solid #E9E3DA;border-radius:16px;padding:22px 24px;margin:0 0 18px}
 section.lead{background:none;border:none;padding:8px 0 4px}
