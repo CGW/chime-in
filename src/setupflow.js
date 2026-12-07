@@ -6,7 +6,7 @@
 import { installShell, htmlResponse, header, isPhone, phoneNotice } from "./ext.js";
 import { getSettings, cleanSettings, extStatus, todayPlan, nextRunText } from "./beta.js";
 import { startSweep } from "./sweep.js";
-import { startFind, findStatus, accountFromUrl } from "./findme.js";
+import { startFind, startFindOnce, findStatus, accountFromUrl } from "./findme.js";
 import { PLATFORMS, LABEL, DEFAULT_CAPS, PLANS, csrfFor } from "./account.js";
 
 const s = (v) => (v === undefined || v === null ? "" : String(v));
@@ -52,10 +52,11 @@ export async function handleSetupFlow(request, env, url, path, m) {
   if (path === "/setup/focus") return focusPage(env, url, m, "");
   if (path === "/setup/suggest" && request.method === "POST") return suggestThemes(request, env, url, m);
   // Targeting's automatic search: start it (POST) and follow it (GET).
-  if (path === "/setup/find" && request.method === "POST") { if (!sameOrigin(request, url)) return new Response("Bad request", { status: 403 }); return new Response(JSON.stringify(await startFind(env, m)), { headers: { "content-type": "application/json", "cache-control": "no-store" } }); }
+  if (path === "/setup/find" && request.method === "POST") { if (!sameOrigin(request, url)) return new Response("Bad request", { status: 403 }); return new Response(JSON.stringify(await startFindOnce(env, m, url.searchParams.get("force") === "1")), { headers: { "content-type": "application/json", "cache-control": "no-store" } }); }
   if (path === "/setup/find") return new Response(JSON.stringify(await findStatus(env, m)), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
   if (path === "/setup/run" && request.method === "POST") return saveRun(request, env, url, m);
-  if (path === "/setup/run") return runPage(env, url, m, "");
+  // Channels are done: start finding their accounts and themes now, so Targeting is ready when they get there.
+  if (path === "/setup/run") { await startFindOnce(env, m, false).catch(() => null); return runPage(env, url, m, ""); }
   // 7 Dec 2026: Chime In runs in the app, with no Claude steps. Old links to them open the app.
   if (path === "/setup/claude" || path === "/setup/start") return Response.redirect(url.origin + "/account#list", 302);
   if (path === "/setup/launch" && request.method === "POST") return launchNow(request, env, url, m);
@@ -254,7 +255,7 @@ ${steps(4)}
 <h1>Targeting</h1>
 <p class="big">Chime In is finding your own accounts and working out what you help people with. Untick anything that isn't yours or isn't a fit.</p>
 ${error ? `<p class="err">${esc(error)}</p>` : ""}
-<div id="finding" class="box"><p class="big" style="margin:0"><span class="spin"></span> Finding your accounts on Skool, Facebook, LinkedIn and Instagram… this takes about a minute. Small windows may open and close by themselves.</p></div>
+<div id="finding" class="box"><p class="big" style="margin:0"><span class="spin"></span> Finding your accounts on Skool, Facebook, LinkedIn and Instagram… almost there. Small windows may open and close by themselves.</p></div>
 <div class="box"><h3>Your accounts</h3><p class="m">Chime In checks these first every run: comments waiting for you, questions and mentions.</p>
 <div id="accts" class="accts"><p class="m">Looking…</p></div>
 <label class="f" style="margin-top:12px">Other pages you own <span class="m">(one link per line)</span><textarea name="extra" rows="3" placeholder="https://www.skool.com/your-community&#10;https://www.facebook.com/groups/your-group"></textarea></label></div>

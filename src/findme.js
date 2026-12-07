@@ -34,6 +34,13 @@ const addAcct = (data, a) => {
   data.accounts.push(a);
 };
 
+// Start finding, unless a search started in the last 30 minutes (then keep that one: setup starts it as soon as
+// Channels is done, so Targeting usually opens with everything already found). force: always start a new one.
+export async function startFindOnce(env, m, force) {
+  const cur = await load(env, m.id);
+  if (!force && cur.run && cur.data && cur.data.started && Date.now() - Date.parse(cur.data.started) < 30 * 60 * 1000) return { run: cur.run, reused: true };
+  return startFind(env, m);
+}
 // Start (or restart) finding. Only channels switched on in their extension are read.
 export async function startFind(env, m) {
   const { extStatus } = await import("./beta.js");
