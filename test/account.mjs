@@ -88,6 +88,7 @@ ok("step 3 saves (app daily run on, Heavy = 50 a day) and goes on to Targeting",
 { // Step 4: Targeting finds accounts and themes by itself → step 5: wait or go now
   const fp = await (await worker.fetch(new Request(O + "/setup/focus", { headers: ck }), env)).text();
   ok("done steps are links back (Extension, Channels, Settings)", /<a class="stepl" href="\/setup"><span class="done">✓ 1\. Extension/.test(fp) && /<a class="stepl" href="\/setup\/run"><span class="done">✓ 3\. Settings/.test(fp));
+  ok("Targeting shows only 'Finding…' until the search is done", /<div id="found" hidden>/.test(fp) && /Finding your accounts on Skool/.test(fp));
   ok("step 4 Targeting finds accounts and themes by itself (untick what you don't want)", /Step 4 of 5/.test(fp) && /<h1>Targeting<\/h1>/.test(fp) && /id="accts"/.test(fp) && /id="themes"/.test(fp) && /name="extra"/.test(fp) && /fetch\('\/setup\/find',\{method:'POST'\}\)/.test(fp));
   // What the search found (as the extension's results would leave it)
   await DB.prepare("INSERT OR REPLACE INTO member_find (member_id,run,json,updated) VALUES ('m1','f1',?,?)").bind(JSON.stringify({ done: true, business: "I help women entrepreneurs use Claude.", themes: ["Claude for business", "Growing a Skool", "Lead magnets"], accounts: [{ platform: "skool", id: "tech-mastery", name: "Tech Mastery", url: "https://www.skool.com/tech-mastery" }, { platform: "skool", id: "someone-elses", name: "Not mine" }, { platform: "linkedin", id: "in/cgward", name: "LinkedIn profile" }] }), new Date().toISOString()).run();

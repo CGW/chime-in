@@ -253,16 +253,16 @@ ${steps(4)}
 <input type="hidden" name="business" id="biz" value="">
 <div class="eye">Step 4 of 5</div>
 <h1>Targeting</h1>
-<p class="big">Chime In is finding your own accounts and working out what you help people with. Untick anything that isn't yours or isn't a fit.</p>
+<p class="big" id="lead2" hidden>Here's what Chime In found. Untick anything that isn't yours or isn't a fit.</p>
 ${error ? `<p class="err">${esc(error)}</p>` : ""}
 <div id="finding" class="box"><p class="big" style="margin:0"><span class="spin"></span> Finding your accounts on Skool, Facebook, LinkedIn and Instagram… almost there. Small windows may open and close by themselves.</p></div>
-<div class="box"><h3>Your accounts</h3><p class="m">Chime In checks these first every run: comments waiting for you, questions and mentions.</p>
+<div id="found" hidden><div class="box"><h3>Your accounts</h3><p class="m">Chime In checks these first every run: comments waiting for you, questions and mentions.</p>
 <div id="accts" class="accts"><p class="m">Looking…</p></div>
 <label class="f" style="margin-top:12px">Other pages you own <span class="m">(one link per line)</span><textarea name="extra" rows="3" placeholder="https://www.skool.com/your-community&#10;https://www.facebook.com/groups/your-group"></textarea></label></div>
 <div class="box"><h3>Your themes</h3><p class="m">What Chime In looks for everywhere else. Untick what you don't want.</p>
 <div id="themes" class="chips"><p class="m">Waiting for your accounts…</p></div>
 <label class="f" style="margin-top:12px">Add a theme <span class="m">(optional, one per line)</span><textarea name="more_themes" rows="2"></textarea></label></div>
-<div class="row"><button class="btn" type="submit" id="go">Save and continue</button></div>
+<div class="row"><button class="btn" type="submit" id="go">Save and continue</button></div></div>
 </form>
 <aside><h3 style="font-size:20px">Why this matters</h3>
 <div class="st"><span class="n">1</span><div><p>Your spaces come first</p><p>Every run starts with the people waiting on you in your own communities.</p></div></div>
@@ -278,7 +278,7 @@ textarea{width:100%;box-sizing:border-box;font:inherit;font-size:15px;line-heigh
   const js = `(function(){var T=${TILES},P=${PLS},accts=document.getElementById('accts'),th=document.getElementById('themes'),fd=document.getElementById('finding'),biz=document.getElementById('biz'),shown={},k=0;
 function esc(x){var d=document.createElement('div');d.textContent=x==null?'':String(x);return d.innerHTML;}
 function paint(d){var list=d.accounts||[];if(list.length){if(accts.querySelector('p'))accts.innerHTML='';list.forEach(function(a){var key=a.platform+'|'+a.id;if(shown[key])return;shown[key]=1;var t=T[a.platform]||['?','#999'];var l=document.createElement('label');l.className='acct';l.innerHTML='<input type="checkbox" name="acct" checked value="'+esc(key)+'"><span class="tile" style="background:'+t[1]+'">'+esc(t[0])+'</span><span><b>'+esc(a.name||a.id)+'</b><span class="m">'+esc(P[a.platform]||a.platform)+' · '+esc(a.url||a.id)+(a.members?' · '+Number(a.members).toLocaleString()+' members':'')+'</span></span>';accts.appendChild(l);});}
-if(d.done){fd.hidden=true;if(!list.length)accts.innerHTML='<p class="m">Nothing found automatically. Add your pages below.</p>';if(d.business)biz.value=d.business;
+if(d.done){fd.hidden=true;document.getElementById('found').hidden=false;document.getElementById('lead2').hidden=false;if(!list.length)accts.innerHTML='<p class="m">Nothing found automatically. Add your pages below.</p>';if(d.business)biz.value=d.business;
 if(d.themes&&d.themes.length&&!th.dataset.done){th.dataset.done=1;th.innerHTML='';d.themes.forEach(function(x){var l=document.createElement('label');l.className='tchip';l.innerHTML='<input type="checkbox" name="theme" checked value="'+esc(x)+'"> '+esc(x);th.appendChild(l);});}
 else if(!th.dataset.done){th.innerHTML='<p class="m">Couldn\\u2019t work out themes automatically. Add yours below.</p>';}}}
 function poll(){fetch('/setup/find').then(function(r){return r.json()}).then(function(d){paint(d);if(!d.done&&++k<70)setTimeout(poll,3000);else if(!d.done){fd.hidden=true;paint({accounts:d.accounts,done:true,business:d.business,themes:d.themes});}}).catch(function(){if(++k<70)setTimeout(poll,4000);});}
