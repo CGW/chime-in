@@ -343,6 +343,8 @@ export async function handleExt(request, env, url, path) {
   if (path === "/ext/work") return json(await handleWork(env, request, m, b));
   if (path === "/ext/poll" && request.method === "GET") {
     const r = s(d.recheck);
+    // "Last seen" at most every 5 minutes (one small write), so the app can tell when the computer is asleep.
+    if (!d.last_seen || Date.now() - Date.parse(d.last_seen) > 5 * 60 * 1000) await env.DB.prepare("UPDATE devices SET last_seen=? WHERE id=?").bind(now(), d.id).run().catch(() => {});
     // 0.6.0 extensions also read "work": jobs waiting for them (they then call /ext/work).
     if (!r) return json({ recheck: null, work: await workCount(env, m.id).catch(() => 0) });
     await env.DB.prepare("UPDATE devices SET recheck='', last_seen=? WHERE id=?").bind(now(), d.id).run();

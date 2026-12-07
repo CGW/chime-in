@@ -508,7 +508,14 @@ async function runStatus(env, m) {
     const cur = await env.DB.prepare("SELECT job, status FROM ext_jobs WHERE member_id=? AND batch=? AND status IN ('sent','pending') ORDER BY CASE status WHEN 'sent' THEN 0 ELSE 1 END, created LIMIT 1").bind(m.id, "sweep:" + r.id).first().catch(() => null);
     let j = {}; try { j = JSON.parse((cur && cur.job) || "{}"); } catch (e) {}
     if (!cur) doing = items ? "Writing your reply drafts and checking each one sounds like you…" : "Choosing which conversations are worth your time and drafting replies…";
-    else if (!done && cur.status === "pending") doing = "Waking up the Chime In extension in your browser…";
+    else if (!done && cur.status === "pending") {
+      // Nothing picked up yet: is the computer with the extension awake? (it checks in every minute)
+      const dev = await env.DB.prepare("SELECT last_seen FROM devices WHERE member_id=? ORDER BY last_seen DESC LIMIT 1").bind(m.id).first().catch(() => null);
+      const seen = dev && Date.parse(dev.last_seen);
+      const quiet = !seen || Date.now() - seen > 7 * 60 * 1000;
+      const waited = Date.now() - Date.parse(r.started) > 90 * 1000;
+      doing = quiet && waited ? "Waiting for Chrome on your computer. The Chime In extension there does the reading, and that computer hasn't checked in for a while (asleep, or Chrome closed?). The run starts by itself as soon as it's back." : "Waking up the Chime In extension in Chrome on your computer…";
+    }
     else doing = describeJob(j);
   }
   // Rough time left: the pace so far (or ~25 s a place before the first one is back), plus ~20 s to draft.
