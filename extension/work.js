@@ -7,8 +7,9 @@
 //
 // Limits, enforced here whatever the server asks:
 // - Only on sites you switched on in Chime In (and that Chrome gave permission for). Never anywhere else.
-// - Writing (anything but reading) only on Skool, and only for a reply you approved in Chime In: it types the
-//   reply into Skool's own comment box and clicks COMMENT, and never posts the same reply twice.
+// - Writing (anything but reading) only for a reply you approved in Chime In: on Skool, and since 0.7.1 on Facebook
+//   and Instagram (only if you switched "Post for me" on for that site). It types the reply into the site's own
+//   comment box and submits it, the same as by hand, and never posts the same reply twice.
 // - One job at a time, 2 to 5 seconds apart, at most 25 jobs a round. Any "too many requests" or server error
 //   from a site stops all work on that site for 30 minutes.
 // - Pages it opens are opened in the background (Facebook: a small window in the corner, because Facebook only
@@ -153,6 +154,61 @@ async function doSkoolComment(job, ch) {
   return { ok: !!r.posted, posted: !!r.posted, already: !!r.already, error: r.error || undefined, status: 200, url: job.url, channel: ch.id };
 }
 
+// 0.7.1: an approved comment on Facebook or Instagram (and Skool through the same path). Runs inside the post's
+// page: finds the comment box with the selectors the server sends (so a site change is fixed on the server),
+// types the approved text, submits, and checks it appeared. Never posts twice: stops if the text is already there.
+async function postComment(o) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const norm = (x) => String(x || "").replace(/\s+/g, " ").trim().toLowerCase();
+  const text = String(o.text || "").replace(/\s*\n+\s*/g, " ").trim();
+  if (!text) return { posted: false, error: "empty reply" };
+  const snip = norm(text).slice(0, 60);
+  await sleep(1500);
+  if (norm(document.body.innerText).includes(snip)) return { posted: true, already: true };
+  const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  for (const sel of o.open || []) { const b = Array.from(document.querySelectorAll(sel)).find(visible); if (b) { b.click(); await sleep(800); break; } }
+  let ed = null;
+  for (let i = 0; i < 40 && !ed; i++) {
+    for (const sel of o.editors || []) { const f = Array.from(document.querySelectorAll(sel)).filter(visible); if (f.length) { ed = f[0]; break; } }
+    if (!ed) await sleep(500);
+  }
+  if (!ed) return { posted: false, error: /log ?in|sign ?in|accedi/i.test(document.body.innerText.slice(0, 3000)) ? "not signed in in this browser" : "couldn't find the comment box" };
+  ed.scrollIntoView({ block: "center" });
+  ed.focus(); ed.click();
+  await sleep(500);
+  document.execCommand("insertText", false, text);
+  await sleep(700);
+  const typed = norm(ed.value !== undefined && ed.tagName === "TEXTAREA" ? ed.value : ed.innerText);
+  if (!typed.includes(norm(text).slice(0, 40))) {
+    try { document.execCommand("selectAll"); document.execCommand("delete"); } catch (e) {}
+    return { posted: false, error: "the text in the box didn't match the approved reply, so nothing was posted" };
+  }
+  if (o.submit === "enter") {
+    for (const type of ["keydown", "keypress", "keyup"]) ed.dispatchEvent(new KeyboardEvent(type, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+  } else {
+    const words = (o.submit_text || ["Post"]).map((w) => w.toLowerCase());
+    const scope = ed.closest("form") || ed.closest("section") || document;
+    const btn = Array.from(scope.querySelectorAll('button, [role="button"]')).find((b) => words.includes((b.innerText || b.getAttribute("aria-label") || "").trim().toLowerCase()) && !b.disabled && b.getAttribute("aria-disabled") !== "true");
+    if (!btn) return { posted: false, error: "no " + words[0] + " button" };
+    btn.click();
+  }
+  for (let i = 0; i < 30; i++) {
+    await sleep(500);
+    const box = norm(ed.isConnected ? (ed.tagName === "TEXTAREA" ? ed.value : ed.innerText) : "");
+    if (!box.includes(snip.slice(0, 30)) && norm(document.body.innerText).includes(snip)) return { posted: true };
+  }
+  return { posted: false, error: "submitted but couldn't see the reply appear; check the post before trying again" };
+}
+
+const COMMENT_CHANNELS = ["facebook", "instagram", "skool"];
+async function doComment(job, ch) {
+  if (!COMMENT_CHANNELS.includes(ch.id)) return { ok: false, error: "posting isn't allowed on " + ch.label };
+  if (!job.approved_item) return { ok: false, error: "posting needs an approved item" };
+  const res = await harvestInTab(job.url, postComment, 60000, true, "ISOLATED", [{ text: job.text, editors: job.editors || [], open: job.open || [], submit: job.submit || "", submit_text: job.submit_text || [] }]);
+  const r = res && typeof res === "object" && !Array.isArray(res) ? res : { posted: false, error: "no answer from the page" };
+  return { ok: !!r.posted, posted: !!r.posted, already: !!r.already, error: r.error || undefined, status: 200, url: job.url, channel: ch.id };
+}
+
 async function doPage(job, ch) {
   // Facebook (and LinkedIn's feed) only load posts in a visible window; the server can ask for one per job.
   const visible = ch.id === "facebook" || !!job.visible;
@@ -176,7 +232,7 @@ export async function workRound(call, channels) {
       if (!ok.ok) { out.ok = false; out.error = ok.why; }
       else if ((backoff[ok.ch.id] || 0) > Date.now()) { out.ok = false; out.error = "paused after a warning from " + ok.ch.label; }
       else {
-        Object.assign(out, job.kind === "page" ? await doPage(job, ok.ch) : job.kind === "skool_comment" ? await doSkoolComment(job, ok.ch) : await doFetch(job, ok.ch));
+        Object.assign(out, job.kind === "page" ? await doPage(job, ok.ch) : job.kind === "skool_comment" ? await doSkoolComment(job, ok.ch) : job.kind === "comment" ? await doComment(job, ok.ch) : await doFetch(job, ok.ch));
         if (out.status === 429 || out.status >= 500) { backoff[ok.ch.id] = Date.now() + 30 * 60 * 1000; await set({ backoff }); }
       }
     } catch (e) { out.ok = false; out.error = String((e && e.message) || e).slice(0, 200); }

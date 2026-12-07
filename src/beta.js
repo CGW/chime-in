@@ -109,6 +109,8 @@ const SETTING_KEYS = {
   timezone: "string",        // "Europe/Rome"
   caps: "object",            // { skool: 15, facebook: 10, linkedin: 8, instagram: 8 }
   dms: "object",             // { skool: true, facebook: false, ... }
+  post_for_me: "object",     // { facebook: true, instagram: true } approved replies posted by the extension (0.7.1+)
+  offers_input: "string",    // what they typed in Targeting's offers box
   max_items: "number",
   drafting: "string",        // draft | note-first | draft-own-note-first-elsewhere
   discovery: "string",       // daily | weekly | off

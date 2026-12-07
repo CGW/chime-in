@@ -292,3 +292,8 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   const c = await import(SRC + "/compare.js");
   ok("drafts must score 4/10 or lower (rewrite and warn from 5)", c.REWRITE_AT === 5 && c.WARN_AT === 5 && typeof c.humanize === "function", "");
 }
+
+{
+  const src = await (await import("node:fs/promises")).readFile(SRC + "/../extension/work.js", "utf8");
+  ok("extension 0.7.1 posts approved comments on Facebook and Instagram only with an approved item", /COMMENT_CHANNELS = \["facebook", "instagram", "skool"\]/.test(src) && /posting needs an approved item/.test(src) && /job.kind === "comment"/.test(src), "");
+}

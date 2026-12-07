@@ -264,7 +264,11 @@ ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser |
 <label>New communities to join<select data-k="discovery">${Object.entries(DISCOVERY).map(([v, t]) => `<option value="${v}"${(st.discovery || "weekly") === v ? " selected" : ""}>${t}</option>`).join("")}</select></label>
 </div>
 <label>Promotion: what to promote, and when<textarea data-k="promotion" maxlength="200" rows="2">${esc(st.promotion || "")}</textarea></label>
-<p class="m">Promos only go out where a community's rules allow one that day. Skool's own communities are always write-it-yourself.</p></section>
+<p class="m">Promos only go out where a community's rules allow one that day. Skool's own communities are always write-it-yourself.</p>
+<h3 style="margin-top:18px">Post for me</h3>
+<p class="m">When you approve a reply, Chime In posts it for you through the extension (Chrome, extension 0.7.1 or newer). Skool always. Switch these on to have Facebook and Instagram replies posted too; off, the reply is copied and the post opens for you to paste. Instagram and Facebook watch for automated activity: posting a few approved replies a day, spaced out, keeps the risk low but not zero.</p>
+<label class="sw"><input type="checkbox" data-k="post_for_me" value="facebook"${st.post_for_me && st.post_for_me.facebook ? " checked" : ""}> Facebook</label>
+<label class="sw"><input type="checkbox" data-k="post_for_me" value="instagram"${st.post_for_me && st.post_for_me.instagram ? " checked" : ""}> Instagram</label></section>
 
 <section><h2>Your own spaces</h2><p class="m">Communities, pages and accounts you run. Chime In checks these first every run.</p><div class="lists">${listBlock("home", "Home", HINTS)}</div></section>
 
@@ -303,6 +307,21 @@ ${m.access === "owner" ? `<div class="page" data-page="admin" hidden><section cl
       "content-security-policy": `default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self'; frame-src chrome-extension:; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
     },
   });
+}
+
+// How the extension finds each site's comment box (data, so a site change is fixed here, not in the extension).
+const POST_RECIPES = {
+  instagram: { editors: ['textarea[aria-label*="omment" i]', 'textarea[aria-label*="ommento" i]', "form textarea"], submit: "button", submit_text: ["Post", "Pubblica", "Publicar", "Publier", "Posten", "Share"] },
+  facebook: { editors: ['div[role="textbox"][contenteditable="true"][aria-label*="omment" i]', 'div[role="textbox"][contenteditable="true"][aria-label*="ommento" i]', 'div[role="textbox"][contenteditable="true"][aria-label*="isposta" i]', 'div[role="textbox"][contenteditable="true"]'], submit: "enter" },
+};
+// "Post for me" is on for this site, and the browser's extension can do it (0.7.1+).
+async function canPostFor(env, m, p) {
+  const { settings: st } = await getSettings(env, m.id);
+  if (!(st.post_for_me && st.post_for_me[p])) return false;
+  const ext = await extStatus(env, m).catch(() => null);
+  const v = s(ext && ext.browsers && ext.browsers[0] && ext.browsers[0].version);
+  const { versionLess } = await import("./work.js");
+  return !!v && !versionLess(v, "0.7.1");
 }
 
 async function itemAction(env, m, b) {
@@ -362,6 +381,14 @@ async function itemAction(env, m, b) {
       const [id] = await queueJobs(env, m.id, [{ kind: "fetch", method: "POST", url: `https://api2.skool.com/channels/${encodeURIComponent(o.channel_id)}/messages`, headers: { "content-type": "application/json" }, body: { content: reply, attachments: [], video_ids: [] }, approved_item: String(o.n) }], "post:" + it.key);
       if (id) { o.post_job = id; posting = true; }
     }
+    // Facebook and Instagram (extension 0.7.1+, only with "Post for me" switched on for that site): the extension
+    // types the approved reply into the post's comment box. Otherwise it's copied and the post opened.
+    else if (to2 === "approved" && POST_RECIPES[s(o.platform).toLowerCase()] && reply && /^https:\/\//.test(s(o.link)) && !isLike && !isNewPost && await canPostFor(env, m, s(o.platform).toLowerCase())) {
+      const p = s(o.platform).toLowerCase(), rc = POST_RECIPES[p];
+      const text = p === "instagram" && /reply/i.test(s(o.kind)) && o.person && !/^@/.test(reply) && !/\s/.test(s(o.person)) ? "@" + s(o.person).replace(/^@/, "") + " " + reply : reply;
+      const [id] = await queueJobs(env, m.id, [{ kind: "comment", url: o.link, text, ...rc, approved_item: String(o.n) }], "post:" + it.key);
+      if (id) { o.post_job = id; posting = true; }
+    }
     else if (to2 === "approved" && isSkool && url && reply && !isLike && !isNewPost) {
       const [id] = await queueJobs(env, m.id, [{ kind: "skool_comment", url, text: reply, approved_item: String(o.n) }], "post:" + it.key);
       if (id) { o.post_job = id; posting = true; }
@@ -370,7 +397,7 @@ async function itemAction(env, m, b) {
     const j = text.lastIndexOf(it.raw);
     if (j < 0) return { error: "changed", message: "Your list changed meanwhile. Reload the page." };
     await db.prepare("UPDATE member_notes SET content=?, updated=? WHERE member_id=? AND file='Drafts'").bind(text.slice(0, j) + raw + text.slice(j + it.raw.length), new Date().toISOString(), m.id).run();
-    return { ok: true, status: o.status, posting, copy: to2 === "approved" && !posting && reply && o.link ? { text: reply, link: o.link } : null, message: posting ? (Array.isArray(o.like_targets) && o.like_targets.length ? "Approved. Liking them on Skool now…" : o.channel_id ? "Approved. Sending your message on Skool now…" : "Approved. Posting on Skool now…") : to2 === "approved" ? (reply && o.link ? "Copied your reply. Open the post and paste it there." : isLike ? "Approved. Likes aren't sent for you yet: open the post and like them yourself." : "Approved. Chime In can't post this one for you: open it and post it yourself.") : to2 === "skipped" ? "Skipped." : "Saved." };
+    return { ok: true, status: o.status, posting, copy: to2 === "approved" && !posting && reply && o.link ? { text: reply, link: o.link } : null, message: posting ? (Array.isArray(o.like_targets) && o.like_targets.length ? "Approved. Liking them on Skool now…" : o.channel_id ? "Approved. Sending your message on Skool now…" : "Approved. Posting on " + (LABEL[s(o.platform).toLowerCase()] || "Skool") + " now…") : to2 === "approved" ? (reply && o.link ? "Copied your reply. Open the post and paste it there." : isLike ? "Approved. Likes aren't sent for you yet: open the post and like them yourself." : "Approved. Chime In can't post this one for you: open it and post it yourself.") : to2 === "skipped" ? "Skipped." : "Saved." };
   }
   if (draft && draft !== it.draft) {
     raw = it.draft && raw.includes(it.draft) ? raw.replace(it.draft, draft.replace(/"/g, "'")) : raw + ` | DRAFT: "${draft.replace(/"/g, "'")}" | edited in the app`;
@@ -984,6 +1011,7 @@ function collect(){
   q('[data-k]').forEach(function(el){var k=el.dataset.k;
     if(k==='run_days'){if(el.checked)o[k].push(el.value);}
     else if(k==='dms'){if(!el.disabled)o.dms[el.value]=el.checked;}
+    else if(k==='post_for_me'){o.post_for_me=o.post_for_me||{};o.post_for_me[el.value]=el.checked;}
     else if(k==='caps'){o.caps[el.dataset.p]=Number(el.value);}
     else if(el.type==='radio'){if(el.checked)o[k]=el.value;}
     else if(el.type==='checkbox'){o[k]=el.checked;}
