@@ -108,3 +108,13 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   ok("found: owned Skool groups (not others), YouTube from the Skool profile", ids.includes("skool:tech-mastery") && ids.includes("skool:skoolgrades-5195") && !ids.includes("skool:other") && ids.includes("youtube:@DreamTechBFF"), ids.join(" "));
   ok("done right after the Skool read (the profile is a bonus, not waited for)", st.done === true && Array.isArray(st.themes), JSON.stringify({ done: st.done, themes: st.themes, err: st.themes_error }));
 }
+
+// With the communities they run already known (extension 0.6.13+), Targeting is ready in the same request.
+{
+  const { startFind, findStatus } = await import(SRC + "/findme.js");
+  await DB.prepare("INSERT OR REPLACE INTO member_groups (member_id,channel,group_id,name,url,members,imported_at,admin,about) VALUES ('m1','skool','tech-mastery','Tech Mastery','https://www.skool.com/tech-mastery',792,?,1,'Build an AI-powered marketing system in 30 days')").bind(new Date().toISOString()).run();
+  const t0 = Date.now();
+  await startFind(env, { id: "m1" });
+  const st = await findStatus(env, { id: "m1" });
+  ok("instant: done in the same request with the community they run", st.done === true && (st.accounts || []).some((a) => a.id === "tech-mastery") && Date.now() - t0 < 5000, JSON.stringify({ done: st.done, n: (st.accounts || []).length }));
+}

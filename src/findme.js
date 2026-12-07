@@ -68,13 +68,17 @@ export async function startFind(env, m) {
   const jobs = [];
   if (on("skool") && !runs.some((g) => g.channel === "skool")) jobs.push({ kind: "fetch", fast: true, url: "https://www.skool.com/", meta: { step: "skool_self" } });
   const ig = (data.accounts.find((a) => a.platform === "instagram") || {}).id;
-  if (on("instagram") && ig) jobs.push({ kind: "page", fast: true, url: "https://www.instagram.com/" + ig.replace(/^@/, "") + "/", wait: 1500, meta: { step: "ig_me" } });
+  // Their Instagram bio and Substack about are a bonus: read too, but the page doesn't wait for them
+  // (opening Instagram takes several seconds). The Skool descriptions are enough for the themes.
+  const extras = [];
+  if (on("instagram") && ig) extras.push({ kind: "page", fast: true, url: "https://www.instagram.com/" + ig.replace(/^@/, "") + "/", wait: 1500, meta: { step: "ig_me", extra: true } });
   const ss = (data.accounts.find((a) => a.platform === "substack") || {}).url;
-  if (on("substack") && ss) jobs.push({ kind: "fetch", fast: true, url: ss.replace(/\/$/, "") + "/about", meta: { step: "ss_me" } });
+  if (on("substack") && ss) extras.push({ kind: "fetch", fast: true, url: ss.replace(/\/$/, "") + "/about", meta: { step: "ss_me", extra: true } });
   data.pending = jobs.length;
   await save(env, m.id, run, data);
-  if (jobs.length) await queueJobs(env, m.id, jobs, "find:" + run);
-  else await finish(env, m, run, data);
+  if (jobs.length || extras.length) await queueJobs(env, m.id, jobs.concat(extras), "find:" + run);
+  // Nothing to wait for (their communities are already known): themes now, in this same request.
+  if (!jobs.length) await finish(env, m, run, data);
   return { run, jobs: jobs.length };
 }
 
