@@ -184,7 +184,7 @@ async function accountPage(env, url, m) {
 <div class="app"><nav class="side" id="side">
 <a href="#list" data-go="list" class="on">Today's List</a><a href="#channels" data-go="channels">Channels</a><a href="#settings" data-go="settings">Settings</a><a href="#targets" data-go="targets">Targets</a></nav>
 <main id="acct" data-csrf="${esc(csrf)}" data-email="${esc(m.email)}">
-<div class="page" data-page="list">${listPage(drafts)}</div>
+<div class="page" data-page="list">${listPage(drafts, st.timezone)}</div>
 <div class="page" data-page="channels" hidden>
 <section class="lead"><div class="eye">Your account</div><h1>Channels</h1>
 <p class="big">The sites Chime In works on, as the Chime In extension sees them in this browser.</p>
@@ -315,7 +315,9 @@ export function parseDrafts(text) {
   }).filter((x) => ACTIVE.test(x.status)).sort((a, b) => a.n - b.n);
 }
 
-function listPage(drafts) {
+function listPage(drafts, tz) {
+  let today;
+  try { today = new Date().toLocaleDateString("en-US", { timeZone: tz || "Europe/Rome", month: "short", day: "numeric", year: "numeric" }); } catch { today = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); }
   const items = parseDrafts(drafts);
   const cards = items.map((it) => `<div class="item${/^approved/i.test(it.status) ? " approved" : ""}" data-n="${it.n}">
 <div class="row"><span class="st">${esc(it.status.split(/\s/)[0])}</span><b>${it.n}.</b><span class="meta">${esc(it.head)}</span>${it.link ? `<a href="${esc(it.link)}" target="_blank" rel="noopener" class="meta">Open ↗</a>` : ""}</div>
@@ -323,7 +325,7 @@ ${it.original ? `<div class="orig">${esc(it.original)}</div>` : ""}
 ${it.draft ? `<textarea class="draft" aria-label="Draft ${it.n}">${esc(it.draft)}</textarea>` : `<p class="meta">${esc(it.raw.slice(0, 600))}</p>`}
 ${it.risk ? `<p class="meta">${esc(it.risk)}</p>` : ""}
 <div class="row"><button type="button" class="btn3 addc" data-do="approve">Approve</button><button type="button" class="btn3" data-do="save">Save edit</button><button type="button" class="btn3 rm" data-do="skip">Skip</button><span class="meta" data-f="msg" role="status"></span></div></div>`).join("");
-  return `<section class="lead"><div class="eye">Today</div><h1>Today's List</h1><p class="big">${items.length ? items.length + " items waiting for you. Approve, edit or skip each one. Approved items are posted by your next run (or say <b>run it now</b> in Claude)." : "Nothing waiting right now. Your next list arrives after your next daily run."}</p></section>
+  return `<section class="lead"><div class="eye">Today ${esc(today)}</div><h1>Today's List</h1><p class="big">${items.length ? items.length + " items waiting for you. Approve, edit or skip each one. Approved items are posted by your next run (or say <b>run it now</b> in Claude)." : "Nothing waiting right now. Your next list arrives after your next daily run."}</p></section>
 ${cards}
 <div class="chat" id="chat"><h2>Ask Chime In</h2><p class="m">Ask about today's list, your settings or your notes. For example: "why is item 3 on the list?", "make item 5 warmer", "which groups did you read today?"</p><div class="log" id="chat-log"></div><div class="add"><input type="text" id="chat-q" placeholder="Type a question…" aria-label="Ask Chime In"><button type="button" class="btn2" id="chat-go">Send</button></div></div>`;
 }
