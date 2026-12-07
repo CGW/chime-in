@@ -62,6 +62,7 @@ export async function callWorkAdmin(env, m, a) {
   const db = env.DB;
   const target = a.email ? await db.prepare("SELECT * FROM members WHERE email=? LIMIT 1").bind(s(a.email).toLowerCase()).first() : m;
   if (!target) throw new Error("No member with that email.");
+  if (typeof a.jobs === "string") { try { a = { ...a, jobs: JSON.parse(a.jobs) }; } catch { a = { ...a, jobs: [] }; } }
   if (a.action === "queue") {
     const batch = s(a.batch) || "test-" + Date.now();
     const ids = await queueJobs(env, target.id, a.jobs, batch);
