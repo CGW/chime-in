@@ -178,8 +178,15 @@ function render() {
   if (focusCh && !focused) { const el = document.getElementById("ch-" + focusCh); if (el) { focused = true; el.scrollIntoView({ block: "center" }); } }
   const ready = CHANNELS.filter((ch) => (state.channels[ch.id] || {}).enabled && state.channels[ch.id].state === "ready");
   const btn = $("continue");
-  btn.disabled = ready.length === 0;
-  btn.textContent = ready.length ? `Continue with ${ready.length} channel${ready.length > 1 ? "s" : ""}` : "Switch on at least one channel";
+  // Wait until every switched-on channel has finished its check.
+  const checking = CHANNELS.filter((ch) => { const c = state.channels[ch.id] || {}; return busy.has(ch.id) || (c.enabled && statusOf(ch, c).busy); });
+  btn.disabled = ready.length === 0 || checking.length > 0;
+  btn.classList.toggle("waiting", checking.length > 0);
+  btn.textContent = "";
+  if (checking.length) {
+    const sp = document.createElement("span"); sp.className = "spin"; sp.setAttribute("aria-hidden", "true");
+    btn.append(sp, document.createTextNode(`Checking ${checking.map((ch) => ch.label).join(", ")}…`));
+  } else btn.textContent = ready.length ? `Continue with ${ready.length} channel${ready.length > 1 ? "s" : ""}` : "Switch on at least one channel";
 }
 
 async function toggle(ch, on) {
