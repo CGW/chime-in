@@ -57,6 +57,13 @@ export async function handleAccount(request, env, url, path, m) {
   }
   if (path === "/account" && request.method === "GET") return accountPage(env, url, m);
   if (path === "/account/save" && request.method === "POST") return accountSave(request, env, url, m);
+  // Log out: end this browser's session and go back to the sign-in page.
+  if (path === "/account/logout" && request.method === "POST") {
+    if (!sameOrigin(request, url)) return json({ error: "forbidden" }, 403);
+    const tok = ((request.headers.get("cookie") || "").match(/(?:^|;\s*)ci_setup=([^;]+)/) || [])[1];
+    if (tok) await env.DB.prepare("DELETE FROM web_sessions WHERE hash=? AND member_id=?").bind(await sha256hex(tok), m.id).run();
+    return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json", "cache-control": "no-store", "set-cookie": "ci_setup=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax" } });
+  }
   if (path === "/account/status" && request.method === "GET") return json(await extStatus(env, m));
   if (path === "/account/recheck" && request.method === "POST") return accountRecheck(request, env, url, m);
   if ((path === "/account/item" || path === "/account/chat") && request.method === "POST") {
@@ -181,9 +188,9 @@ async function accountPage(env, url, m) {
     return `<details><summary><b>${f}</b> <span class="m">${n ? (c.length < 1000 ? "under 1k" : Math.round(c.length / 1000) + "k") + " characters · updated " + esc(s(n.updated).slice(0, 10)) : "empty"}</span></summary><pre>${esc(shownC) || "Nothing yet."}</pre></details>`;
   }).join("");
 
-  const body = `<header><div class="brand"><button type="button" class="burger" id="burger" aria-label="Menu" aria-expanded="false"><span></span><span></span><span></span></button>${LOGO}<span>Chime In</span></div><span class="who">Signed in as <b>${esc(m.email)}</b></span></header>
-<div class="app"><nav class="side" id="side">
-<a href="#list" data-go="list" class="on">Today's List</a><a href="#channels" data-go="channels">Channels</a><a href="#settings" data-go="settings">Settings</a><a href="#targets" data-go="targets">Targets</a></nav>
+  const body = `<header class="mbar"><div class="brand"><button type="button" class="burger" id="burger" aria-label="Menu" aria-expanded="false"><span></span><span></span><span></span></button>${LOGO}<span>Chime In</span></div></header>
+<div class="app"><nav class="side" id="side"><div class="brand sbrand">${LOGO}<span>Chime In</span></div>
+<a href="#list" data-go="list" class="on">Today's List</a><a href="#channels" data-go="channels">Channels</a><a href="#settings" data-go="settings">Settings</a><a href="#targets" data-go="targets">Targets</a><div class="sfoot"><span class="who">Signed in as <b>${esc(m.email)}</b></span><button type="button" class="logout" id="logout">Log out</button></div></nav>
 <main id="acct" data-csrf="${esc(csrf)}" data-email="${esc(m.email)}">
 <div class="page" data-page="list">${listPage(drafts, st.timezone, homeKeys(st, groups))}</div>
 <div class="page" data-page="channels" hidden>
@@ -489,9 +496,10 @@ function shell(title, body, nonce) {
 <style>
 [hidden]{display:none!important}
 *{box-sizing:border-box}body{margin:0;background:#FAF8F5;color:#1C1A17;font:15px/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased;padding-bottom:90px}
-header{display:flex;justify-content:space-between;align-items:center;padding:18px 32px;border-bottom:1px solid #E9E3DA;background:#fff}
-.brand{display:flex;gap:10px;align-items:center;font:700 20px 'Space Grotesk',Inter,sans-serif}.who{color:#6B645B;font-size:14px}
-.app{display:flex;min-height:calc(100vh - 70px)}.side{flex:0 0 210px;background:#fff;border-right:1px solid #E9E3DA;padding:22px 12px;display:flex;flex-direction:column;gap:4px;position:sticky;top:0;align-self:flex-start;height:100vh}
+header{display:none;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid #E9E3DA;background:#fff}.sbrand{padding:2px 14px 18px}
+.brand{display:flex;gap:10px;align-items:center;font:700 20px 'Space Grotesk',Inter,sans-serif}.who{color:#6B645B;font-size:13px;overflow-wrap:anywhere}.who b{display:block;color:#1C1A17;font-weight:600}
+.sfoot{margin-top:auto;padding:14px;border-top:1px solid #E9E3DA;display:flex;flex-direction:column;gap:10px}.logout{align-self:flex-start;background:#fff;border:1px solid #DDD5C9;border-radius:8px;padding:7px 14px;font:inherit;font-size:14px;font-weight:600;color:#45403A;cursor:pointer}.logout:hover{background:#FAF8F5}
+.app{display:flex;min-height:100vh}.side{flex:0 0 210px;background:#fff;border-right:1px solid #E9E3DA;padding:22px 12px;display:flex;flex-direction:column;gap:4px;position:sticky;top:0;align-self:flex-start;height:100vh}
 .side a{display:block;padding:10px 14px;border-radius:10px;color:#45403A;text-decoration:none;font-weight:600}.side a:hover{background:#FAF8F5}.side a.on{background:#FDF0E7;color:#9A3412}
 main{flex:1;max-width:1040px;margin:0 auto;padding:28px 32px}
 .item{background:#fff;border:1px solid #E9E3DA;border-radius:16px;padding:18px 20px;margin:0 0 14px;box-shadow:0 1px 2px rgba(28,26,23,.04)}
@@ -526,7 +534,7 @@ main:has(.page[data-page="list"]:not([hidden])){max-width:1320px}
 body:has(.page[data-page="list"][hidden]) .chatfab{display:none}}.chat .u{margin:8px 0;font-weight:600}.chat .a{margin:4px 0 12px;white-space:pre-wrap;color:#45403A}
 .burger{display:none;background:none;border:0;padding:6px;margin-right:4px;cursor:pointer;flex-direction:column;gap:4px}.burger span{display:block;width:22px;height:2px;background:#1C1A17;border-radius:2px}
 header{position:relative}
-@media (max-width:820px){.app{display:block;position:relative}.burger{display:flex}.who{display:none}
+@media (max-width:820px){header.mbar{display:flex}.sbrand{display:none}.app{display:block;position:relative}.burger{display:flex}.sfoot{margin-top:8px}
 .side{display:none;position:absolute;top:0;left:0;right:0;height:auto;z-index:30;border-right:0;border-bottom:1px solid #E9E3DA;box-shadow:0 8px 24px rgba(28,26,23,.12);padding:10px}
 .side.open{display:flex}.side a{padding:14px 16px}}
 section{background:#fff;border:1px solid #E9E3DA;border-radius:16px;padding:22px 24px;margin:0 0 18px}
@@ -575,6 +583,8 @@ if(x)x.addEventListener('click',function(){c.classList.remove('open');});})();
 (function(){var b=document.getElementById('burger'),side=document.getElementById('side');if(!b||!side)return;
 b.addEventListener('click',function(){var o=side.classList.toggle('open');b.setAttribute('aria-expanded',o?'true':'false');});
 [].slice.call(side.querySelectorAll('a')).forEach(function(a){a.addEventListener('click',function(){side.classList.remove('open');b.setAttribute('aria-expanded','false');});});})();
+// Log out (bottom of the left menu).
+(function(){var b=document.getElementById('logout');if(!b)return;b.addEventListener('click',function(){b.disabled=true;b.textContent='Logging out…';fetch('/account/logout',{method:'POST'}).then(function(){location.href='/setup';},function(){location.href='/setup';});});})();
 // Left menu: four pages, remembered in the address (#list, #channels, #settings, #targets).
 (function(){var pages=[].slice.call(document.querySelectorAll('.page')),links=[].slice.call(document.querySelectorAll('#side a')),bar=document.querySelector('.bar');
 function go(id){if(!pages.some(function(p){return p.dataset.page===id}))id='list';pages.forEach(function(p){p.hidden=p.dataset.page!==id});links.forEach(function(a){a.classList.toggle('on',a.dataset.go===id)});if(bar)bar.hidden=id==='list';}

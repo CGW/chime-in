@@ -161,3 +161,12 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   const fr = await worker.fetch(new Request(O + "/account", { headers: ck }), env); const fh = await fr.text();
   ok("filter bar shows All | Home | Outreach | Promotions above the items", /class="ifilter"[\s\S]*All[\s\S]*Home[\s\S]*Outreach[\s\S]*Promotions/.test(fh) && fh.indexOf('class="ifilter"') < fh.indexOf('class="item'));
 }
+
+// Log out from the bottom of the left menu.
+{
+  ok("signed-in line and Log out sit at the bottom of the left menu", /<div class="sfoot"><span class="who">Signed in as <b>c@example.com<\/b><\/span><button[^>]*id="logout"/.test(html));
+  const lo = await worker.fetch(new Request(O + "/account/logout", { method: "POST", headers: { ...ck, origin: O } }), env);
+  ok("log out clears the cookie", lo.status === 200 && /ci_setup=;.*Max-Age=0/.test(lo.headers.get("set-cookie") || ""));
+  const after = await worker.fetch(new Request(O + "/account", { headers: ck }), env);
+  ok("after log out the old cookie no longer signs in", after.status === 302);
+}
