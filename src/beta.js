@@ -583,7 +583,7 @@ const weakReason = (r) => { const t = String(r || "").trim(); return !t || (WEAK
 const RULE_KEEP = ["level", "promo_allowed", "promo_days", "promo_window", "promo_format", "promo_thread", "promo_limit", "links_allowed", "mention_own_community", "dm_promo_allowed", "ai_policy", "other_rules"];
 const saveSettings = (db, memberId, obj) => db.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(memberId, JSON.stringify(obj), now()).run();
 
-async function todayPlan(env, m, a) {
+export async function todayPlan(env, m, a) {
   const db = env.DB;
   if (a.action === "next") return await nextJob(env, m, a);
   if (a.action === "done") {

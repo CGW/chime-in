@@ -168,7 +168,9 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   ok("Clear and re-run button with a confirm modal", /id="rerun"/.test(page) && /<dialog id="rerun-dlg"/.test(page) && /<b>8<\/b> left this month/.test(page) && !/Clears this list and runs a fresh sweep now/.test(page));
   const rr = (body) => worker.fetch(new Request(O + "/account/rerun", { method: "POST", headers: { ...ck, origin: O, "content-type": "application/json", "x-ci-csrf": csrf }, body: JSON.stringify(body) }), env).then((x) => x.json());
   let d = await rr({}); ok("re-run asks before clearing", d.ask === true && d.left === 8, JSON.stringify(d));
-  d = await rr({ confirm: true }); ok("re-run clears and opens a new Claude chat", d.cleared && /^claude:\/\/claude\.ai\/new\?q=Run%20my%20Chime%20In/.test(d.start_url) && d.left === 7, JSON.stringify(d));
+  d = await rr({ confirm: true }); ok("re-run clears and starts an app run (no Claude)", d.cleared && /^r_/.test(d.run) && !d.start_url && d.left === 7, JSON.stringify(d));
+  const qj = (await DB.prepare("SELECT job FROM ext_jobs WHERE member_id='m1' AND batch=?").bind("sweep:" + d.run).all()).results.map((x) => JSON.parse(x.job));
+  ok("the run queued reading jobs for the extension", qj.length > 0 && qj.every((j) => j.meta && j.meta.step), JSON.stringify(qj.map((j) => j.url)));
   const { parseDrafts } = await import(SRC + "/account.js");
   const dr = (await DB.prepare("SELECT content FROM member_notes WHERE member_id='m1' AND file='Drafts'").first()).content;
   ok("the list is empty after clearing", parseDrafts(dr).length === 0);

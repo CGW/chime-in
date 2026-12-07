@@ -4,7 +4,7 @@
   "description": "",
   "main": "src/index.js",
   "scripts": {
-    "test": "node --no-warnings --import ./test/register.mjs test/test.mjs && node --no-warnings --import ./test/register.mjs test/account.mjs",
+    "test": "node --no-warnings --import ./test/register.mjs test/test.mjs && node --no-warnings --import ./test/register.mjs test/account.mjs && node --no-warnings --import ./test/register.mjs test/sweep.mjs",
     "deploy:beta": "npm test && wrangler deploy --env beta",
     "ship": "git pull --ff-only && npm test && wrangler deploy --env beta"
   },

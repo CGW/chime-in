@@ -9,6 +9,8 @@ import { communityKey } from "./v4.js";
 import { makeInstallLink } from "./ext.js";
 import { call as askClaude, judge, WARN_AT } from "./compare.js";
 import { queueJobs, skoolPostUrl } from "./work.js";
+import { startSweep } from "./sweep.js";
+import { todayPlan } from "./beta.js";
 
 const s = (v) => (v === undefined || v === null ? "" : String(v));
 const esc = (x) => s(x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -64,6 +66,7 @@ export async function handleAccount(request, env, url, path, m) {
     if (tok) await env.DB.prepare("DELETE FROM web_sessions WHERE hash=? AND member_id=?").bind(await sha256hex(tok), m.id).run();
     return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json", "cache-control": "no-store", "set-cookie": "ci_setup=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax" } });
   }
+  if (path === "/account/run" && request.method === "GET") return json(await runStatus(env, m));
   if (path === "/account/rerun" && request.method === "POST") {
     if (!sameOrigin(request, url) || request.headers.get("x-ci-csrf") !== (await csrfFor(((request.headers.get("cookie") || "").match(/(?:^|;\s*)ci_setup=([^;]+)/) || [])[1] || ""))) return json({ error: "forbidden" }, 403);
     let b = {}; try { b = await request.json(); } catch {}
@@ -196,7 +199,7 @@ async function accountPage(env, url, m) {
   const body = `<header class="mbar"><div class="brand"><button type="button" class="burger" id="burger" aria-label="Menu" aria-expanded="false"><span></span><span></span><span></span></button>${LOGO}<span>Chime In</span></div></header>
 <div class="app"><nav class="side" id="side"><div class="brand sbrand">${LOGO}<span>Chime In</span></div>
 <a href="#list" data-go="list" class="on">Today's List</a><a href="#channels" data-go="channels">Channels</a><a href="#settings" data-go="settings">Settings</a><a href="#targets" data-go="targets">Targets</a><div class="sfoot"><span class="who">Signed in as <b>${esc(m.email)}</b></span><button type="button" class="logout" id="logout">Log out</button></div></nav>
-<main id="acct" data-csrf="${esc(csrf)}" data-email="${esc(m.email)}">
+<main id="acct" data-csrf="${esc(csrf)}" data-email="${esc(m.email)}" data-run="${esc((await runStatus(env, m)).status)}">
 <div class="page" data-page="list">${listPage(drafts, st.timezone, homeKeys(st, groups), await rerunUse(env, m, st.timezone))}</div>
 <div class="page" data-page="channels" hidden>
 <section class="lead"><div class="eye">Your account</div><h1>Channels</h1>
@@ -322,7 +325,6 @@ async function itemAction(env, m, b) {
 // "Clear and re-run" (Christopher, 7 Dec): clears today's list and starts a fresh run in a new Claude chat.
 // At most once a day and RERUN_PER_MONTH times a month (the scheduled daily run doesn't count).
 export const RERUN_PER_MONTH = 8;
-const RUN_NOW_URL = "claude://claude.ai/new?q=" + encodeURIComponent("Run my Chime In daily sweep now: call chimein_start and follow it.");
 async function rerunUse(env, m, tz) {
   const day = (d) => { try { return new Date(d).toLocaleDateString("en-CA", { timeZone: tz || "Europe/Rome" }); } catch { return new Date(d).toISOString().slice(0, 10); } };
   const today = day(Date.now());
@@ -343,7 +345,21 @@ async function rerunAction(env, m, b) {
   if (row) await db.prepare("UPDATE member_notes SET content=?, updated=? WHERE member_id=? AND file='Drafts'").bind(s(row.content) + mark, t, m.id).run();
   await db.prepare("DELETE FROM sweep_plans WHERE member_id=?").bind(m.id).run().catch(() => {});
   await db.prepare("INSERT INTO member_reruns (member_id, at) VALUES (?,?)").bind(m.id, t).run();
-  return { ok: true, cleared: true, left: u.left - 1, start_url: RUN_NOW_URL, message: "Cleared. A new Claude chat is opening to run your sweep. Keep it open: your new list fills in here as it goes (reload to see it)." };
+  // The run happens in the app: the extension reads, Chime In picks and drafts. No Claude chat.
+  const plan = await todayPlan(env, m, { action: "plan" });
+  if (!plan || plan.ready === false) return { ok: true, cleared: true, left: u.left - 1, message: "Cleared, but the new run couldn't start: " + s((plan && (plan.message || plan.error)) || "your setup isn't finished") + "." };
+  const run = await startSweep(env, m, plan, st);
+  return { ok: true, cleared: true, run: run.id, left: u.left - 1, message: `Cleared. Your new run has started: your Chime In extension is reading ${run.jobs} places now. Keep Chrome open; new cards appear here as they're ready (about 5 to 15 minutes).` };
+}
+
+// The latest app run: how far it is (for the live line on Today's List).
+async function runStatus(env, m) {
+  const r = await env.DB.prepare("SELECT id, status, total, started FROM sweep_runs WHERE member_id=? ORDER BY started DESC LIMIT 1").bind(m.id).first().catch(() => null);
+  if (!r) return { status: "none" };
+  const d = await env.DB.prepare("SELECT COUNT(*) AS n FROM ext_jobs WHERE member_id=? AND batch=? AND status IN ('done','failed')").bind(m.id, "sweep:" + r.id).first();
+  const row = await env.DB.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='Drafts'").bind(m.id).first();
+  const tail = s(row && row.content).split("run " + r.id)[1] || "";
+  return { status: r.status, total: r.total, done: (d && d.n) || 0, items: (tail.match(/^ITEM /gm) || []).length, started: r.started };
 }
 
 // "Ask Chime In": Haiku on Dreamtech's key, with this member's notes, list and settings. Answers only.
@@ -470,7 +486,7 @@ ${/like/i.test(it.kind + " " + it.where + " " + it.title) && !/likes? only/i.tes
 <div class="ifoot">${it.risk ? `<span class="risk ${lvl(it.risk)}">${esc(it.risk)}</span>` : "<span></span>"}<div class="acts"><button type="button" class="btn3 rm" data-do="skip">Skip</button><button type="button" class="btn3 addc" data-do="approve">Approve</button></div></div>
 <p class="meta" data-f="msg" role="status"></p></div>`).join("");
   return `<section class="lead"><div class="rerun"><button type="button" class="btn3 rerunb" id="rerun"${rr.today || rr.left <= 0 ? ` disabled title="${rr.today ? "Already re-run today. Next one tomorrow." : "No re-runs left this month."}"` : ""}>Clear and re-run</button><span class="m" id="rerun-msg" role="status"></span></div>
-<dialog id="rerun-dlg" class="dlg"><h2>Clear and re-run?</h2><p>This clears today's list and starts a fresh run now in a new Claude chat. Anything you already approved still gets posted.</p><p class="m">You can do this once a day. <b>${rr.left}</b> left this month.</p><div class="dbtns"><button type="button" class="btn3 rm" id="rerun-no">Cancel</button><button type="button" class="btn3 addc" id="rerun-yes">Yes, clear and re-run</button></div></dialog><div class="eye">Today ${esc(today)}</div><h1>Today's List</h1><p class="big">${items.length ? (items.length - count("past")) + " new today" + (count("past") ? ", " + count("past") + " still open from the last 48 hours" : "") + ". Edit, approve or skip each one. Nothing is ever posted without your Approve: a Skool reply goes out right away from your browser; for other sites, Approve copies your reply and gives you a link to the post to paste it." : "Nothing waiting right now. Your next list arrives after your next daily run."}</p>
+<dialog id="rerun-dlg" class="dlg"><h2>Clear and re-run?</h2><p>This clears today's list and starts a fresh run now. Your Chime In extension reads your channels in Chrome, and new cards appear here as they're ready.</p><p class="m">You can do this once a day. <b>${rr.left}</b> left this month.</p><div class="dbtns"><button type="button" class="btn3 rm" id="rerun-no">Cancel</button><button type="button" class="btn3 addc" id="rerun-yes">Yes, clear and re-run</button></div></dialog><div class="eye">Today ${esc(today)}</div><h1>Today's List</h1><p class="big">${items.length ? (items.length - count("past")) + " new today" + (count("past") ? ", " + count("past") + " still open from the last 48 hours" : "") + ". Edit, approve or skip each one. Nothing is ever posted without your Approve: a Skool reply goes out right away from your browser; for other sites, Approve copies your reply and gives you a link to the post to paste it." : "Nothing waiting right now. Your next list arrives after your next daily run."}</p>
 </section>
 <div class="lcols"><div class="lmain">${filters}${cards}</div>
 <aside class="chat" id="chat"><div class="chead"><h2>Ask Chime In</h2><button type="button" class="cclose" id="chat-close" aria-label="Close chat">×</button></div><p class="m">Ask about today's list, your settings or your notes. For example: "why is item 3 on the list?", "make item 5 warmer", "which groups did you read today?"</p><div class="log" id="chat-log"></div><div class="cin"><textarea id="chat-q" rows="5" placeholder="Type a question… (Enter sends, Shift+Enter for a new line)" aria-label="Ask Chime In"></textarea><div class="cbtns"><button type="button" class="clr" id="chat-clear">Clear chat</button><button type="button" class="btn2" id="chat-go">Send</button></div></div></aside></div>
@@ -637,7 +653,11 @@ b.addEventListener('click',function(){msg.textContent='';if(dlg.showModal)dlg.sh
 document.getElementById('rerun-no').addEventListener('click',function(){dlg.close();});
 document.getElementById('rerun-yes').addEventListener('click',function(){var y=this;y.disabled=true;y.textContent='Clearing…';
 fetch('/account/rerun',{method:'POST',headers:{'content-type':'application/json','x-ci-csrf':root.dataset.csrf},body:JSON.stringify({confirm:true})}).then(function(r){return r.json()}).then(function(d){dlg.close();y.disabled=false;y.textContent='Yes, clear and re-run';
-msg.textContent=d.message||d.error||'';if(d.cleared){b.disabled=true;[].slice.call(document.querySelectorAll('.lmain .item')).forEach(function(c){c.remove()});if(d.start_url)location.href=d.start_url;}}).catch(function(){dlg.close();y.disabled=false;y.textContent='Yes, clear and re-run';msg.textContent='Something went wrong. Try again.';});});})();
+msg.textContent=d.message||d.error||'';if(d.cleared){b.disabled=true;[].slice.call(document.querySelectorAll('.lmain .item')).forEach(function(c){c.remove()});try{window.dispatchEvent(new Event('chimein-work'));}catch(e){}watchRun();}}).catch(function(){dlg.close();y.disabled=false;y.textContent='Yes, clear and re-run';msg.textContent='Something went wrong. Try again.';});});})();
+// While an app run is going, check every 20 seconds and reload when new cards are ready.
+function watchRun(){var last=null,k=0;(function tick(){fetch('/account/run',{headers:{'x-ci-csrf':document.getElementById('acct').dataset.csrf}}).then(function(r){return r.json()}).then(function(d){var m=document.getElementById('rerun-msg');if(d.status==='running'&&m)m.textContent='Reading your channels… '+d.done+' of '+d.total+' places done, '+d.items+' new cards so far.';
+if(last!==null&&d.items>last||d.status==='done'){location.reload();return;}last=d.items;if(++k<120)setTimeout(tick,20000);}).catch(function(){if(++k<120)setTimeout(tick,20000);});})();}
+if(document.getElementById('acct')&&document.getElementById('acct').dataset.run==='running')watchRun();
 // Log out (bottom of the left menu).
 (function(){var b=document.getElementById('logout');if(!b)return;b.addEventListener('click',function(){b.disabled=true;b.textContent='Logging out…';fetch('/account/logout',{method:'POST'}).then(function(){location.href='/setup';},function(){location.href='/setup';});});})();
 // Left menu: four pages, remembered in the address (#list, #channels, #settings, #targets).

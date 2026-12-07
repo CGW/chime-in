@@ -1,3 +1,4 @@
+import { sweepResult } from "./sweep.js";
 // Jobs for the extension (0.6.0): "fetch this page", "open this page and send its text", "post this approved
 // reply on Skool". The server decides what to read and reads the results; the extension only does the job.
 // Owner tool chimein_admin_work queues test jobs and shows what came back.
@@ -8,6 +9,8 @@ export const WORK_MIGRATIONS = [
   // "Clear and re-run" on Today's List: one row per use (limit 1 a day, RERUN_PER_MONTH a month).
   `CREATE TABLE IF NOT EXISTS member_reruns (member_id TEXT NOT NULL, at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS member_reruns_member ON member_reruns(member_id, at)`,
+  `CREATE TABLE IF NOT EXISTS sweep_runs (id TEXT PRIMARY KEY, member_id TEXT NOT NULL, started TEXT, finished TEXT, status TEXT DEFAULT 'running', total INTEGER DEFAULT 0, stats TEXT DEFAULT '{}')`,
+  `CREATE INDEX IF NOT EXISTS sweep_runs_member ON sweep_runs(member_id, started)`,
 ];
 
 const s = (x) => (x == null ? "" : String(x));
@@ -29,9 +32,13 @@ export async function handleWork(env, request, m, b) {
     for (const r of results) {
       if (!r || !s(r.id)) continue;
       const ok = r.ok !== false && !r.error;
-      await db.prepare("UPDATE ext_jobs SET status=?, result=?, done_at=? WHERE id=? AND member_id=?").bind(ok ? "done" : "failed", JSON.stringify(r).slice(0, 1_800_000), now(), s(r.id), m.id).run();
       // A posting job: mark the item in today's list posted (or say why it wasn't).
-      const row = await db.prepare("SELECT batch FROM ext_jobs WHERE id=? AND member_id=?").bind(s(r.id), m.id).first();
+      const row = await db.prepare("SELECT batch, job FROM ext_jobs WHERE id=? AND member_id=?").bind(s(r.id), m.id).first();
+      // Sweep pages are read right here, so only a short trace is stored (they can be over 1 MB).
+      const keep = row && s(row.batch).startsWith("sweep:") ? JSON.stringify({ ...r, body: s(r.body).slice(0, 2000) }) : JSON.stringify(r).slice(0, 1_800_000);
+      await db.prepare("UPDATE ext_jobs SET status=?, result=?, done_at=? WHERE id=? AND member_id=?").bind(ok ? "done" : "failed", keep, now(), s(r.id), m.id).run();
+      // A reading job of an app sweep: Chime In reads it, picks and drafts (src/sweep.js).
+      if (row && s(row.batch).startsWith("sweep:")) { try { await sweepResult(env, m, row, r); } catch (e) { console.warn("sweep", e && e.message); } continue; }
       const pm = row && /^post:(.+)$/.exec(s(row.batch));
       if (pm) await markItem(env, m.id, pm[1], ok && r.posted ? "posted" : "failed", ok && r.posted ? (r.already ? "was already there" : "") : s(r.error || "not posted").slice(0, 200)).catch(() => {});
     }
@@ -47,9 +54,9 @@ export async function queueJobs(env, memberId, jobs, batch) {
   const db = env.DB;
   const ids = [];
   const stmts = [];
-  for (const j of (jobs || []).slice(0, 100)) {
+  for (const j of (jobs || []).slice(0, 200)) {
     const kind = j.kind === "page" ? "page" : j.kind === "skool_comment" ? "skool_comment" : "fetch";
-    const job = { kind, text: kind === "skool_comment" ? s(j.text).slice(0, 5000) : undefined, url: s(j.url), method: s(j.method || "GET").toUpperCase(), headers: j.headers || {}, body: j.body, scrolls: j.scrolls || 0, wait: j.wait || 0, html: !!j.html, links: !!j.links, visible: !!j.visible, max_ms: j.max_ms || 0, approved_item: s(j.approved_item) };
+    const job = { kind, text: kind === "skool_comment" ? s(j.text).slice(0, 5000) : undefined, url: s(j.url), method: s(j.method || "GET").toUpperCase(), headers: j.headers || {}, body: j.body, scrolls: j.scrolls || 0, wait: j.wait || 0, html: !!j.html, links: !!j.links, visible: !!j.visible, max_ms: j.max_ms || 0, approved_item: s(j.approved_item), meta: j.meta && typeof j.meta === "object" ? j.meta : undefined };
     if (!/^https:\/\//.test(job.url)) continue;
     const id = rid();
     ids.push(id);

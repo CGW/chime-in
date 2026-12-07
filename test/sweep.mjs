@@ -1,0 +1,64 @@
+// App sweep end to end: plan → extension jobs → results → picked, drafted, checked items + per-channel summary.
+const SRC = process.cwd() + "/src";
+const { D1 } = await import(process.cwd() + "/test/d1.mjs");
+const worker = (await import(SRC + "/index.js")).default;
+const { startSweep } = await import(SRC + "/sweep.js");
+const { handleWork } = await import(SRC + "/work.js");
+const DB = new D1();
+const env = { DB, BETA: "1", OWNER_EMAILS: "c@example.com", ANTHROPIC_API_KEY: "test" };
+const ok = (n, c, x = "") => { console.log((c ? "PASS " : "FAIL ") + n + (x ? "  [" + x + "]" : "")); if (!c) process.exitCode = 1; };
+await worker.fetch(new Request("https://t.test/privacy"), env);
+await DB.prepare("INSERT INTO members (id,key,email,access,active,created) VALUES ('m1','k1','c@example.com','owner',1,?)").bind(new Date().toISOString()).run();
+await DB.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES ('m1',?,?)").bind(JSON.stringify({ timezone: "Europe/Rome" }), new Date().toISOString()).run();
+await DB.prepare("INSERT INTO member_notes (member_id,file,content,updated) VALUES ('m1','SOT','## §2 Themes\\n- Claude for small business\\n## §4 Voice\\nshort and plain',?)").bind(new Date().toISOString()).run();
+
+// Haiku stand-in: JSON for page picks, a short reply for drafts, a score for the detector.
+let calls = 0;
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (url, init) => {
+  if (!String(url).includes("anthropic")) return realFetch(url, init);
+  calls++;
+  const b = JSON.parse(init.body);
+  const sys = JSON.stringify(b.system);
+  let text = "Ana, try the Projects tab first. What are you building?";
+  if (/strict moderator/.test(sys)) text = "3|reads like a person";
+  else if (/Answer with JSON only/.test(sys)) text = JSON.stringify({ posts_read: 7, dropped: { "promo": 4, "off-theme": 2 }, items: [{ post_title: "How do I use Claude for invoices?", post_author: "Mia Rossi", person: "Mia Rossi", kind: "comment", link: "L0", original: "How do I use Claude for invoices?", context: "2 comments", draft: "Mia, start with one invoice and ask it to pull the totals.", tag: "[adds: a method]", ai_risk: "low" }] });
+  return new Response(JSON.stringify({ content: [{ type: "text", text }], usage: { input_tokens: 100, output_tokens: 20 } }), { status: 200, headers: { "content-type": "application/json" } });
+};
+
+const plan = { channels: ["skool", "facebook"], home: [{ platform: "skool", id: "tm", name: "Tech Mastery" }], check_today: [{ platform: "skool", id: "club", name: "Club", rules: { level: "help only" } }, { platform: "facebook", id: "fbg", name: "FB Group", url: "https://www.facebook.com/groups/fbg/" }], feeds: [] };
+const run = await startSweep(env, { id: "m1" }, plan, { timezone: "Europe/Rome" });
+ok("run starts with one job per place", run.jobs === 3, JSON.stringify(run));
+const m = { id: "m1" };
+const take = async () => (await handleWork(env, new Request("https://t.test/ext/work"), m, {})).jobs;
+const give = (id, out) => handleWork(env, new Request("https://t.test/ext/work", { method: "POST" }), m, { results: [{ id, ...out }] });
+
+const iso = (h) => new Date(Date.now() - h * 36e5).toISOString();
+const page = (posts) => `<html><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { currentGroup: { id: "g1" }, self: { id: "ME" }, postTrees: posts.map((p) => ({ post: p })) } } })}</script></html>`;
+let jobs = await take();
+for (const j of jobs) {
+  if (j.url === "https://www.skool.com/tm") await give(j.id, { ok: true, status: 200, body: page([{ id: "p1", name: "welcome", createdAt: iso(20), userId: "ME", user: { firstName: "Chris", lastName: "W" }, metadata: { title: "Welcome", content: "Say hi", comments: 2, lastComment: Date.now() * 1e6 } }]) });
+  else if (j.url === "https://www.skool.com/club") await give(j.id, { ok: true, status: 200, body: page([{ id: "p2", name: "help-claude", createdAt: iso(5), userId: "U2", user: { firstName: "Ana", lastName: "B" }, metadata: { title: "Help with Claude", content: "How do I start?", comments: 0 } }, { id: "p3", name: "old", createdAt: iso(24 * 6), userId: "U3", user: { firstName: "Old" }, metadata: { title: "Old", content: "x", comments: 1 } }]) });
+  else await give(j.id, { ok: true, status: 200, body: JSON.stringify({ url: j.url, text: "Mia Rossi · 2h · How do I use Claude for invoices? ".repeat(20), links: [["https://www.facebook.com/groups/fbg/posts/123/", "2h"]] }) });
+}
+jobs = await take();
+ok("fresh Skool threads get a comments read; the 6-day-old outside post doesn't", jobs.length === 2 && jobs.every((j) => /api2\.skool\.com\/posts\/p[12]\/comments/.test(j.url)), jobs.map((j) => j.url).join(" "));
+for (const j of jobs) {
+  if (/p1/.test(j.url)) await give(j.id, { ok: true, status: 200, body: JSON.stringify({ post_tree: { children: [
+    { post: { id: "c1", user_id: "U9", user: { first_name: "Vanessa", last_name: "C" }, metadata: { content: "Thanks for having me!" }, created_at: iso(3) } },
+    { post: { id: "c2", user_id: "U8", user: { first_name: "Bob", last_name: "D" }, metadata: { content: "Hi all" }, created_at: iso(4) }, children: [{ post: { id: "c3", user_id: "ME", parent_id: "c2", metadata: { content: "Welcome Bob" }, created_at: iso(2) } }] },
+  ] } }) });
+  else await give(j.id, { ok: true, status: 200, body: JSON.stringify({ post_tree: { children: [] } }) });
+}
+const dr = (await DB.prepare("SELECT content FROM member_notes WHERE member_id='m1' AND file='Drafts'").first()).content;
+const items = dr.split("\n").filter((l) => l.startsWith("ITEM ")).map((l) => JSON.parse(l.slice(5)));
+const w = items.filter((x) => x.status === "waiting");
+ok("home: Vanessa waiting gets a reply; Bob (answered) doesn't", w.some((x) => x.person === "Vanessa C" && x.kind === "reply") && !w.some((x) => x.person === "Bob D"), JSON.stringify(w.map((x) => x.person)));
+ok("outside Skool post gets a comment draft with the post link", w.some((x) => x.person === "Ana B" && x.link === "https://www.skool.com/club/help-claude"));
+ok("Facebook: Haiku picked a post from the page text, with its permalink", w.some((x) => x.platform === "facebook" && x.link === "https://www.facebook.com/groups/fbg/posts/123/"));
+ok("every draft has a detector score and a found time", w.every((x) => /^\d+\/10/.test(x.detector) && /T\d\d:\d\d/.test(x.found)));
+const info = items.filter((x) => x.status === "info").map((x) => x.original);
+ok("when the last result is in, one summary per channel", info.some((t) => /^Skool: read \d+ pages?/.test(t)) && info.some((t) => /^Facebook: read 1 page, 7 fresh, 1 kept \(dropped: 4 promo, 2 off-theme\)/.test(t)), info.join(" || "));
+const r = await DB.prepare("SELECT status FROM sweep_runs WHERE id=?").bind(run.id).first();
+ok("run marked done", r.status === "done");
+ok("Haiku calls stay small", calls <= 12, String(calls));

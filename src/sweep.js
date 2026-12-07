@@ -1,0 +1,343 @@
+// Chime In app sweep (7 Dec 2026): a daily run with no Claude chat at all.
+//
+//   1. startSweep: builds today's plan (same plan the Claude run used) and queues reading jobs for the member's
+//      Chrome extension, one batch per run ("sweep:<runId>").
+//   2. The extension reads each page in their own browser with their own sign-ins and sends it back (/ext/work).
+//   3. sweepResult: Chime In reads what came back. Skool comes as structured data (posts, comments, who answered);
+//      Facebook, Instagram, LinkedIn, YouTube and Substack come as page text, and Haiku picks the posts out of it.
+//      Haiku (Dreamtech's API key) picks what's worth answering and drafts in the member's voice; the blind
+//      detector scores each draft and anything at 6+ is rewritten once.
+//   4. Items are saved as ITEM lines in the Drafts note (the app shows them as cards). When the last job is in,
+//      a summary per channel is saved: what was read, kept and dropped, and why nothing was found.
+// Nothing is ever posted here. Posting only happens when the member clicks Approve in the app.
+
+import { queueJobs } from "./work.js";
+import { call, judge, system, REWRITE_AT } from "./compare.js";
+
+export const SWEEP_MIGRATIONS = [
+  `CREATE TABLE IF NOT EXISTS sweep_runs (id TEXT PRIMARY KEY, member_id TEXT NOT NULL, started TEXT, finished TEXT, status TEXT DEFAULT 'running', total INTEGER DEFAULT 0, stats TEXT DEFAULT '{}')`,
+  `CREATE INDEX IF NOT EXISTS sweep_runs_member ON sweep_runs(member_id, started)`,
+];
+
+const s = (x) => (x == null ? "" : String(x));
+const now = () => new Date().toISOString();
+const rid = () => "r_" + Array.from(crypto.getRandomValues(new Uint8Array(8)), (x) => x.toString(36).padStart(2, "0")).join("");
+const DAY = 864e5;
+const LABEL = { skool: "Skool", facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn", youtube: "YouTube", substack: "Substack" };
+
+// ---------- 1. start ----------
+// plan: the object chimein_today action "plan" returns (home, check_today, feeds, channels, threads_per_group, ...).
+export function sweepJobs(plan, st) {
+  const jobs = [];
+  const chans = new Set(plan.channels || []);
+  const add = (j) => jobs.push(j);
+  for (const h of plan.home || []) {
+    if (!chans.has(h.platform)) continue;
+    const meta = { ch: h.platform, home: true, name: h.name || h.id, id: h.id };
+    if (h.platform === "skool") add({ kind: "fetch", url: "https://www.skool.com/" + h.id, meta: { ...meta, step: "skool_feed" } });
+    else if (h.platform === "instagram") add({ kind: "page", url: h.url || "https://www.instagram.com/" + String(h.id).replace(/^@/, "") + "/", links: true, wait: 2500, meta: { ...meta, step: "ig_profile" } });
+    else if (h.platform === "linkedin") add({ kind: "page", url: "https://www.linkedin.com/notifications/", visible: true, scrolls: 3, wait: 2000, links: true, meta: { ...meta, step: "text", what: "notifications: comments, replies and mentions on their own LinkedIn posts" } });
+    else if (h.platform === "youtube") add({ kind: "page", url: (h.url || "https://www.youtube.com/" + h.id).replace(/\/$/, "") + "/videos", links: true, wait: 2000, meta: { ...meta, step: "yt_videos" } });
+    else if (h.platform === "facebook" || h.platform === "substack") add({ kind: "page", url: h.url, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "their own page: comments waiting on their recent posts" } });
+  }
+  for (const g of plan.check_today || []) {
+    if (!chans.has(g.platform)) continue;
+    const meta = { ch: g.platform, home: false, name: g.name || g.id, id: g.id, rules: g.rules || "unknown", promo_today: !!g.promo_today };
+    if (g.platform === "skool") add({ kind: "fetch", url: "https://www.skool.com/" + g.id, meta: { ...meta, step: "skool_feed" } });
+    else if (g.platform === "facebook") add({ kind: "page", url: g.url, scrolls: 4, links: true, wait: 1500, meta: { ...meta, step: "text", what: "a Facebook group feed: posts from the last 48 hours" } });
+    else if (g.platform === "instagram") add({ kind: "page", url: g.url || "https://www.instagram.com/" + String(g.id).replace(/^@/, "") + "/", links: true, wait: 2500, meta: { ...meta, step: "ig_profile" } });
+    else add({ kind: "page", url: g.url, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "recent posts from an account they follow: last 48 hours" } });
+  }
+  const feed = { instagram: "https://www.instagram.com/", linkedin: "https://www.linkedin.com/feed/", substack: "https://substack.com/notes" };
+  for (const f of plan.feeds || []) {
+    if (!chans.has(f) || !feed[f]) continue;
+    add({ kind: "page", url: feed[f], visible: f === "linkedin", scrolls: 5, wait: 1500, links: true, meta: { ch: f, home: false, name: LABEL[f] + " feed", step: "text", what: "their " + LABEL[f] + " feed: posts from the last 48 hours" } });
+  }
+  return jobs;
+}
+
+export async function startSweep(env, m, plan, st) {
+  const db = env.DB;
+  const id = rid();
+  const jobs = sweepJobs(plan, st);
+  const ids = await queueJobs(env, m.id, jobs, "sweep:" + id);
+  const stats = { ch: {} };
+  for (const c of plan.channels || []) stats.ch[c] = { read: 0, failed: 0, found: 0, kept: 0, dropped: {} };
+  await db.prepare("INSERT INTO sweep_runs (id, member_id, started, status, total, stats) VALUES (?,?,?,?,?,?)").bind(id, m.id, now(), "running", ids.length, JSON.stringify(stats)).run();
+  await appendDrafts(env, m.id, `\n## Sweep ${today(st)} (Chime In app run ${id}, started ${now().slice(11, 16)} UTC)`);
+  return { id, jobs: ids.length };
+}
+
+// ---------- 2-3. a result came back ----------
+export async function sweepResult(env, m, jobRow, r) {
+  const runId = s(jobRow.batch).slice(6);
+  const job = JSON.parse(jobRow.job || "{}");
+  const meta = job.meta || {};
+  const ch = meta.ch || "";
+  const st = await getSt(env, m.id);
+  const add = { read: 0, failed: 0, found: 0, kept: 0, dropped: {} };
+  const items = [];
+  try {
+    if (!r || r.ok === false || r.error) { add.failed = 1; add.dropped[s(r && r.error) || "couldn't read"] = 1; }
+    else if (meta.step === "skool_feed") await skoolFeed(env, m, runId, meta, r, add);
+    else if (meta.step === "skool_comments") items.push(...await skoolThread(env, m, st, meta, r, add));
+    else if (meta.step === "ig_profile") await igProfile(env, m, runId, meta, r, add);
+    else if (meta.step === "yt_videos") await ytVideos(env, m, runId, meta, r, add);
+    else if (meta.step === "text") items.push(...await fromText(env, m, st, meta, job, r, add));
+  } catch (e) { add.failed = 1; add.dropped["error: " + s(e && e.message).slice(0, 80)] = 1; }
+  if (items.length) await saveItems(env, m.id, st, items);
+  add.kept = items.filter((x) => x.status !== "info").length;
+  await bump(env, runId, ch, add);
+  await maybeFinish(env, m, runId, st);
+}
+
+// Skool group page: posts from the page's own data. Fresh threads get a comments read next.
+async function skoolFeed(env, m, runId, meta, r, add) {
+  const html = s(r.body);
+  const mm = html.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/);
+  if (!mm) { add.failed = 1; add.dropped[/sign ?in|log ?in/i.test(html.slice(0, 5000)) ? "not signed in to Skool" : "page had no post data"] = 1; return; }
+  const pp = JSON.parse(mm[1]).props.pageProps || {};
+  const gid = pp.currentGroup && pp.currentGroup.id;
+  const me = pp.self && pp.self.id;
+  add.read = 1;
+  const maxAge = (meta.home ? 7 : 3) * DAY;
+  const posts = (pp.postTrees || []).map((t) => t.post).filter(Boolean);
+  const fresh = [];
+  for (const p of posts) {
+    const md = p.metadata || {};
+    const age = Date.now() - Date.parse(p.createdAt);
+    const last = md.lastComment ? Math.floor(md.lastComment / 1e6) : 0; // nanoseconds
+    const active = Math.max(Date.parse(p.createdAt), last);
+    if (Date.now() - active > maxAge) { if (!meta.home) add.dropped["older than 3 days"] = (add.dropped["older than 3 days"] || 0) + 1; continue; }
+    if (!meta.home && age > maxAge) { add.dropped["older than 3 days"] = (add.dropped["older than 3 days"] || 0) + 1; continue; }
+    if (!meta.home && (md.comments || 0) >= 15) { add.dropped["15+ replies already"] = (add.dropped["15+ replies already"] || 0) + 1; continue; }
+    if (!meta.home && p.userId === me) continue;
+    fresh.push(p);
+  }
+  add.found = fresh.length;
+  const pick = fresh.slice(0, meta.home ? 10 : 4);
+  if (!pick.length) { add.dropped[meta.home ? "nothing new in the last 7 days" : "no fresh posts"] = (add.dropped[meta.home ? "nothing new in the last 7 days" : "no fresh posts"] || 0) + 1; return; }
+  const jobs = pick.map((p) => ({
+    kind: "fetch",
+    url: `https://api2.skool.com/posts/${p.id}/comments?group-id=${gid}&limit=50&pinned=true`,
+    meta: {
+      ch: "skool", step: "skool_comments", home: !!meta.home, name: meta.name, id: meta.id, rules: meta.rules, me,
+      post: { id: p.id, slug: p.name, title: s(p.metadata && p.metadata.title), content: s(p.metadata && p.metadata.content).slice(0, 4000), author: p.user ? [p.user.firstName, p.user.lastName].filter(Boolean).join(" ") : "", author_id: p.userId, created: p.createdAt, comments: (p.metadata && p.metadata.comments) || 0 },
+    },
+  }));
+  await queueJobs(env, m.id, jobs, "sweep:" + runId);
+  await env.DB.prepare("UPDATE sweep_runs SET total=total+? WHERE id=?").bind(jobs.length, runId).run();
+}
+
+// One Skool thread: who's waiting for an answer, then Haiku drafts.
+async function skoolThread(env, m, st, meta, r, add) {
+  let j; try { j = JSON.parse(s(r.body)); } catch { add.failed = 1; return []; }
+  const P = meta.post || {};
+  const me = meta.me;
+  const flat = [];
+  const walk = (nodes, depth) => { for (const n of nodes || []) { const p = n.post || {}; flat.push({ id: p.id, who: p.user ? [p.user.first_name, p.user.last_name].filter(Boolean).join(" ") : "", uid: p.user_id, text: s(p.metadata && p.metadata.content), at: p.created_at, parent: p.parent_id, depth }); walk(n.children, depth + 1); } };
+  walk(j.post_tree && j.post_tree.children, 0);
+  add.read = 1;
+  const link = `https://www.skool.com/${meta.id}/${P.slug}`;
+  const mine = flat.filter((c) => c.uid === me);
+  const base = { platform: "skool", community: meta.name, post_title: P.title, post_author: P.author, link, post_date: s(P.created).slice(0, 10), bucket: meta.home ? "home" : "outreach", rule: meta.home ? "home" : (typeof meta.rules === "string" ? meta.rules : JSON.stringify(meta.rules || {})).slice(0, 300) };
+  const threadText = `POST by ${P.author}: ${P.title}\n${P.content}\n\nCOMMENTS:\n` + flat.slice(0, 40).map((c) => `${"  ".repeat(c.depth)}- ${c.who}${c.uid === me ? " (THEM)" : ""}: ${c.text.slice(0, 500)}`).join("\n");
+  const cands = [];
+  if (meta.home) {
+    // Comments waiting on them: not theirs, last 7 days, no later reply of theirs under it or @mention of the person.
+    for (const c of flat) {
+      if (c.uid === me || Date.now() - Date.parse(c.at) > 7 * DAY) continue;
+      const first = c.who.split(" ")[0];
+      const answered = mine.some((x) => Date.parse(x.at) > Date.parse(c.at) && (x.parent === c.id || (first && x.text.includes("@" + first)) || x.text.toLowerCase().startsWith(first.toLowerCase())));
+      if (answered) { add.dropped["already answered"] = (add.dropped["already answered"] || 0) + 1; continue; }
+      cands.push({ ...base, kind: "reply", person: c.who, original: c.text });
+    }
+    if (P.author_id !== me && !mine.length && Date.now() - Date.parse(P.created) < 7 * DAY) cands.unshift({ ...base, kind: "top comment", person: P.author, original: P.content || P.title });
+  } else {
+    if (mine.length) { add.dropped["already answered"] = (add.dropped["already answered"] || 0) + 1; return []; }
+    cands.push({ ...base, kind: "comment", person: P.author, original: (P.title ? P.title + "\n" : "") + P.content });
+  }
+  if (!cands.length) return [];
+  return await draftAll(env, m, st, cands.slice(0, 3), threadText, meta, add);
+}
+
+// Instagram profile: open its latest posts (the grid has no captions).
+async function igProfile(env, m, runId, meta, r, add) {
+  let pg; try { pg = JSON.parse(s(r.body)); } catch { add.failed = 1; return; }
+  add.read = 1;
+  const seen = new Set();
+  const posts = (pg.links || []).map((l) => l[0]).filter((u) => /instagram\.com\/(?:[^/]+\/)?(p|reel)\/[A-Za-z0-9_-]+/.test(u)).map((u) => u.replace(/\?.*$/, "")).filter((u) => (seen.has(u) ? false : seen.add(u)));
+  const pick = posts.slice(0, meta.home ? 3 : 2);
+  if (!pick.length) { add.dropped["no posts visible on the profile"] = 1; return; }
+  const jobs = pick.map((u) => ({ kind: "page", url: u, wait: 2500, scrolls: 1, links: true, meta: { ...meta, step: "text", what: meta.home ? "one of their own Instagram posts: comments waiting for their answer" : "one Instagram post from an account they follow: only if posted in the last 48 hours" } }));
+  await queueJobs(env, m.id, jobs, "sweep:" + runId);
+  await env.DB.prepare("UPDATE sweep_runs SET total=total+? WHERE id=?").bind(jobs.length, runId).run();
+}
+
+// YouTube channel: open the 2 newest videos to read their comments.
+async function ytVideos(env, m, runId, meta, r, add) {
+  let pg; try { pg = JSON.parse(s(r.body)); } catch { add.failed = 1; return; }
+  add.read = 1;
+  const seen = new Set();
+  const vids = (pg.links || []).map((l) => l[0]).filter((u) => /youtube\.com\/(watch\?v=|shorts\/)/.test(u)).map((u) => u.replace(/&.*$/, "")).filter((u) => (seen.has(u) ? false : seen.add(u)));
+  const pick = vids.slice(0, 2);
+  if (!pick.length) { add.dropped["no videos found"] = 1; return; }
+  const jobs = pick.map((u) => ({ kind: "page", url: u, wait: 2500, scrolls: 4, links: true, meta: { ...meta, step: "text", what: "one of their own YouTube videos: viewer comments waiting for their answer" } }));
+  await queueJobs(env, m.id, jobs, "sweep:" + runId);
+  await env.DB.prepare("UPDATE sweep_runs SET total=total+? WHERE id=?").bind(jobs.length, runId).run();
+}
+
+// Any other page: Haiku reads the page text, picks what's worth answering and drafts.
+async function fromText(env, m, st, meta, job, r, add) {
+  let pg; try { pg = JSON.parse(s(r.body)); } catch { pg = { text: s(r.body) }; }
+  const text = s(pg.text).slice(0, 24000);
+  if (text.length < 200) { add.failed = 1; add.dropped[/log ?in|sign ?in/i.test(text) ? "not signed in" : "page didn't load"] = 1; return []; }
+  add.read = 1;
+  const host = (() => { try { return new URL(job.url).hostname.replace(/^www\./, ""); } catch { return ""; } })();
+  const perma = /\/(posts|permalink|p|reel|feed\/update|watch|shorts|note|c-|p-)\b|\/groups\/[^/]+\/(posts|permalink)\//;
+  const links = (pg.links || []).filter((l) => s(l[0]).includes(host.split(".").slice(-2).join(".")) && perma.test(s(l[0]))).slice(0, 120).map((l, i) => `[L${i}] ${l[0].replace(/\?.*$/, "")} ${s(l[1]).replace(/\s+/g, " ").slice(0, 60)}`);
+  const sot = await note(env, m.id, "SOT");
+  const sys = pickSystem(sot, st);
+  const msg = `Page: ${job.url}\nWhat this page is: ${meta.what || ""}\nCommunity or account: ${meta.name}${meta.home ? " (THEIR OWN space)" : ""}\nCommunity rules: ${typeof meta.rules === "string" ? meta.rules : JSON.stringify(meta.rules || {})}\nToday: ${now().slice(0, 16)} UTC\n\nLINKS ON THE PAGE (use these for "link"):\n${links.join("\n") || "(none)"}\n\nPAGE TEXT:\n"""${text}"""`;
+  const out = await call(env, "haiku", sys, msg);
+  const parsed = parseJson(out.text);
+  add.found = (parsed.posts_read || 0);
+  for (const [k, v] of Object.entries(parsed.dropped || {})) add.dropped[k] = (add.dropped[k] || 0) + (+v || 1);
+  const items = [];
+  for (const x of (parsed.items || []).slice(0, 3)) {
+    const li = /^\[?L(\d+)\]?$/.exec(s(x.link).trim()); const link = li && links[+li[1]] ? links[+li[1]].split(" ")[1] : s(x.link);
+    items.push({ platform: meta.ch, community: meta.name, post_title: s(x.post_title).slice(0, 140), post_author: s(x.post_author), kind: s(x.kind) || "comment", person: s(x.person), link: /^https:\/\//.test(link) ? link : job.url, post_date: s(x.post_date), original: s(x.original).slice(0, 3000), context: s(x.context).slice(0, 400), draft: s(x.draft), tag: s(x.tag), bucket: meta.home ? "home" : "outreach", rule: meta.home ? "home" : "outside", ai_risk: s(x.ai_risk) || "low" });
+  }
+  return await checkDrafts(env, items);
+}
+
+// ---------- drafting ----------
+function pickSystem(sot, st) {
+  const pick = (h) => { const i = sot.indexOf(h); if (i < 0) return ""; const j = sot.indexOf("\n## ", i + 3); return sot.slice(i, j < 0 ? undefined : j).slice(0, 3000); };
+  const themes = pick("## §2") || pick("## 2.");
+  const avoid = pick("## §5") || pick("## 5.");
+  return `${system(sot)}
+
+You are also choosing what is worth answering. You get one page of a social site (as text) or one thread.
+Keep only real questions, struggles or discussions that fit their themes below, from the last 48 hours (own spaces: last 7 days), that nobody has already answered well, and that they have NOT already answered themselves. Skip ads, promos, memes, news, giveaways, job posts and anything the community rules forbid. At most 3 items.
+${themes}
+${avoid}
+
+Answer with JSON only, no other text:
+{"posts_read": <how many posts you saw>, "dropped": {"<short reason>": <count>}, "items": [{"post_title": "<first words or title of the post>", "post_author": "<who posted it>", "person": "<who you answer>", "kind": "comment|reply|DM", "link": "<L number from the links list for this post, else empty>", "post_date": "<YYYY-MM-DD if shown>", "original": "<their exact words, in full>", "context": "<1-2 bare facts: age, how many replies, what others already said>", "draft": "<the reply, following every rule above>", "tag": "[adds: ...] or [support]", "ai_risk": "low|medium|high - reason"}]}`;
+}
+
+async function draftAll(env, m, st, cands, threadText, meta, add) {
+  const sot = await note(env, m.id, "SOT");
+  const sys = system(sot) + `\n\nThe whole thread is below for context. Read it so you don't repeat what someone already said. If the best answer is only a thank-you, write a short specific one.\n\n${threadText.slice(0, 12000)}`;
+  const items = [];
+  for (const c of cands) {
+    const r = await call(env, "haiku", sys, `Platform: skool · Community: ${c.community} · Reply type: ${c.kind} · Writing to: ${c.person}\nRules: ${c.rule}\n\nWhat they wrote:\n"""${s(c.original).slice(0, 3000)}"""`);
+    items.push({ ...c, draft: r.text.replace(/^["“]|["”]$/g, "").trim(), tag: c.kind === "top comment" ? "[adds: a comment on a post in your space]" : "[adds: an answer to someone waiting on you]", ai_risk: "low", context: `${meta.home ? "In your own community." : "Outside group."} ${P(meta).comments} comments on the post.` });
+  }
+  return await checkDrafts(env, items);
+}
+const P = (meta) => meta.post || {};
+
+// The blind detector on every draft; 6+ gets one rewrite.
+async function checkDrafts(env, items) {
+  for (const it of items) {
+    if (!it.draft) continue;
+    try {
+      let d = await judge(env, it.draft, it.original);
+      if (d.score >= REWRITE_AT) {
+        const re = await call(env, "haiku", "Rewrite this reply so it reads like a busy person typed it quickly: shorter, plainer, one point, no stock phrases, no dashes, no lists. Keep every fact and any [CHECK: ...]. Output only the reply.", `Original post:\n"""${s(it.original).slice(0, 1500)}"""\n\nReply to rewrite:\n"""${it.draft}"""`);
+        const d2 = await judge(env, re.text, it.original);
+        if (d2.score < d.score) { it.draft = re.text.trim(); d = d2; }
+      }
+      it.detector = d.score + "/10 - " + d.why;
+      it.warn_on_approval = d.score >= 4;
+    } catch (e) { it.detector = ""; }
+  }
+  return items;
+}
+
+// ---------- saving ----------
+async function saveItems(env, memberId, st, items) {
+  const text = await note(env, memberId, "Drafts");
+  const day = today(st);
+  // next number for today, and skip anything already on today's or the last 48 hours' list (same link and person)
+  let max = 0, sec = "";
+  const seen = new Set();
+  for (const line of text.split("\n")) {
+    if (/^#/.test(line)) { const d = line.match(/(\d{4}-\d{2}-\d{2})/); if (d) sec = d[1]; continue; }
+    if (!line.startsWith("ITEM ")) continue;
+    try { const o = JSON.parse(line.slice(5)); const d = s(o.found).slice(0, 10) || sec; if (d === day) max = Math.max(max, +o.n || 0); seen.add(s(o.link) + "|" + s(o.person).toLowerCase()); } catch {}
+  }
+  const lines = [];
+  for (const it of items) {
+    const k = s(it.link) + "|" + s(it.person).toLowerCase();
+    if (it.status !== "info" && seen.has(k)) continue;
+    seen.add(k);
+    lines.push("ITEM " + JSON.stringify({ n: ++max, found: now().slice(0, 16), ...it, status: it.status || "waiting" }));
+  }
+  if (lines.length) await appendDrafts(env, memberId, lines.join("\n"));
+}
+
+async function appendDrafts(env, memberId, add) {
+  const db = env.DB;
+  const row = await db.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='Drafts'").bind(memberId).first();
+  if (row) await db.prepare("UPDATE member_notes SET content=?, updated=? WHERE member_id=? AND file='Drafts'").bind((s(row.content) + "\n" + add).slice(-390000), now(), memberId).run();
+  else await db.prepare("INSERT INTO member_notes (member_id, file, content, updated) VALUES (?,?,?,?)").bind(memberId, "Drafts", "# Drafts\n" + add, now()).run();
+}
+
+// ---------- 4. finishing ----------
+async function bump(env, runId, ch, add) {
+  const row = await env.DB.prepare("SELECT stats FROM sweep_runs WHERE id=?").bind(runId).first();
+  if (!row) return;
+  let st; try { st = JSON.parse(row.stats || "{}"); } catch { st = {}; }
+  st.ch = st.ch || {};
+  const c = st.ch[ch] || (st.ch[ch] = { read: 0, failed: 0, found: 0, kept: 0, dropped: {} });
+  c.read += add.read; c.failed += add.failed; c.found += add.found; c.kept += add.kept;
+  for (const [k, v] of Object.entries(add.dropped)) c.dropped[k] = (c.dropped[k] || 0) + v;
+  await env.DB.prepare("UPDATE sweep_runs SET stats=? WHERE id=?").bind(JSON.stringify(st), runId).run();
+}
+
+async function maybeFinish(env, m, runId, st) {
+  const db = env.DB;
+  const run = await db.prepare("SELECT * FROM sweep_runs WHERE id=?").bind(runId).first();
+  if (!run || run.status !== "running") return;
+  const left = await db.prepare("SELECT COUNT(*) AS n FROM ext_jobs WHERE member_id=? AND batch=? AND status IN ('pending','sent')").bind(m.id, "sweep:" + runId).first();
+  if (left && left.n > 0) return;
+  await db.prepare("UPDATE sweep_runs SET status='done', finished=? WHERE id=? AND status='running'").bind(now(), runId).run();
+  let stats; try { stats = JSON.parse(run.stats || "{}"); } catch { stats = {}; }
+  const lines = [];
+  for (const [ch, c] of Object.entries(stats.ch || {})) {
+    const why = Object.entries(c.dropped || {}).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${v} ${k}`).join(", ");
+    let t = `${LABEL[ch] || ch}: read ${c.read} page${c.read === 1 ? "" : "s"}, ${c.found} fresh, ${c.kept} kept` + (why ? ` (dropped: ${why})` : "") + (c.failed ? `. ${c.failed} couldn't be read` : "") + ".";
+    if (!c.kept) t += " " + (c.read === 0 ? `Nothing was read on ${LABEL[ch] || ch}: check the channel is switched on and you're signed in there in Chrome (Channels page, Recheck).` : HOW_MORE[ch] || "");
+    lines.push({ status: "info", platform: ch, kind: "fyi", original: t, draft: "" });
+  }
+  if (lines.length) await saveItems(env, m.id, st, lines);
+}
+const HOW_MORE = {
+  skool: "To find more: join 2 or 3 active groups where your people ask questions (Targets page) or let discovery suggest some.",
+  facebook: "To find more: add busier Facebook groups on the Targets page; quiet or promo-only groups rarely have questions.",
+  instagram: "To find more: follow a few more accounts in your field that post often and get real comments.",
+  linkedin: "To find more: follow 5 to 10 people in your field who post weekly, so your feed shows their posts.",
+  youtube: "No comments waiting on your newest videos.",
+  substack: "To find more: subscribe to a few active writers in your field; their notes show up in your feed.",
+};
+
+// ---------- helpers ----------
+async function note(env, memberId, file) {
+  const r = await env.DB.prepare("SELECT content FROM member_notes WHERE member_id=? AND file=?").bind(memberId, file).first();
+  return s(r && r.content);
+}
+async function getSt(env, memberId) {
+  const r = await env.DB.prepare("SELECT json FROM member_settings WHERE member_id=?").bind(memberId).first();
+  try { return JSON.parse((r && r.json) || "{}"); } catch { return {}; }
+}
+function today(st) {
+  try { return new Date().toLocaleDateString("en-CA", { timeZone: st.timezone || "Europe/Rome" }); } catch { return now().slice(0, 10); }
+}
+export function parseJson(t) {
+  const a = s(t).indexOf("{"), b = s(t).lastIndexOf("}");
+  if (a < 0 || b < a) return {};
+  try { return JSON.parse(s(t).slice(a, b + 1)); } catch { return {}; }
+}
