@@ -1,0 +1,137 @@
+// Draft quality test (S738, 7 Dec 2026): the same threads drafted three ways through the Claude API, shown blind.
+// A: Haiku 5.5 with the voice rules. B: Haiku 5.5 + one rewrite when the AI-risk check flags it. C: Sonnet 5.5.
+// Owner-only tool chimein_admin_compare; results at /compare/<id> (unguessable id, no sign-in, noindex).
+import { checkDraft } from "./v4.js";
+
+const API = "https://api.anthropic.com/v1/messages";
+const MODELS = { haiku: "claude-haiku-5-5", sonnet: "claude-sonnet-5-5" };
+// USD per million tokens (platform.claude.com pricing, 7 Dec 2026).
+const PRICE = { haiku: { in: 0.10, out: 0.50 }, sonnet: { in: 2, out: 10 } };
+
+export const COMPARE_TOOLS = [{
+  name: "chimein_admin_compare",
+  description: "Dreamtech only. Draft the same threads three ways through the Claude API (Haiku, Haiku with an AI-risk rewrite, Sonnet), using the caller's Chime In voice notes, and return a link to a blind side-by-side page with AI-risk and cost per draft. threads: [{platform, community, kind, author, original, context}], up to 25.",
+  inputSchema: { type: "object", required: ["threads"], properties: { label: { type: "string" }, threads: { type: "array", items: { type: "object", properties: { platform: { type: "string" }, community: { type: "string" }, kind: { type: "string" }, author: { type: "string" }, original: { type: "string" }, context: { type: "string" } } } } } },
+}];
+
+export const COMPARE_MIGRATIONS = [
+  `CREATE TABLE IF NOT EXISTS compare_runs (id TEXT PRIMARY KEY, member_id TEXT NOT NULL, label TEXT DEFAULT '', json TEXT NOT NULL, created TEXT)`,
+];
+
+const s = (x) => (x == null ? "" : String(x));
+const esc = (x) => s(x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function system(sot) {
+  const pick = (h) => { const i = sot.indexOf(h); if (i < 0) return ""; const j = sot.indexOf("\n## ", i + 3); return sot.slice(i, j < 0 ? undefined : j).slice(0, 4000); };
+  const voice = pick("## §4 Voice") || pick("## 4. Voice");
+  const biz = pick("## §1 Business") || pick("## 1. Business");
+  const facts = pick("## §3 Offers") || pick("## 3. Offers");
+  return `You write one reply to a social media or community post, as the person described below, in their own voice. They will read it, maybe edit it, and post it themselves.
+
+Rules (these matter more than anything else):
+- Sound like a busy person typing quickly: plain everyday words, contractions, uneven sentence lengths.
+- 1 to 3 sentences for a comment or reply. Shorter is better.
+- Make ONE point. Start from something specific the other person said.
+- No lists, no bullets, no "X, Y and Z" triples, no dashes of any kind, no bold, no hashtags, no emojis unless the thread is full of them.
+- At most one number, and only if it truly answers them. Never a study or statistic lead-in.
+- No stock phrases ("Great question", "Here's the thing", "game-changer", "Love this", "absolutely", "I hope this helps").
+- No neat ending: no summary line, and only ask a question if it is a real one they'd want to answer.
+- Never invent facts, prices, results or experiences. If a fact is needed and it isn't below, write [CHECK: what's missing].
+- No links unless the context says links are allowed and the person asked.
+- Output only the reply text, nothing else.
+
+About them:
+${biz}
+
+${voice}
+
+${facts}`;
+}
+
+function userMsg(t) {
+  return `Platform: ${s(t.platform)} · Community: ${s(t.community)} · Reply type: ${s(t.kind) || "reply"} · Writing to: ${s(t.author)}
+Context: ${s(t.context) || "none"}
+
+What they wrote:
+"""${s(t.original).slice(0, 3000)}"""`;
+}
+
+async function call(env, model, sys, msg) {
+  const r = await fetch(API, {
+    method: "POST",
+    headers: { "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+    body: JSON.stringify({ model: MODELS[model], max_tokens: 400, system: [{ type: "text", text: sys, cache_control: { type: "ephemeral" } }], messages: [{ role: "user", content: msg }] }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`Claude API ${r.status}: ${s(j.error && j.error.message).slice(0, 200)}`);
+  const u = j.usage || {};
+  const inTok = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) * 1.25 + (u.cache_read_input_tokens || 0) * (model === "sonnet" ? 0.05 : 0.1);
+  const cost = (inTok * PRICE[model].in + (u.output_tokens || 0) * PRICE[model].out) / 1e6;
+  return { text: s((j.content || []).map((c) => c.text || "").join("")).trim(), cost };
+}
+
+// Second, independent AI-risk signal: a blind "detector" pass rates each draft 1-10 for how AI-written it reads.
+async function judge(env, text, original) {
+  const sys = "You are a strict moderator in an online community who removes AI-written comments. Rate how likely this reply was written by AI, from 1 (clearly a real person typing quickly) to 10 (obviously AI). Answer exactly in this form: <score>|<one short reason>.";
+  const r = await call(env, "haiku", sys, `Post it replies to:\n"""${s(original).slice(0, 1200)}"""\n\nReply:\n"""${text}"""`);
+  const m2 = r.text.match(/(\d+)\s*\|\s*(.*)/s);
+  return { score: m2 ? Math.min(10, Math.max(1, +m2[1])) : null, why: m2 ? m2[2].trim().slice(0, 200) : r.text.slice(0, 200), cost: r.cost };
+}
+
+export async function runCompare(env, m, a) {
+  if (!env.ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY isn't set on this Worker.");
+  const threads = (Array.isArray(a.threads) ? a.threads : []).filter((t) => t && s(t.original).trim()).slice(0, 25);
+  if (!threads.length) throw new Error("Give at least one thread with its original text.");
+  const row = await env.DB.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='SOT'").bind(m.id).first();
+  const sys = system(s(row && row.content));
+  const out = await Promise.all(threads.map(async (t) => {
+    const msg = userMsg(t);
+    const res = {};
+    try {
+      const [ha, so] = await Promise.all([call(env, "haiku", sys, msg), call(env, "sonnet", sys, msg)]);
+      const chkA = checkDraft({ text: ha.text, kind: t.kind || "comment" });
+      let b = { text: ha.text, cost: ha.cost, rewrote: false };
+      if (chkA.level !== "low") {
+        const fix = await call(env, "haiku", sys, msg + `\n\nYour first draft was:\n"""${ha.text}"""\nIt reads as AI-written because: ${chkA.reasons.join("; ")}. ${chkA.suggestions.join(" ")} Rewrite it plainer and shorter. Output only the new reply.`);
+        b = { text: fix.text, cost: ha.cost + fix.cost, rewrote: true };
+      }
+      res.A = { model: "Haiku", text: ha.text, cost: ha.cost, risk: chkA };
+      res.B = { model: "Haiku + rewrite", text: b.text, cost: b.cost, rewrote: b.rewrote, risk: checkDraft({ text: b.text, kind: t.kind || "comment" }) };
+      res.C = { model: "Sonnet", text: so.text, cost: so.cost, risk: checkDraft({ text: so.text, kind: t.kind || "comment" }) };
+      const js = await Promise.all(["A", "B", "C"].map((k) => judge(env, res[k].text, t.original).catch(() => ({ score: null, why: "detector failed", cost: 0 }))));
+      ["A", "B", "C"].forEach((k, i) => { res[k].detector = js[i]; });
+    } catch (e) { res.error = s(e.message).slice(0, 300); }
+    return { thread: t, ...res };
+  }));
+  const id = "cmp_" + [...crypto.getRandomValues(new Uint8Array(12))].map((x) => x.toString(36).padStart(2, "0")).join("");
+  await env.DB.prepare("INSERT INTO compare_runs (id,member_id,label,json,created) VALUES (?,?,?,?,?)").bind(id, m.id, s(a.label).slice(0, 120), JSON.stringify(out), new Date().toISOString()).run();
+  const tot = (k) => out.reduce((x, r) => x + ((r[k] && r[k].cost) || 0), 0);
+  const lows = (k) => out.filter((r) => r[k] && r[k].risk.level === "low").length;
+  const det = (k) => { const v = out.map((r) => r[k] && r[k].detector && r[k].detector.score).filter((x) => x != null); return v.length ? +(v.reduce((x, y) => x + y, 0) / v.length).toFixed(1) : null; };
+  const detCost = out.reduce((x, r) => x + ["A", "B", "C"].reduce((y, k) => y + ((r[k] && r[k].detector && r[k].detector.cost) || 0), 0), 0);
+  return { ok: true, url: "/compare/" + id, threads: out.length, errors: out.filter((r) => r.error).length,
+    cost_usd: { haiku: +tot("A").toFixed(4), haiku_rewrite: +tot("B").toFixed(4), sonnet: +tot("C").toFixed(4) },
+    low_risk_rules: { haiku: lows("A"), haiku_rewrite: lows("B"), sonnet: lows("C") },
+    avg_ai_detector_score_1_to_10: { haiku: det("A"), haiku_rewrite: det("B"), sonnet: det("C") },
+    detector_cost_usd: +detCost.toFixed(4) };
+}
+
+export async function comparePage(env, id) {
+  const row = await env.DB.prepare("SELECT label, json, created FROM compare_runs WHERE id=?").bind(id).first();
+  if (!row) return null;
+  const out = JSON.parse(row.json);
+  // Blind: each thread shows the three drafts in a shuffled order as 1/2/3; "Show which is which" reveals.
+  const cards = out.map((r, i) => {
+    if (r.error) return `<section class="t"><h3>${i + 1}. ${esc(r.thread.community)}</h3><p class="err">${esc(r.error)}</p></section>`;
+    const keys = ["A", "B", "C"].sort(() => Math.random() - 0.5);
+    const drafts = keys.map((k, j) => `<div class="d"><div class="dh"><b>Draft ${j + 1}</b> <span class="rv" hidden>${esc(r[k].model)}${r[k].rewrote ? " (rewritten)" : ""} · $${r[k].cost.toFixed(5)}</span></div><p>${esc(r[k].text).replace(/\n/g, "<br>")}</p><p class="risk ${r[k].risk.level}">AI-risk (rules): ${r[k].risk.level}${r[k].risk.reasons.length ? " · " + esc(r[k].risk.reasons.slice(0, 3).join("; ")) : ""}</p>${r[k].detector ? `<p class="risk ${r[k].detector.score == null ? "" : r[k].detector.score <= 3 ? "low" : r[k].detector.score <= 6 ? "medium" : "high"}">AI detector: ${r[k].detector.score == null ? "?" : r[k].detector.score + "/10"} · ${esc(r[k].detector.why)}</p>` : ""}</div>`).join("");
+    return `<section class="t"><h3>${i + 1}. ${esc(r.thread.platform)} · ${esc(r.thread.community)} · ${esc(r.thread.author)}</h3><blockquote>${esc(r.thread.original).slice(0, 700)}</blockquote>${r.thread.context ? `<p class="ctx">Context: ${esc(r.thread.context)}</p>` : ""}<div class="ds">${drafts}</div></section>`;
+  }).join("");
+  const tot = (k) => out.reduce((x, r) => x + ((r[k] && r[k].cost) || 0), 0);
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Chime In draft test</title>
+<style>body{font:16px/1.55 system-ui,-apple-system,Segoe UI,sans-serif;color:#1C1A17;max-width:1200px;margin:0 auto;padding:24px}h1{font-size:28px;margin:0 0 6px}.m{color:#6B645B}.t{border:1px solid #E9E3DA;border-radius:14px;padding:18px;margin:18px 0}.t h3{margin:0 0 8px;font-size:17px}blockquote{margin:0 0 8px;padding:10px 14px;background:#F7F3ED;border-radius:10px;white-space:pre-wrap}.ctx{color:#6B645B;font-size:14px}.ds{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}.d{border:1px solid #E9E3DA;border-radius:10px;padding:12px}.dh{font-size:14px;margin-bottom:6px}.rv{color:#C2410C}.risk{font-size:13px;margin-top:8px}.risk.low{color:#166534}.risk.medium{color:#a16207}.risk.high{color:#b91c1c}.err{color:#b91c1c}button{font:600 15px system-ui;padding:10px 16px;border-radius:10px;border:0;background:#C2410C;color:#fff;cursor:pointer}</style></head><body>
+<h1>Chime In draft test${row.label ? ": " + esc(row.label) : ""}</h1><p class="m">${out.length} threads, each drafted three ways, in random order. Pick your favourite in each before revealing. Total cost: Haiku $${tot("A").toFixed(4)} · Haiku + rewrite $${tot("B").toFixed(4)} · Sonnet $${tot("C").toFixed(4)}.</p>
+<p><button id="rv">Show which is which</button></p>${cards}
+<script nonce="__N__">document.getElementById('rv').onclick=function(){document.querySelectorAll('.rv').forEach(function(e){e.hidden=false})}</script></body></html>`;
+  return html;
+}

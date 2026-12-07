@@ -5,6 +5,7 @@ import { V4_MIGRATIONS, INSTRUCTIONS, TOOLS, ADMIN_TOOLS_V4, callToolV4, VERSION
 import { COVER_URI, COVER_MIME, COVER_META, COVER_HTML } from "./cover.js";
 import { EXT_MIGRATIONS, EXT_ADMIN_TOOLS, handleExt, callExtAdmin, makeInstallLink, isPhone, phoneNotice } from "./ext.js";
 import { BETA_MIGRATIONS, BETA_TOOLS, BETA_INSTRUCTIONS, isBeta, betaAllowed, callBeta, getSettings } from "./beta.js";
+import { COMPARE_TOOLS, COMPARE_MIGRATIONS, runCompare, comparePage } from "./compare.js";
 
 // Set per request from env.BETA: the beta Worker (wrangler --env beta) serves the extension-based setup.
 let BETA_MODE = false;
@@ -83,7 +84,7 @@ const MIGRATIONS = [
 // Now: one quick check of the stored schema stamp; the full run happens only when the code's migrations changed.
 async function ensureSchema(db) {
   if (schemaReady) return;
-  const all = SCHEMA.concat(MIGRATIONS, V4_MIGRATIONS, EXT_MIGRATIONS, BETA_MIGRATIONS);
+  const all = SCHEMA.concat(MIGRATIONS, V4_MIGRATIONS, EXT_MIGRATIONS, BETA_MIGRATIONS, COMPARE_MIGRATIONS);
   const stamp = all.length + ":" + all.join("").length;
   try {
     const r = await db.prepare("SELECT v FROM schema_meta WHERE k='schema'").first();
@@ -99,7 +100,7 @@ async function ensureSchema(db) {
     try { await db.batch(qs.map((q) => db.prepare(q))); }
     catch { for (const q of qs) { try { await db.prepare(q).run(); } catch {} } }
   };
-  for (const q of MIGRATIONS.concat(V4_MIGRATIONS, EXT_MIGRATIONS, BETA_MIGRATIONS)) {
+  for (const q of MIGRATIONS.concat(V4_MIGRATIONS, EXT_MIGRATIONS, BETA_MIGRATIONS, COMPARE_MIGRATIONS)) {
     if (/^\s*CREATE\s+(UNIQUE\s+)?(TABLE|INDEX)\s+IF\s+NOT\s+EXISTS/i.test(q)) run.push(q);
     else { await flush(); try { await db.prepare(q).run(); } catch {} }
   }
@@ -703,7 +704,7 @@ async function startWebSession() {
 }
 
 // ---------- admin tools (Dreamtech only) ----------
-const ADMIN_TOOLS = ADMIN_TOOLS_V4.concat(EXT_ADMIN_TOOLS, [
+const ADMIN_TOOLS = ADMIN_TOOLS_V4.concat(EXT_ADMIN_TOOLS, COMPARE_TOOLS, [
   { name: "chimein_admin_grant", description: "Dreamtech only. Give someone Chime In access, tagged admin_pass (people who buy through Stripe are tagged stripe_pass), and get their personal connector link. Running it again for the same email reactivates them and returns the same link.", inputSchema: { type: "object", required: ["email"], properties: { email: { type: "string" }, name: { type: "string" } } } },
   { name: "chimein_admin_revoke", description: "Dreamtech only. Turn someone's access off (their link stops working; their data is kept). Pass rotate true to also replace their link.", inputSchema: { type: "object", required: ["email"], properties: { email: { type: "string" }, rotate: { type: "boolean" } } } },
   { name: "chimein_admin_members", description: "Dreamtech only. List members with access tag (admin_pass = granted by Dreamtech, stripe_pass = came through Stripe), status and last use.", inputSchema: { type: "object", properties: {} } },
@@ -719,6 +720,7 @@ async function callTool(env, origin, m, name, a) {
   a = a || {};
   const isOwner = m.access === "owner";
   if (name.startsWith("chimein_admin_") && !isOwner) throw new Error("Not available.");
+  if (name === "chimein_admin_compare") { const r = await runCompare(env, m, a); return { ...r, url: origin + r.url }; }
   if (BETA_MODE) {
     const b = await callBeta(env, origin, m, name, a);
     if (b !== undefined) return b;
@@ -868,6 +870,12 @@ export default {
     if (path === "/setup" && request.method === "GET") return handleSetup(request, env, url);
     if (BETA_MODE && path.startsWith("/setup/")) return handleSetupFlow(request, env, url, path, await setupMember(request, env));
     if (BETA_MODE && (path === "/account" || path.startsWith("/account/"))) return handleAccount(request, env, url, path, await setupMember(request, env));
+    if (path.startsWith("/compare/") && request.method === "GET") {
+      const n = Array.from(crypto.getRandomValues(new Uint8Array(12)), (x) => x.toString(16).padStart(2, "0")).join("");
+      const html = await comparePage(env, path.slice(9).replace(/[^a-z0-9_]/gi, ""));
+      if (!html) return new Response("Not found", { status: 404 });
+      return new Response(html.replace("__N__", n), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex", "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${n}'; frame-ancestors 'none'` } });
+    }
     if (path === "/install" || path === "/privacy" || path === "/help" || path.startsWith("/help/") || path.startsWith("/ext/")) { const r = await handleExt(request, env, url, path); if (r) return path.startsWith("/ext/") ? withCors(r) : r; }
     if (path === "/" || path === "/buy") return env.BUY_URL ? Response.redirect(env.BUY_URL, 302) : new Response("Chime In by Dreamtech", { status: 200 });
     return new Response("Not found", { status: 404 });

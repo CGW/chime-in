@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { webcrypto } from "node:crypto";
 import assert from "node:assert/strict";
 import { checkVerdict } from "../src/beta.js";
+import { runCompare, comparePage, COMPARE_MIGRATIONS } from "../src/compare.js";
 const SRC = process.env.SRC || fileURLToPath(new URL("../src", import.meta.url));
 const { D1 } = await import("./d1.mjs");
 const worker = (await import(SRC + "/index.js")).default;
@@ -207,6 +208,26 @@ ok("old plan default (30 on Max 5x) moves up to 80", plan.max_items === 80, Stri
   const noSeen = await callBeta(env, origin, m, "chimein_today", { action: "next", job: nx.job, result: "done", items: 0 });
   ok("an accounts job without seen is refused", noSeen.job === nx.job && /seen/.test(noSeen.not_accepted || ""));
   await DB.prepare("DELETE FROM sweep_plans WHERE member_id=?").bind(m.id).run();
+}
+
+// 7e. Draft comparison (owner test): three drafts per thread, each with both AI-risk signals and a cost.
+{
+  for (const q of COMPARE_MIGRATIONS) await DB.prepare(q).run();
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async (url, init) => {
+    calls++;
+    const body = JSON.parse(init.body);
+    const isJudge = /strict moderator/.test(body.system[0].text);
+    const text = isJudge ? "3|short and specific" : body.model.includes("sonnet") ? "Ina, that split between hobbyists and pros is the smart part." : "Ina, love this — it's a game-changer, great question!";
+    return new Response(JSON.stringify({ content: [{ type: "text", text }], usage: { input_tokens: 1000, output_tokens: 40 } }), { status: 200 });
+  };
+  const env2 = { ...env, ANTHROPIC_API_KEY: "test" };
+  const r = await runCompare(env2, m, { label: "t", threads: [{ platform: "skool", community: "TM", author: "Ina", original: "Different email paths for hobbyists and pros." }] });
+  globalThis.fetch = realFetch;
+  ok("compare drafts three ways, rewrites a flagged Haiku draft, and scores all three", r.threads === 1 && r.errors === 0 && calls === 6 && r.cost_usd.haiku > 0 && r.avg_ai_detector_score_1_to_10.sonnet === 3, JSON.stringify(r));
+  const html = await comparePage(env2, r.url.split("/").pop());
+  ok("compare page shows every draft with rules AI-risk and the detector score, blind until revealed", (html.match(/AI-risk \(rules\)/g) || []).length === 3 && (html.match(/AI detector: 3\/10/g) || []).length === 3 && /Show which is which/.test(html));
 }
 
 // 8. Newly joined groups.
