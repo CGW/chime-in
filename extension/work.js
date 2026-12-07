@@ -91,6 +91,15 @@ async function readPage(opts) {
     data: data.slice(0, 40),
     html: o.html ? document.documentElement.outerHTML.slice(0, 1200000) : "",
     links: o.links ? Array.from(main.querySelectorAll("a[href]")).slice(0, 2000).map((a) => [a.href, (a.innerText || "").slice(0, 200)]) : [],
+    // 0.7.0: the server can name exactly what to pull ({name: {sel, attr}}), so a site change is fixed on the
+    // server: e.g. {groups: {sel: "a[href*='/groups/']", attr: "href"}}. Read-only: text or attributes.
+    picked: (() => {
+      const out = {};
+      for (const [k, v] of Object.entries(o.pick || {}).slice(0, 20)) {
+        try { out[k] = Array.from(document.querySelectorAll(String(v.sel || ""))).slice(0, 3000).map((el) => (v.attr ? el.getAttribute(String(v.attr)) || "" : (el.innerText || "").slice(0, 500))); } catch (e) { out[k] = []; }
+      }
+      return out;
+    })(),
   };
 }
 
@@ -102,7 +111,8 @@ async function postSkoolComment(o) {
   const text = String(o.text || "").trim();
   if (!text) return { posted: false, error: "empty reply" };
   const snip = norm(text).slice(0, 80);
-  const editors = () => Array.from(document.querySelectorAll(".ProseMirror.skool-editor"));
+  // 0.7.0: the server can send Skool's comment box and button if Skool changes them.
+  const editors = () => Array.from(document.querySelectorAll(o.editor || ".ProseMirror.skool-editor"));
   let ed = null;
   for (let i = 0; i < 40 && !ed; i++) {
     const all = editors();
@@ -121,7 +131,8 @@ async function postSkoolComment(o) {
     document.execCommand("selectAll"); document.execCommand("delete");
     return { posted: false, error: "the text in the box didn't match the approved reply, so nothing was posted" };
   }
-  const btn = Array.from(document.querySelectorAll("button")).find((b) => b.innerText.trim().toUpperCase() === "COMMENT" && !b.disabled);
+  const btnWord = String(o.button || "COMMENT").toUpperCase();
+  const btn = Array.from(document.querySelectorAll("button")).find((b) => b.innerText.trim().toUpperCase() === btnWord && !b.disabled);
   if (!btn) return { posted: false, error: "no COMMENT button" };
   btn.click();
   for (let i = 0; i < 30; i++) {
@@ -137,7 +148,7 @@ async function doSkoolComment(job, ch) {
   if (ch.id !== "skool") return { ok: false, error: "posting is only allowed on Skool" };
   if (!job.approved_item) return { ok: false, error: "posting needs an approved item" };
   // A small visible window: Skool's editor needs a focused page to accept typing.
-  const res = await harvestInTab(job.url, postSkoolComment, 60000, true, "ISOLATED", [{ text: job.text }]);
+  const res = await harvestInTab(job.url, postSkoolComment, 60000, true, "ISOLATED", [{ text: job.text, editor: job.editor || "", button: job.button || "" }]);
   const r = res && typeof res === "object" && !Array.isArray(res) ? res : { posted: false, error: "no answer from the page" };
   return { ok: !!r.posted, posted: !!r.posted, already: !!r.already, error: r.error || undefined, status: 200, url: job.url, channel: ch.id };
 }
@@ -145,7 +156,7 @@ async function doSkoolComment(job, ch) {
 async function doPage(job, ch) {
   // Facebook (and LinkedIn's feed) only load posts in a visible window; the server can ask for one per job.
   const visible = ch.id === "facebook" || !!job.visible;
-  const res = await harvestInTab(job.url, readPage, Math.min(job.max_ms || 60000, 120000), visible, "ISOLATED", [{ scrolls: Math.min(job.scrolls || 0, 15), wait: job.wait || 0, html: !!job.html, links: !!job.links }], !!job.wide);
+  const res = await harvestInTab(job.url, readPage, Math.min(job.max_ms || 60000, 120000), visible, "ISOLATED", [{ scrolls: Math.min(job.scrolls || 0, 15), wait: job.wait || 0, html: !!job.html, links: !!job.links, pick: job.pick || null }], !!job.wide);
   const body = JSON.stringify(res || {});
   return { ok: true, status: 200, url: (res && res.url) || job.url, body: body.slice(0, MAX_BYTES), cut: body.length > MAX_BYTES, channel: ch.id };
 }

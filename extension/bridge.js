@@ -14,9 +14,39 @@
     });
     return;
   }
+  // 0.7.0: every Chime In page (settings, setup) can ask this extension things directly, so the pages draw
+  // everything themselves. Only these requests, only from the page itself:
+  //   state, check {id, groups}, disable {id}, workNow, pause {paused}
+  // The page posts {ci:"req", id, type, ...} and gets {ci:"res", id, result}. Channel changes are pushed
+  // as {ci:"event", kind:"channels", channels}.
+  const RPC = new Set(["state", "check", "disable", "workNow", "pause"]);
+  window.addEventListener("message", (e) => {
+    const d = e.data;
+    if (e.source !== window || !d || d.ci !== "req" || !RPC.has(d.type)) return;
+    const msg = { type: d.type };
+    if (d.type === "check") { msg.id = String(d.chId || ""); msg.groups = !!d.groups; }
+    if (d.type === "disable") msg.id = String(d.chId || "");
+    if (d.type === "pause") msg.paused = !!d.paused;
+    try {
+      chrome.runtime.sendMessage(msg, (res) => {
+        const err = chrome.runtime.lastError;
+        window.postMessage({ ci: "res", id: d.id, result: err ? { ok: false, message: "The extension was updated. Reload this page." } : res }, location.origin);
+      });
+    } catch (x) { window.postMessage({ ci: "res", id: d.id, result: { ok: false, message: "The extension was updated. Reload this page." } }, location.origin); }
+  });
+  try {
+    chrome.storage.onChanged.addListener((ch, area) => {
+      if (area === "local" && ch.channels) window.postMessage({ ci: "event", kind: "channels", channels: ch.channels.newValue || {} }, location.origin);
+      if (area === "local" && ch.lastWork) window.postMessage({ ci: "event", kind: "work", lastWork: ch.lastWork.newValue || null }, location.origin);
+    });
+  } catch (x) {}
+  // Mark every page: the extension is here, its version and id (for the Allow frame), connected or not.
+  const rootEl = document.documentElement;
+  rootEl.setAttribute("data-chimein-rpc", "1");
+  rootEl.setAttribute("data-chimein-id", chrome.runtime.id);
   // The Chime In settings page (/account): tell it the extension is here, and open the Channels
   // screen when its "Add" button is pressed.
-  const acct = document.getElementById("acct");
+  const acct = document.getElementById("acct") || document.getElementById("ci-page");
   if (acct) {
     const root = document.documentElement;
     const want = (acct.getAttribute("data-email") || "").toLowerCase();

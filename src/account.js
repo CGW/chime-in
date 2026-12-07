@@ -3,6 +3,7 @@
 // same stored settings Claude uses (member_settings), so a change here shows up in the next chat or run,
 // and a change made in chat shows up here. Signed in with the same browser sign-in as /setup.
 
+import { CI_CLIENT, MIN_EXT } from "./channelsui.js";
 import { ICON_LINKS } from "./icon.js";
 import { getSettings, cleanSettings, extStatus, linkFor, PLAN_ITEMS, maxItemsFor, nextRunText } from "./beta.js";
 import { communityKey } from "./v4.js";
@@ -804,7 +805,7 @@ details{border-top:1px solid #F0EBE3;padding:10px 0}summary{cursor:pointer}pre{w
 .bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #E9E3DA;display:flex;justify-content:flex-end;align-items:center;gap:16px;padding:12px 32px}
 a{color:#B54A22}
 @media (max-width:640px){header,main,.bar{padding-left:16px;padding-right:16px}h1{font-size:30px}}
-</style></head><body>${body}<script nonce="${nonce}">
+</style></head><body>${body}<script nonce="${nonce}">${CI_CLIENT}var CI_MIN='${MIN_EXT}';
 (function(){
 var root=document.getElementById('acct'),save=document.getElementById('save'),msg=document.getElementById('msg'),dirty=false;
 // Usage switch: show what the chosen level means.
@@ -837,7 +838,7 @@ if(document.getElementById('acct')&&document.getElementById('acct').dataset.run=
 // "Expand the list for today?"
 (function(){var b=document.getElementById('expand'),msg=document.getElementById('expand-msg');if(!b)return;
 b.addEventListener('click',function(){b.disabled=true;busy(b,'Starting…');fetch('/account/rerun',{method:'POST',headers:{'content-type':'application/json','x-ci-csrf':document.getElementById('acct').dataset.csrf},body:JSON.stringify({expand:true})}).then(function(r){return r.json()}).then(function(d){say(msg,d.message||d.error||'');if(d.started){b.hidden=true;try{window.dispatchEvent(new Event('chimein-work'));}catch(e){}var sc=document.getElementById('scan');if(sc){sc.hidden=false;b.parentNode.insertBefore(sc,msg);}watchRun();}else{b.disabled=false;b.textContent='Expand the list for today?';}}).catch(function(){b.disabled=false;b.textContent='Expand the list for today?';msg.textContent='Something went wrong. Try again.';});});})();
-(function(){var d=document.getElementById('fb-dlg'),b=document.getElementById('fb-ok');if(!d)return;if(b)b.addEventListener('click',function(){d.close();});d.addEventListener('close',function(){var fs=document.querySelectorAll('iframe');for(var i=0;i<fs.length;i++){try{fs[i].contentWindow.postMessage({chimein:'fbok'},'*');}catch(x){}}});})();
+(function(){var d=document.getElementById('fb-dlg'),b=document.getElementById('fb-ok');if(d&&b)b.addEventListener('click',function(){d.close();});})();
 // "Go to Channels" inside the run notes.
 document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('[data-go-page]');if(!a)return;e.preventDefault();var l=document.querySelector('#side a[data-go="'+a.getAttribute('data-go-page')+'"]');if(l)l.click();});
 // Log out (bottom of the left menu).
@@ -942,6 +943,7 @@ function paint(st){var ch=(st&&st.channels)||{};
       acts.innerHTML=on?'<button type="button" class="btn3" data-act="recheck">Recheck</button><button type="button" class="btn3 rm" data-act="remove">Remove</button>':'<button type="button" class="btn3 addc" data-act="add">Add</button>';}});
   var offRows=Array.prototype.filter.call(chBody.rows,function(tr){var c=ch[tr.dataset.ch]||{};return !c.enabled;});
   document.getElementById('ch-addall').hidden=panelOn||!(offRows.length>1&&document.documentElement.getAttribute('data-chimein-connected')==='1');
+  drawSwitches(ch);
   return Object.keys(ch).some(function(k){return ch[k].enabled;});}
 function watch(before,label){var n=0;clearInterval(poller);chMsg.textContent='';
   poller=setInterval(function(){n++;fetch('/account/status').then(function(r){return r.json()}).then(function(st){
@@ -959,21 +961,33 @@ function ask(body,label){var before=new Date().toISOString();chMsg.textContent='
 var pairing=false,pairedNow=false,panelOn=false;
 // The extension's own channel switches, shown right here (Chrome only lets the extension ask to Allow a site).
 function showPanel(){var r=document.documentElement,id=r.getAttribute('data-chimein-id');if(panelOn||!id||!/^[a-p]{32}$/.test(id))return;
+  // 0.7.0+: this page draws the channels; the extension only draws the switch that asks Chrome for site access.
+  if(CI.less(r.getAttribute('data-chimein-version')||'0',CI_MIN)){chMsg.textContent='Please update your Chime In extension to '+CI_MIN+' or newer: open chrome://extensions, click the reload arrow on Chime In, then reload this page.';return;}
   panelOn=true;
-  // 0.6.3+: the extension draws "Switch on and recheck all" here, so Chrome's Allow prompt shows on this page.
-  var vv=(r.getAttribute('data-chimein-version')||'0').split('.').map(Number);
-  if(vv[0]>0||vv[1]>6||(vv[1]===6&&vv[2]>=3)){var allb=document.getElementById('ch-all'),fa=document.createElement('iframe');fa.id='ch-all-ext';fa.title='Switch on and recheck all';fa.src='chrome-extension://'+id+'/welcome.html?embed=1&all=1';allb.hidden=true;allb.parentNode.insertBefore(fa,allb);}
-  Array.prototype.forEach.call(chBody.rows,function(tr){var cell=tr.querySelector('.swc');if(!cell)return;var f=document.createElement('iframe');
-    f.title=tr.querySelector('b').textContent+' on or off';f.src='chrome-extension://'+id+'/welcome.html?embed=1&only='+tr.dataset.ch;cell.appendChild(f);});
   fetch('/account/status').then(function(x){return x.json()}).then(paint).catch(function(){});}
+var frames={};
+function allowFrame(key,params,cls){var f=frames[key],src=CI.allowSrc(params);if(!f){f=document.createElement('iframe');f.className=cls||'';f.title=params.label||'Switch';frames[key]=f;}if(f.getAttribute('src')!==src)f.setAttribute('src',src);return f;}
+// Draw (or update) the extension's switches and the "switch on" button from the latest status.
+function drawSwitches(ch){if(!panelOn)return;
+  Array.prototype.forEach.call(chBody.rows,function(tr){var cell=tr.querySelector('.swc');if(!cell)return;var c=ch[tr.dataset.ch]||{};
+    var f=allowFrame('sw-'+tr.dataset.ch,{mode:'switch',ch:tr.dataset.ch,on:c.enabled?1:0,label:tr.querySelector('b').textContent},'');if(f.parentNode!==cell)cell.appendChild(f);});
+  var off=Array.prototype.filter.call(chBody.rows,function(tr){return !(ch[tr.dataset.ch]||{}).enabled;}).map(function(tr){return tr.dataset.ch;});
+  var allb=document.getElementById('ch-all'),fa=document.getElementById('ch-all-ext');
+  if(off.length){fa=allowFrame('all',{mode:'button',ch:off.join(','),label:'Switch on and recheck all',look:'secondary'},'');fa.id='ch-all-ext';if(!fa.parentNode)allb.parentNode.insertBefore(fa,allb);allb.hidden=true;}
+  else{if(fa&&fa.parentNode)fa.parentNode.removeChild(fa);allb.hidden=false;}}
+var fbOk=false,fbWait=null;
+function fbNotice(){if(fbOk)return Promise.resolve();if(fbWait)return fbWait;var d=document.getElementById('fb-dlg');fbWait=new Promise(function(res){d.addEventListener('close',function(){fbOk=true;fbWait=null;res();},{once:true});try{d.showModal()}catch(x){d.setAttribute('open','');}});return fbWait;}
+// Check channels here, one at a time (Facebook last, after Got it), then repaint from the server.
+function checkHere(ids){ids=ids.slice().sort(function(a,b){return (a==='facebook')-(b==='facebook');});
+  ids.forEach(function(id){var tr=chBody.querySelector('tr[data-ch="'+id+'"]');if(tr)checking(tr);});
+  var fb=ids.indexOf('facebook')>=0?fbNotice():null;
+  return ids.reduce(function(p,id){return p.then(function(){return (id==='facebook'&&fb?fb:Promise.resolve()).then(function(){return CI.call('check',{chId:id,groups:true});}).then(function(r){if(r&&r.ok===false&&r.message)chMsg.textContent=r.message;return fetch('/account/status').then(function(x){return x.json()}).then(paint);});});},Promise.resolve())
+    .then(function(){CI.call('workNow');}).catch(function(){});}
 window.addEventListener('message',function(e){var d=e.data||{};if(!d.chimein||String(e.origin).indexOf('chrome-extension://')!==0)return;
-  var row=d.only?chBody.querySelector('tr[data-ch="'+d.only+'"]'):null,st=row&&row.querySelector('[data-f=state]');
-  if(st&&d.chimein==='checking')checking(row);
-  if(st&&d.chimein==='stopping'){st.textContent='Switching off\u2026';st.className='state off';}
-  if(d.chimein==='fbnotice'){var fd=document.getElementById('fb-dlg');if(fd){try{fd.showModal();}catch(x){fd.setAttribute('open','');}}}
-  if(d.chimein==='denied'){chMsg.textContent='Chrome didn\u2019t get your OK for those sites. Click the button again and choose Allow.';}
-  if(d.chimein==='checking'&&!d.only&&!row){chMsg.textContent='';}
-  if(d.chimein==='changed'){setTimeout(function(){fetch('/account/status').then(function(x){return x.json()}).then(function(st){paint(st);chMsg.textContent='';}).catch(function(){});},1500);}});
+  var ids=(d.ch||[]).filter(function(id){return chBody.querySelector('tr[data-ch="'+id+'"]');});
+  if(d.chimein==='allowed'){if(!d.granted){chMsg.textContent='Chrome didn’t get your OK for those sites. Click again and choose Allow.';return;}chMsg.textContent='';checkHere(ids);}
+  if(d.chimein==='switchoff'){ids.forEach(function(id){var tr=chBody.querySelector('tr[data-ch="'+id+'"]'),st=tr&&tr.querySelector('[data-f=state]');if(st){st.textContent='Switching off…';st.className='state off';}});
+    Promise.all(ids.map(function(id){return CI.call('disable',{chId:id});})).then(function(){return fetch('/account/status').then(function(x){return x.json()}).then(paint);}).catch(function(){});}});
 function connect(){if(pairing)return;pairing=true;chMsg.textContent='';
   fetch('/account/pair',{method:'POST',headers:hdr(),body:'{}'}).then(function(r){return r.json()}).then(function(j){
     if(!j.token){pairing=false;chMsg.textContent='Could not connect this browser. Reload the page and try again.';return;}
@@ -999,7 +1013,10 @@ document.getElementById('ch-addall').addEventListener('click',function(){
   chMsg.textContent='In the Chime In tab that just opened: press Switch on all, then Allow. It closes by itself and this page updates.';watch(new Date().toISOString(),'Switching on your channels.');});
 // "Switch on and recheck all" (Christopher, 7 Dec): channels that are off get switched on (Chrome asks Allow once
 // per site in the Chime In tab that opens), and every channel is rechecked.
-document.getElementById('ch-all').addEventListener('click',function(){var btn=this;btn.disabled=true;
+document.getElementById('ch-all').addEventListener('click',function(){var btn=this;
+  // 0.7.0: everything is on (the "switch on" part is the extension's button): recheck them all right here.
+  if(panelOn){fetch('/account/status').then(function(x){return x.json()}).then(function(st){checkHere(Object.keys(st.channels||{}).filter(function(k){return st.channels[k].enabled;}));});return;}
+  btn.disabled=true;
   fetch('/account/status').then(function(x){return x.json()}).then(function(st){btn.disabled=false;paint(st);
   var off=Object.keys(st.channels||{}).filter(function(k){return !st.channels[k].enabled;});
   if(!off.length)off=Array.prototype.map.call(chBody.rows,function(tr){return tr.dataset.ch;}).filter(function(k){return !(st.channels||{})[k]||!st.channels[k].enabled;});
@@ -1010,7 +1027,8 @@ document.getElementById('ch-all').addEventListener('click',function(){var btn=th
   else if(off.length){chMsg.textContent='This browser isn\u2019t connected to your Chime In account yet. Connecting\u2026 then press the button again.';connect();return;}
   ask({},'Rechecking every channel.');}).catch(function(){btn.disabled=false;chMsg.textContent='Couldn\u2019t reach Chime In. Check your connection and try again.';});});
 chBody.addEventListener('click',function(e){var b=e.target.closest('button[data-act]');if(!b)return;var tr=b.closest('tr'),p=tr.dataset.ch,name=tr.querySelector('b').textContent;
-  if(b.dataset.act==='recheck'){checking(tr);ask({channels:[p]},'Rechecking '+name+'.');}
+  if(b.dataset.act==='recheck'&&panelOn){checkHere([p]);}
+  else if(b.dataset.act==='recheck'){checking(tr);ask({channels:[p]},'Rechecking '+name+'.');}
   else if(b.dataset.act==='remove'){if(!window.confirm('Remove '+name+' from Chime In? You can add it back any time.'))return;
     ask({disable:[p]},'Switching '+name+' off.').then(function(ok){if(!ok)return;var u=tr.querySelector('input[data-k=channels]');if(u)u.checked=false;b.parentNode.innerHTML='<span class="m">Removed</span>';});}
   else if(b.dataset.act==='add'&&document.documentElement.getAttribute('data-chimein-connected')==='0'){busy(chMsg,'Connecting this browser first… then press Add again.');connect();}

@@ -8,6 +8,7 @@ export const WORK_MIGRATIONS = [
   `CREATE TABLE IF NOT EXISTS ext_jobs (id TEXT PRIMARY KEY, member_id TEXT NOT NULL, batch TEXT DEFAULT '', job TEXT NOT NULL, status TEXT DEFAULT 'pending', tries INTEGER DEFAULT 0, result TEXT DEFAULT '', created TEXT, sent_at TEXT, done_at TEXT)`,
   `CREATE INDEX IF NOT EXISTS ext_jobs_member ON ext_jobs(member_id, status)`,
   // "Clear and re-run" on Today's List: one row per use (limit 1 a day, RERUN_PER_MONTH a month).
+  `CREATE TABLE IF NOT EXISTS app_flags (key TEXT PRIMARY KEY, value TEXT)`,
   `CREATE TABLE IF NOT EXISTS member_reruns (member_id TEXT NOT NULL, at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS member_reruns_member ON member_reruns(member_id, at)`,
   `CREATE TABLE IF NOT EXISTS sweep_runs (id TEXT PRIMARY KEY, member_id TEXT NOT NULL, started TEXT, finished TEXT, status TEXT DEFAULT 'running', total INTEGER DEFAULT 0, stats TEXT DEFAULT '{}')`,
@@ -53,19 +54,47 @@ export async function handleWork(env, request, m, b) {
     return { ok: true, saved: results.length };
   }
   const stale = new Date(Date.now() - RESEND_MS).toISOString();
-  const rows = (await db.prepare("SELECT id, job FROM ext_jobs WHERE member_id=? AND (status='pending' OR (status='sent' AND sent_at<? AND tries<3 AND batch NOT LIKE 'post:%')) ORDER BY created LIMIT 25").bind(m.id, stale).all()).results;
+  let rows = (await db.prepare("SELECT id, job FROM ext_jobs WHERE member_id=? AND (status='pending' OR (status='sent' AND sent_at<? AND tries<3 AND batch NOT LIKE 'post:%')) ORDER BY created LIMIT 25").bind(m.id, stale).all()).results;
+  // Version check: a job that needs a newer extension than this browser has waits (it isn't sent to fail);
+  // a paused channel's jobs wait too.
+  const ver = s(request && request.headers && request.headers.get ? request.headers.get("x-ci-version") : "") || "0.6.0";
+  const paused = await pausedChannels(env);
+  rows = rows.filter((r) => { let j = {}; try { j = JSON.parse(r.job); } catch {} return !(j.min_version && versionLess(ver, j.min_version)) && !(paused.size && paused.has(chOf(j.url))); });
   if (rows.length) await db.batch(rows.map((r) => db.prepare("UPDATE ext_jobs SET status='sent', sent_at=?, tries=tries+1 WHERE id=?").bind(now(), r.id)));
   return { jobs: rows.map((r) => ({ id: r.id, ...JSON.parse(r.job) })) };
 }
 
+// ---------- safety nets (0.7.0) ----------
+// Kill switch, no deploy needed: pause one channel's reading for every member at once, e.g.
+//   npx wrangler d1 execute chime-in --remote --command "INSERT OR REPLACE INTO app_flags (key,value) VALUES ('paused_channels','[\"facebook\"]')"
+// and set it back to '[]' to resume.
+export async function pausedChannels(env) {
+  try {
+    const r = await env.DB.prepare("SELECT value FROM app_flags WHERE key='paused_channels'").first();
+    const a = JSON.parse((r && r.value) || "[]");
+    return new Set(Array.isArray(a) ? a : []);
+  } catch (e) { return new Set(); }
+}
+const CH_HOSTS = { "www.skool.com": "skool", "skool.com": "skool", "api2.skool.com": "skool", "www.facebook.com": "facebook", "www.instagram.com": "instagram", "www.linkedin.com": "linkedin", "www.youtube.com": "youtube", "substack.com": "substack" };
+export function chOf(u) { try { const h = new URL(u).hostname; return CH_HOSTS[h] || (h.endsWith(".substack.com") ? "substack" : ""); } catch { return ""; } }
+// "0.6.16" < "0.7.0"
+export function versionLess(a, b) {
+  const x = s(a).split(".").map(Number), y = s(b).split(".").map(Number);
+  for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); }
+  return false;
+}
+
 export async function queueJobs(env, memberId, jobs, batch) {
   const db = env.DB;
+  const paused = await pausedChannels(env);
   const ids = [];
   const stmts = [];
   for (const j of (jobs || []).slice(0, 200)) {
     const kind = j.kind === "page" ? "page" : j.kind === "skool_comment" ? "skool_comment" : "fetch";
-    const job = { kind, wide: j.wide ? true : undefined, fast: j.fast ? true : undefined, text: kind === "skool_comment" ? s(j.text).slice(0, 5000) : undefined, url: s(j.url), method: s(j.method || "GET").toUpperCase(), headers: j.headers || {}, body: j.body, scrolls: j.scrolls || 0, wait: j.wait || 0, html: !!j.html, links: !!j.links, visible: !!j.visible, max_ms: j.max_ms || 0, approved_item: s(j.approved_item), meta: j.meta && typeof j.meta === "object" ? j.meta : undefined };
+    const job = { kind, wide: j.wide ? true : undefined, fast: j.fast ? true : undefined, text: kind === "skool_comment" ? s(j.text).slice(0, 5000) : undefined, url: s(j.url), method: s(j.method || "GET").toUpperCase(), headers: j.headers || {}, body: j.body, scrolls: j.scrolls || 0, wait: j.wait || 0, html: !!j.html, links: !!j.links, visible: !!j.visible, max_ms: j.max_ms || 0, approved_item: s(j.approved_item), meta: j.meta && typeof j.meta === "object" ? j.meta : undefined , pick: j.pick && typeof j.pick === "object" ? j.pick : undefined, editor: j.editor ? s(j.editor).slice(0, 200) : undefined, button: j.button ? s(j.button).slice(0, 40) : undefined, min_version: j.min_version ? s(j.min_version) : undefined };
     if (!/^https:\/\//.test(job.url)) continue;
+    // Kill switch: a channel paused for everyone (app_flags paused_channels) gets no new jobs.
+    if (paused.size && paused.has(chOf(job.url))) continue;
     const id = rid();
     ids.push(id);
     stmts.push(db.prepare("INSERT INTO ext_jobs (id,member_id,batch,job,status,created) VALUES (?,?,?,?, 'pending', ?)").bind(id, memberId, s(batch).slice(0, 60), JSON.stringify(job), now()));

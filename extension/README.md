@@ -1,3 +1,23 @@
+# Chime In extension
+
+**Since 0.7.0 the extension is a small engine; the screens live on the Chime In site.** Change wording, layout,
+statuses, notices and setup steps on the server (src/channelsui.js, src/setupflow.js, src/account.js): no new
+extension version, no Web Store review.
+
+What stays here (rarely changes):
+- `allow.html` / `allow.js`: the one control that asks Chrome for site access (Chrome only shows "Allow" after a
+  click on the extension's own page). Pages embed it as a frame: `allow.html?mode=switch&ch=facebook&on=0` or
+  `allow.html?mode=button&ch=skool,facebook&label=…`.
+- `bridge.js`: lets Chime In pages ask the extension `state`, `check`, `disable`, `workNow`, `pause`, and pushes
+  channel changes to the page.
+- `work.js`: runs the server's jobs (fetch, open a page and send back its text, post an approved Skool reply).
+  What to read is data from the server: URLs, scrolls, waits, and `pick` (CSS selectors to pull); Skool's
+  comment box and button can be sent too (`editor`, `button`).
+- `channels.js`: sign-in checks (cookies) and reading your group lists.
+
+Server-side safety nets: jobs can carry `min_version` (an older extension never gets them), and the
+`app_flags` row `paused_channels` pauses one channel's reading for everyone at once.
+
 # Chime In extension (test build 0.1.0)
 
 What this build does: the **install flow** only.

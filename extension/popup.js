@@ -6,7 +6,7 @@ const send = (msg) => chrome.runtime.sendMessage(msg);
 async function init() {
   const s = await send({ type: "state" });
   $("ver").textContent = "V " + s.version;
-  $("manage").addEventListener("click", () => chrome.tabs.create({ url: chrome.runtime.getURL("welcome.html") }));
+  $("manage").addEventListener("click", () => send({ type: "channelsPage" }).then((r) => chrome.tabs.create({ url: (r && r.url) || chrome.runtime.getURL("welcome.html") })));
   if (!s.connected) { $("off").hidden = false; $("manage").hidden = true; return; }
   $("on").hidden = false;
   $("email").textContent = s.email;
@@ -52,7 +52,7 @@ async function init() {
     r.className = "m";
     r.innerHTML = `Off: <span></span> · <a href="#" style="font-weight:600">Add</a>`;
     r.querySelector("span").textContent = off.join(", ");
-    r.querySelector("a").addEventListener("click", (e) => { e.preventDefault(); chrome.tabs.create({ url: chrome.runtime.getURL("welcome.html") }); });
+    r.querySelector("a").addEventListener("click", (e) => { e.preventDefault(); send({ type: "channelsPage" }).then((r) => chrome.tabs.create({ url: (r && r.url) || chrome.runtime.getURL("welcome.html") })); });
     box.appendChild(r);
   }
 
@@ -69,7 +69,7 @@ async function init() {
   // Re-read sign-in and account name on every channel that is switched on, then show the fresh result.
   $("recheck").addEventListener("click", async () => {
     const on = CHANNELS.filter((ch) => (s.channels[ch.id] || {}).enabled);
-    if (!on.length) { chrome.tabs.create({ url: chrome.runtime.getURL("welcome.html") }); return; }
+    if (!on.length) { send({ type: "channelsPage" }).then((r) => chrome.tabs.create({ url: (r && r.url) || chrome.runtime.getURL("welcome.html") })); return; }
     $("recheck").disabled = true;
     $("msg").hidden = false;
     $("msg").textContent = "Checking your channels…";

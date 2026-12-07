@@ -27,7 +27,7 @@ async function call(path, body) {
   if (!a) throw new Error("not_connected");
   const r = await fetch(a.api + path, {
     method: body === undefined ? "GET" : "POST",
-    headers: { authorization: "Bearer " + a.token, "content-type": "application/json" },
+    headers: { authorization: "Bearer " + a.token, "content-type": "application/json", "x-ci-version": VERSION },
     body: body === undefined ? undefined : JSON.stringify({ version: VERSION, ...body }),
   });
   const data = await r.json().catch(() => ({}));
@@ -57,7 +57,7 @@ async function pair(msg, sender) {
   if (old && old.token && old.api === api) fetch(api + "/ext/unlink", { method: "POST", headers: { authorization: "Bearer " + old.token } }).catch(() => {});
   await set({ api, token: data.device_token, email: data.email, pairedAt: Date.now() });
   // From the install page, move on to the Channels screen; the settings page (stay) keeps its tab.
-  if (!msg.stay && sender && sender.tab && sender.tab.id) chrome.tabs.update(sender.tab.id, { url: chrome.runtime.getURL("welcome.html") });
+  if (!msg.stay && sender && sender.tab && sender.tab.id) chrome.tabs.update(sender.tab.id, { url: api + "/setup/channels" });
   // A new connection starts empty on the server: report every channel now, and re-read the Skool list
   // (quick, no window). Facebook's list needs its small window, so the setup page asks for Recheck there.
   (async () => {
@@ -68,6 +68,14 @@ async function pair(msg, sender) {
     if (fb.enabled) { fb.needsRecheck = true; const all = await channelState(); all.facebook = fb; await set({ channels: all }); }
   })().catch((e) => console.warn("[Chime In] after pairing", e.message));
   return { ok: true };
+}
+
+// 0.7.0: the Channels screen is a page on the Chime In site (it changes without a new extension version).
+async function channelsPage() {
+  const a = await account();
+  const { api } = await get("api");
+  const base = (a && a.api) || (APIS.includes(api) ? api : APIS[APIS.length - 1]);
+  return base + (a ? "/setup/channels" : "/setup");
 }
 
 // ---------- channels ----------
@@ -121,6 +129,9 @@ async function check(id, withGroups) {
 }
 
 async function disable(id) {
+  // Hand the site access back too (0.7.0: the Chime In page asks for this; no prompt needed to give it up).
+  const def = byId(id);
+  if (def) { try { await chrome.permissions.remove({ origins: def.origins }); } catch (e) {} }
   const channels = await channelState();
   channels[id] = { ...channels[id], enabled: false, state: "off" };
   await set({ channels });
@@ -180,8 +191,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       }
       case "openChannels": if (sender && sender.tab && sender.tab.id) await chrome.storage.session.set({ backTab: sender.tab.id }).catch(() => {});
         { const ids = String(msg.channel || "").split(",").filter((id) => CHANNELS.some((c) => c.id === id));
-        await chrome.tabs.create({ url: chrome.runtime.getURL("welcome.html") + (ids.length ? "#ch=" + ids.join(",") : "") }); return { ok: true }; }
-      case "openSetup": if (sender && sender.tab) chrome.tabs.update(sender.tab.id, { url: chrome.runtime.getURL("welcome.html") }); return { ok: true };
+        await chrome.tabs.create({ url: await channelsPage() + (ids.length ? "#ch=" + ids.join(",") : "") }); return { ok: true }; }
+      case "openSetup": if (sender && sender.tab) chrome.tabs.update(sender.tab.id, { url: await channelsPage() }); return { ok: true };
+      case "channelsPage": return { url: await channelsPage() };
       case "setRunTime": await set({ runTime: String(msg.runTime || "07:30").slice(0, 5) }); return { ok: true };
       default: return { ok: false, message: "unknown" };
     }

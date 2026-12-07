@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Chime In",
-  "version": "0.6.16",
+  "version": "0.7.0",
   "description": "Connects your social media and community accounts to Chime In, so it can find conversations worth joining for you.",
   "minimum_chrome_version": "116",
   "permissions": [
@@ -67,6 +67,8 @@
   "web_accessible_resources": [
     {
       "resources": [
+        "allow.html",
+        "allow.js",
         "welcome.html",
         "welcome.js",
         "channels.js",

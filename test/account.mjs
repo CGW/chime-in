@@ -279,3 +279,11 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   const c = describeJob({ meta: { ch: "linkedin", step: "text", name: "LinkedIn feed", what: "their LinkedIn feed: posts from the last 48 hours" } });
   ok("run progress says what it's doing", /newest posts in Tech Mastery/.test(a) && /Women in AI \(Facebook\)/.test(b) && /your LinkedIn feed/.test(c), [a, b, c].join(" | "));
 }
+
+{
+  const u = await import(SRC + "/channelsui.js");
+  let okParse = true; try { new Function(u.CI_CLIENT + u.channelsListJs(u.CH_DEFS, u.MIN_EXT, "/setup/run")); } catch (e) { okParse = String(e); }
+  ok("channels page script parses (server-drawn Channels, 0.7.0)", okParse === true && u.CH_DEFS.length === 6, String(okParse));
+  const { versionLess } = await import(SRC + "/work.js");
+  ok("version compare", versionLess("0.6.16", "0.7.0") && !versionLess("0.7.0", "0.7.0") && !versionLess("0.10.0", "0.7.0"), "");
+}

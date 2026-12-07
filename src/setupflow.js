@@ -8,6 +8,7 @@ import { getSettings, cleanSettings, extStatus, todayPlan, nextRunText } from ".
 import { startSweep } from "./sweep.js";
 import { startFind, startFindOnce, findStatus, accountFromUrl } from "./findme.js";
 import { PLATFORMS, LABEL, DEFAULT_CAPS, PLANS, csrfFor } from "./account.js";
+import { CH_DEFS, MIN_EXT, CI_CLIENT, channelsListJs, CHANNELS_CSS, FB_DIALOG } from "./channelsui.js";
 
 const s = (v) => (v === undefined || v === null ? "" : String(v));
 const esc = (x) => s(x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -19,7 +20,7 @@ const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const PLAN_NOTE = { "Pro": "up to 40 items a day", "Max 5x": "up to 80 a day", "Max 20x": "up to 120 a day", "Team": "as Pro", "Enterprise": "as Pro", "Free": "run by hand only" };
 
 // Done steps are links, so you can go back to any of them (1 and 2 reopen the extension's channel setup).
-const STEP_PATHS = ["/setup", "/setup", "/setup/run", "/setup/focus", "/setup/launch"];
+const STEP_PATHS = ["/setup", "/setup/channels", "/setup/run", "/setup/focus", "/setup/launch"];
 const steps = (on) => `<div class="steps">${["Extension", "Channels", "Settings", "Targeting", "Wait or go now"].map((t, i) => i + 1 < on ? `<a class="stepl" href="${STEP_PATHS[i]}"><span class="done">✓ ${i + 1}. ${t}</span></a>` : i + 1 === on ? `<span class="on">${i + 1}. ${t}</span>` : `<span>${i + 1}. ${t}</span>`).join("")}</div>`;
 
 const EXTRA_CSS = `<style>
@@ -48,6 +49,7 @@ const sameOrigin = (request, url) => { const o = request.headers.get("origin"); 
 export async function handleSetupFlow(request, env, url, path, m) {
   if (!m) return Response.redirect(url.origin + "/setup", 302);
   if (request.method === "GET" && path !== "/setup/status" && isPhone(request)) return phoneNotice(url.origin, m.email);
+  if (path === "/setup/channels") return channelsPage(env, url, m);
   if (path === "/setup/focus" && request.method === "POST") return saveFocus(request, env, url, m);
   if (path === "/setup/focus") return focusPage(env, url, m, "");
   if (path === "/setup/suggest" && request.method === "POST") return suggestThemes(request, env, url, m);
@@ -66,6 +68,35 @@ export async function handleSetupFlow(request, env, url, path, m) {
     return new Response(JSON.stringify({ connected: await claudeConnected(env, m) }), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
   }
   return new Response("Not found", { status: 404 });
+}
+
+// 2. Channels (0.7.0): drawn here, not by the extension, so it changes with a deploy. The extension only
+// draws the switch that asks Chrome for site access.
+async function channelsPage(env, url, m) {
+  const nonce = rand(16);
+  const body = `${header(m.email)}
+${steps(2)}
+<main>
+<section class="lead" id="ci-page" data-email="${esc(m.email)}">
+<div class="eye">Step 2 of 5</div>
+<h1>Where should Chime In listen?</h1>
+<p class="big">Switch on the places you want to find conversations. Chrome asks once per site. Make sure you're signed in to each one in this browser.</p>
+<div class="extbox" id="chl-ext" hidden></div>
+<div class="chbar"><span id="chl-all"></span><span class="m" id="chl-msg" role="status"></span></div>
+<div class="chl" id="chl"></div>
+<p class="m">Chime In only posts what you approve, one at a time, at a human pace. You can switch any channel off here at any time.</p>
+<div class="row"><button class="btn" id="chl-go" type="button" disabled>Switch on at least one channel</button><span class="m">You can add more later on your settings page.</span></div>
+</section>
+<aside><h3 style="font-size:20px">What happens next</h3>
+<div class="st"><span class="n">3</span><div><p>Settings</p><p>How much each day, and when it runs.</p></div></div>
+<div class="st"><span class="n">4</span><div><p>Targeting</p><p>Your own communities and the themes you help with.</p></div></div>
+<div class="st"><span class="n">5</span><div><p>Wait or go now</p><p>Your first run happens at your run time, or start it right away.</p></div></div></aside>
+</main>${FB_DIALOG}${EXTRA_CSS}${CHANNELS_CSS}`;
+  const html = installShell("Channels · Chime In", body, nonce, CI_CLIENT + channelsListJs(CH_DEFS, MIN_EXT, "/setup/run"));
+  return new Response(html, { headers: {
+    "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", "x-frame-options": "DENY",
+    "content-security-policy": `default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self'; frame-src chrome-extension:; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'`,
+  } });
 }
 
 async function runPage(env, url, m, error, typed) {
