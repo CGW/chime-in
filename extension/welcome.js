@@ -49,9 +49,37 @@ async function switchOnAll(chs) {
   tellPage("changed");
   if (!EMBED) setTimeout(() => send({ type: "backToAccount" }), 900);
 }
+// One button: switch on every channel that's off (one Allow for all their sites), then recheck every channel.
+async function allOnAndRecheck(b) {
+  b.disabled = true; b.textContent = "Switching on…";
+  const off = CHANNELS.filter((ch) => !(state.channels[ch.id] || {}).enabled);
+  if (off.length) {
+    let granted = false;
+    try { granted = await chrome.permissions.request({ origins: off.flatMap((ch) => ch.origins) }); } catch (e) { granted = false; }
+    if (!granted) { b.disabled = false; b.textContent = "Switch on and recheck all"; tellPage("denied", ""); return; }
+    for (const ch of off) state.channels[ch.id] = { ...(state.channels[ch.id] || {}), enabled: true };
+  }
+  b.textContent = "Checking…";
+  for (const ch of CHANNELS) {
+    if (!(state.channels[ch.id] || {}).enabled) continue;
+    tellPage("checking", ch.id);
+    const r = await send({ type: "check", id: ch.id, groups: ch.id !== "facebook" });
+    if (r && r.channel) state.channels[ch.id] = r.channel;
+    tellPage("changed", ch.id);
+  }
+  b.disabled = false; b.textContent = "Switch on and recheck all";
+  tellPage("changed", "");
+}
 function render() {
   const list = $("list");
   list.textContent = "";
+  if (ALLBTN) {
+    const b = document.createElement("button");
+    b.className = "btn allb"; b.type = "button"; b.textContent = "Switch on and recheck all";
+    b.addEventListener("click", () => allOnAndRecheck(b));
+    list.appendChild(b);
+    return;
+  }
   const pending = focusList.length > 1 ? CHANNELS.filter((ch) => focusList.includes(ch.id) && !(state.channels[ch.id] || {}).enabled) : [];
   if (pending.length) {
     const box = document.createElement("div");
@@ -200,10 +228,14 @@ function showDone() {
 const EMBED = new URLSearchParams(location.search).get("embed") === "1";
 // One channel's switch only (a row of the settings page's channel table).
 const ONLY = EMBED ? (new URLSearchParams(location.search).get("only") || "") : "";
-function tellPage(type) { if (EMBED) try { parent.postMessage({ chimein: type, only: ONLY, h: document.documentElement.scrollHeight }, "*"); } catch (e) {} }
+// The settings page's "Switch on and recheck all" button, drawn by the extension so Chrome's Allow prompt
+// can appear right there (Chrome only asks for site access from a click on the extension's own page).
+const ALLBTN = EMBED && new URLSearchParams(location.search).get("all") === "1";
+function tellPage(type, only) { if (EMBED) try { parent.postMessage({ chimein: type, only: only !== undefined ? only : ONLY, h: document.documentElement.scrollHeight }, "*"); } catch (e) {} }
 if (EMBED) {
   document.documentElement.classList.add("embed");
-  if (ONLY) document.documentElement.classList.add("mini");
+  if (ONLY || ALLBTN) document.documentElement.classList.add("mini");
+  if (ALLBTN) document.documentElement.classList.add("allbtn");
   new ResizeObserver(() => tellPage("size")).observe(document.body);
 }
 async function init() {

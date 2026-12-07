@@ -667,6 +667,7 @@ main{flex:1;max-width:1040px;margin:0 auto;padding:28px 32px}
 .rn-stats{display:flex;gap:16px;color:#6B645B;font-size:13px}.rn-stats b{color:#1C1A17;font-size:15px;margin-right:3px}
 .rn-badge{font-size:12px;font-weight:700;border-radius:999px;padding:3px 10px;white-space:nowrap}.rn-badge.ok{background:#ECFDF3;color:#166534}.rn-badge.none{background:#F3EFE9;color:#6B645B}.rn-badge.warn{background:#FEF3C7;color:#92400E}
 .rn-chips{grid-column:2 / 4;display:flex;flex-wrap:wrap;gap:6px;align-items:center}.rn-why{font-size:12px;color:#8A8378;margin-right:2px}.rn-chip{font-size:12px;background:#FAF8F5;border:1px solid #EFE9E0;border-radius:999px;padding:2px 9px;color:#45403A}
+#ch-all-ext{border:0;width:260px;height:44px;background:transparent;vertical-align:middle;color-scheme:normal}
 .rn-more{margin-top:14px;padding:14px 16px;border-radius:12px;background:#FAF8F5;border:1px dashed #E4DED4;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}.rn-more>div{flex:1 1 260px;line-height:1.5}.rn-more .m{flex-basis:100%;margin:0;color:#6B645B;font-size:13px}
 .rn-tip{grid-column:2 / 4;margin:0;font-size:13px;color:#6B645B}
 @media (max-width:820px){.rn-row{grid-template-columns:1fr auto}.rn-stats{grid-column:1 / 3}.rn-chips,.rn-tip{grid-column:1 / 3}}
@@ -890,6 +891,9 @@ var pairing=false,pairedNow=false,panelOn=false;
 // The extension's own channel switches, shown right here (Chrome only lets the extension ask to Allow a site).
 function showPanel(){var r=document.documentElement,id=r.getAttribute('data-chimein-id');if(panelOn||!id||!/^[a-p]{32}$/.test(id))return;
   panelOn=true;
+  // 0.6.3+: the extension draws "Switch on and recheck all" here, so Chrome's Allow prompt shows on this page.
+  var vv=(r.getAttribute('data-chimein-version')||'0').split('.').map(Number);
+  if(vv[0]>0||vv[1]>6||(vv[1]===6&&vv[2]>=3)){var allb=document.getElementById('ch-all'),fa=document.createElement('iframe');fa.id='ch-all-ext';fa.title='Switch on and recheck all';fa.src='chrome-extension://'+id+'/welcome.html?embed=1&all=1';allb.hidden=true;allb.parentNode.insertBefore(fa,allb);}
   Array.prototype.forEach.call(chBody.rows,function(tr){var cell=tr.querySelector('.swc');if(!cell)return;var f=document.createElement('iframe');
     f.title=tr.querySelector('b').textContent+' on or off';f.src='chrome-extension://'+id+'/welcome.html?embed=1&only='+tr.dataset.ch;cell.appendChild(f);});
   fetch('/account/status').then(function(x){return x.json()}).then(paint).catch(function(){});}
@@ -897,6 +901,8 @@ window.addEventListener('message',function(e){var d=e.data||{};if(!d.chimein||St
   var row=d.only?chBody.querySelector('tr[data-ch="'+d.only+'"]'):null,st=row&&row.querySelector('[data-f=state]');
   if(st&&d.chimein==='checking')checking(row);
   if(st&&d.chimein==='stopping'){st.textContent='Switching off\u2026';st.className='state off';}
+  if(d.chimein==='denied'){chMsg.textContent='Chrome didn\u2019t get your OK for those sites. Click the button again and choose Allow.';}
+  if(d.chimein==='checking'&&!d.only&&!row){chMsg.textContent='';}
   if(d.chimein==='changed'){setTimeout(function(){fetch('/account/status').then(function(x){return x.json()}).then(function(st){paint(st);chMsg.textContent='';}).catch(function(){});},1500);}});
 function connect(){if(pairing)return;pairing=true;chMsg.textContent='';
   fetch('/account/pair',{method:'POST',headers:hdr(),body:'{}'}).then(function(r){return r.json()}).then(function(j){
