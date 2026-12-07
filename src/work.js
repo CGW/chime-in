@@ -14,7 +14,7 @@ const RESEND_MS = 10 * 60 * 1000;
 
 export async function workCount(env, memberId) {
   const stale = new Date(Date.now() - RESEND_MS).toISOString();
-  const r = await env.DB.prepare("SELECT COUNT(*) AS n FROM ext_jobs WHERE member_id=? AND (status='pending' OR (status='sent' AND sent_at<? AND tries<3))").bind(memberId, stale).first();
+  const r = await env.DB.prepare("SELECT COUNT(*) AS n FROM ext_jobs WHERE member_id=? AND (status='pending' OR (status='sent' AND sent_at<? AND tries<3 AND batch NOT LIKE 'post:%'))").bind(memberId, stale).first();
   return (r && r.n) || 0;
 }
 
@@ -27,11 +27,15 @@ export async function handleWork(env, request, m, b) {
       if (!r || !s(r.id)) continue;
       const ok = r.ok !== false && !r.error;
       await db.prepare("UPDATE ext_jobs SET status=?, result=?, done_at=? WHERE id=? AND member_id=?").bind(ok ? "done" : "failed", JSON.stringify(r).slice(0, 1_800_000), now(), s(r.id), m.id).run();
+      // A posting job: mark the item in today's list posted (or say why it wasn't).
+      const row = await db.prepare("SELECT batch FROM ext_jobs WHERE id=? AND member_id=?").bind(s(r.id), m.id).first();
+      const pm = row && /^post:(\d+)$/.exec(s(row.batch));
+      if (pm) await markItem(env, m.id, parseInt(pm[1], 10), ok && r.posted ? "posted" : "failed", ok && r.posted ? (r.already ? "was already there" : "") : s(r.error || "not posted").slice(0, 200)).catch(() => {});
     }
     return { ok: true, saved: results.length };
   }
   const stale = new Date(Date.now() - RESEND_MS).toISOString();
-  const rows = (await db.prepare("SELECT id, job FROM ext_jobs WHERE member_id=? AND (status='pending' OR (status='sent' AND sent_at<? AND tries<3)) ORDER BY created LIMIT 25").bind(m.id, stale).all()).results;
+  const rows = (await db.prepare("SELECT id, job FROM ext_jobs WHERE member_id=? AND (status='pending' OR (status='sent' AND sent_at<? AND tries<3 AND batch NOT LIKE 'post:%')) ORDER BY created LIMIT 25").bind(m.id, stale).all()).results;
   if (rows.length) await db.batch(rows.map((r) => db.prepare("UPDATE ext_jobs SET status='sent', sent_at=?, tries=tries+1 WHERE id=?").bind(now(), r.id)));
   return { jobs: rows.map((r) => ({ id: r.id, ...JSON.parse(r.job) })) };
 }
@@ -41,8 +45,8 @@ export async function queueJobs(env, memberId, jobs, batch) {
   const ids = [];
   const stmts = [];
   for (const j of (jobs || []).slice(0, 100)) {
-    const kind = j.kind === "page" ? "page" : "fetch";
-    const job = { kind, url: s(j.url), method: s(j.method || "GET").toUpperCase(), headers: j.headers || {}, body: j.body, scrolls: j.scrolls || 0, wait: j.wait || 0, html: !!j.html, links: !!j.links, visible: !!j.visible, max_ms: j.max_ms || 0, approved_item: s(j.approved_item) };
+    const kind = j.kind === "page" ? "page" : j.kind === "skool_comment" ? "skool_comment" : "fetch";
+    const job = { kind, text: kind === "skool_comment" ? s(j.text).slice(0, 5000) : undefined, url: s(j.url), method: s(j.method || "GET").toUpperCase(), headers: j.headers || {}, body: j.body, scrolls: j.scrolls || 0, wait: j.wait || 0, html: !!j.html, links: !!j.links, visible: !!j.visible, max_ms: j.max_ms || 0, approved_item: s(j.approved_item) };
     if (!/^https:\/\//.test(job.url)) continue;
     const id = rid();
     ids.push(id);
@@ -50,6 +54,28 @@ export async function queueJobs(env, memberId, jobs, batch) {
   }
   if (stmts.length) await db.batch(stmts);
   return ids;
+}
+
+// Today's list: set one item's status after the extension posted it (or couldn't).
+export async function markItem(env, memberId, n, status, note) {
+  const row = await env.DB.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='Drafts'").bind(memberId).first();
+  const text = s(row && row.content);
+  const lines = text.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i].startsWith("ITEM ")) continue;
+    let o; try { o = JSON.parse(lines[i].slice(5)); } catch { continue; }
+    if (+o.n !== n) continue;
+    o.status = status; o.posted_at = status === "posted" ? now() : o.posted_at; o.post_note = note || "";
+    lines[i] = "ITEM " + JSON.stringify(o);
+    await env.DB.prepare("UPDATE member_notes SET content=?, updated=? WHERE member_id=? AND file='Drafts'").bind(lines.join("\n"), now(), memberId).run();
+    return true;
+  }
+  return false;
+}
+
+// Approve in the app: a reply on a Skool post goes to the extension right away.
+export function skoolPostUrl(link) {
+  try { const u = new URL(s(link)); if (!/^(www\.)?skool\.com$/.test(u.hostname)) return ""; const p = u.pathname.split("/").filter(Boolean); if (p.length !== 2 || /^(classroom|calendar|members|map|leaderboards|about|settings|-)$/.test(p[1])) return ""; return "https://www.skool.com/" + p[0] + "/" + p[1]; } catch { return ""; }
 }
 
 export const WORK_TOOLS = [{

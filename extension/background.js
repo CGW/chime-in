@@ -161,6 +161,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         return { connected: !!a, email: a ? a.email : "", api: a ? a.api : "", channels: await channelState(), settings, version: VERSION, paused, lastWork };
       }
       case "check": return check(msg.id, !!msg.groups);
+      case "workNow": runWork(); return { ok: true };
       case "pause": await set({ paused: !!msg.paused }); return { ok: true, paused: !!msg.paused };
       case "disable": return disable(msg.id);
       // From the Chime In settings page: open the Channels screen at one channel, so they can switch it on

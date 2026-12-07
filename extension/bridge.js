@@ -39,6 +39,8 @@
         });
       } catch (e) { root.setAttribute("data-chimein-pairerr", "The extension was updated. Reload this page."); }
     });
+    // Approve on Today's List: post now instead of waiting for the next minute's check.
+    window.addEventListener("chimein-work", () => { try { chrome.runtime.sendMessage({ type: "workNow" }); } catch (e) {} });
     window.addEventListener("chimein-open", () => {
       const ch = root.getAttribute("data-chimein-open") || "";
       try { chrome.runtime.sendMessage({ type: "openChannels", channel: ch }); } catch (e) {}

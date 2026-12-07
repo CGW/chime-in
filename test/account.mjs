@@ -116,3 +116,31 @@ r = await worker.fetch(new Request(O + "/setup/run", { headers: { ...ck, ...PHON
 ok("phone on a web setup step gets the same message", (await r.text()).includes(NOTE));
 r = await worker.fetch(new Request(O + "/setup/status", { headers: { ...ck, ...PHONE } }), env);
 ok("phone status check still answers", r.headers.get("content-type").includes("json"));
+
+// Approve on Today's List posts a Skool reply right away through the extension.
+{
+  const items = [
+    { n: 1, status: "waiting", platform: "skool", community: "Club Claude", kind: "reply", link: "https://www.skool.com/clubclaude/some-post?p=abc", draft: "Hi Ana, try the Projects tab first." },
+    { n: 2, status: "waiting", platform: "skool", community: "Club Claude", kind: "promo post", link: "https://www.skool.com/clubclaude/new", draft: "Promo text" },
+    { n: 3, status: "waiting", platform: "instagram", kind: "comment", link: "https://www.instagram.com/p/x/", draft: "Nice one" },
+  ];
+  await DB.prepare("DELETE FROM member_notes WHERE member_id='m1' AND file='Drafts'").run();
+  await DB.prepare("INSERT INTO member_notes (member_id,file,content,updated) VALUES ('m1','Drafts',?,?)").bind(items.map((o) => "ITEM " + JSON.stringify(o)).join("\n"), new Date().toISOString()).run();
+  const it = (body) => worker.fetch(new Request(O + "/account/item", { method: "POST", headers: { ...ck, origin: O, "content-type": "application/json", "x-ci-csrf": csrf }, body: JSON.stringify(body) }), env).then((x) => x.json());
+  let d = await it({ n: 1, do: "approve", force: true });
+  ok("approve a Skool reply → posting now", d.ok && d.posting === true && /Posting on Skool now/.test(d.message), JSON.stringify(d));
+  const job = await DB.prepare("SELECT id, batch, job FROM ext_jobs WHERE member_id='m1' AND batch='post:1'").first();
+  const jj = job && JSON.parse(job.job);
+  ok("posting job: skool_comment on the clean post link with the approved text", jj && jj.kind === "skool_comment" && jj.url === "https://www.skool.com/clubclaude/some-post" && jj.text === "Hi Ana, try the Projects tab first." && jj.approved_item === "1", job && job.job);
+  d = await it({ n: 2, do: "approve", force: true }); ok("approve a new promo post → waits for the daily run", d.ok && !d.posting, JSON.stringify(d));
+  d = await it({ n: 3, do: "approve", force: true }); ok("approve on Instagram → waits for the daily run", d.ok && !d.posting);
+  d = await it({ n: 1, do: "status" }); ok("status while waiting for the extension", d.ok && !d.done && /Waiting for the Chime In extension/.test(d.message), JSON.stringify(d));
+  const { handleWork } = await import(SRC + "/work.js");
+  const got = await handleWork(env, new Request(O + "/ext/work"), { id: "m1" }, {});
+  ok("extension gets the posting job", got.jobs.some((j) => j.id === job.id && j.kind === "skool_comment"));
+  await DB.prepare("UPDATE ext_jobs SET sent_at='2000-01-01T00:00:00Z' WHERE id=?").bind(job.id).run();
+  const again = await handleWork(env, new Request(O + "/ext/work"), { id: "m1" }, {});
+  ok("an unanswered posting job is never handed out twice", !again.jobs.some((j) => j.id === job.id));
+  await handleWork(env, new Request(O + "/ext/work", { method: "POST" }), { id: "m1" }, { results: [{ id: job.id, ok: true, posted: true }] });
+  d = await it({ n: 1, do: "status" }); ok("after the extension posts, the item is posted", d.status === "posted" && d.done, JSON.stringify(d));
+}

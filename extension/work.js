@@ -7,7 +7,8 @@
 //
 // Limits, enforced here whatever the server asks:
 // - Only on sites you switched on in Chime In (and that Chrome gave permission for). Never anywhere else.
-// - Writing (anything but reading) only on Skool, and only for a reply you approved in Chime In.
+// - Writing (anything but reading) only on Skool, and only for a reply you approved in Chime In: it types the
+//   reply into Skool's own comment box and clicks COMMENT, and never posts the same reply twice.
 // - One job at a time, 2 to 5 seconds apart, at most 25 jobs a round. Any "too many requests" or server error
 //   from a site stops all work on that site for 30 minutes.
 // - Pages it opens are opened in the background (Facebook: a small window in the corner, because Facebook only
@@ -93,6 +94,54 @@ async function readPage(opts) {
   };
 }
 
+// Runs inside a Skool post page (self-contained): types the approved reply into Skool's own comment box and
+// clicks COMMENT, the same as doing it by hand. Never posts twice: if the reply is already on the page it stops.
+async function postSkoolComment(o) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const norm = (x) => String(x || "").replace(/\s+/g, " ").trim().toLowerCase();
+  const text = String(o.text || "").trim();
+  if (!text) return { posted: false, error: "empty reply" };
+  const snip = norm(text).slice(0, 80);
+  const editors = () => Array.from(document.querySelectorAll(".ProseMirror.skool-editor"));
+  let ed = null;
+  for (let i = 0; i < 40 && !ed; i++) {
+    const all = editors();
+    ed = all.find((e) => /your comment/i.test(e.innerHTML)) || all[all.length - 1] || null;
+    if (!ed) await sleep(500);
+  }
+  if (!ed) return { posted: false, error: /log ?in|sign ?in/i.test(document.body.innerText.slice(0, 3000)) ? "not signed in to Skool in this browser" : "couldn't find the comment box (post deleted or not a member?)" };
+  if (norm(document.body.innerText).includes(snip)) return { posted: true, already: true };
+  ed.scrollIntoView({ block: "center" });
+  ed.focus(); ed.click();
+  await sleep(500);
+  const paras = text.split(/\n+/);
+  paras.forEach((p, i) => { if (i) document.execCommand("insertParagraph"); document.execCommand("insertText", false, p); });
+  await sleep(700);
+  if (norm(ed.innerText) !== norm(paras.join(" "))) {
+    document.execCommand("selectAll"); document.execCommand("delete");
+    return { posted: false, error: "the text in the box didn't match the approved reply, so nothing was posted" };
+  }
+  const btn = Array.from(document.querySelectorAll("button")).find((b) => b.innerText.trim().toUpperCase() === "COMMENT" && !b.disabled);
+  if (!btn) return { posted: false, error: "no COMMENT button" };
+  btn.click();
+  for (let i = 0; i < 30; i++) {
+    await sleep(500);
+    const box = norm(ed.innerText);
+    const page = norm(document.body.innerText);
+    if (!box && page.includes(snip)) return { posted: true };
+  }
+  return { posted: false, error: "clicked COMMENT but couldn't see the reply appear; check the post before trying again" };
+}
+
+async function doSkoolComment(job, ch) {
+  if (ch.id !== "skool") return { ok: false, error: "posting is only allowed on Skool" };
+  if (!job.approved_item) return { ok: false, error: "posting needs an approved item" };
+  // A small visible window: Skool's editor needs a focused page to accept typing.
+  const res = await harvestInTab(job.url, postSkoolComment, 60000, true, "ISOLATED", [{ text: job.text }]);
+  const r = res && typeof res === "object" && !Array.isArray(res) ? res : { posted: false, error: "no answer from the page" };
+  return { ok: !!r.posted, posted: !!r.posted, already: !!r.already, error: r.error || undefined, status: 200, url: job.url, channel: ch.id };
+}
+
 async function doPage(job, ch) {
   // Facebook (and LinkedIn's feed) only load posts in a visible window; the server can ask for one per job.
   const visible = ch.id === "facebook" || !!job.visible;
@@ -116,7 +165,7 @@ export async function workRound(call, channels) {
       if (!ok.ok) { out.ok = false; out.error = ok.why; }
       else if ((backoff[ok.ch.id] || 0) > Date.now()) { out.ok = false; out.error = "paused after a warning from " + ok.ch.label; }
       else {
-        Object.assign(out, job.kind === "page" ? await doPage(job, ok.ch) : await doFetch(job, ok.ch));
+        Object.assign(out, job.kind === "page" ? await doPage(job, ok.ch) : job.kind === "skool_comment" ? await doSkoolComment(job, ok.ch) : await doFetch(job, ok.ch));
         if (out.status === 429 || out.status >= 500) { backoff[ok.ch.id] = Date.now() + 30 * 60 * 1000; await set({ backoff }); }
       }
     } catch (e) { out.ok = false; out.error = String((e && e.message) || e).slice(0, 200); }

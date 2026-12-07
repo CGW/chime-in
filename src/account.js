@@ -8,6 +8,7 @@ import { getSettings, cleanSettings, extStatus, linkFor, PLAN_ITEMS, maxItemsFor
 import { communityKey } from "./v4.js";
 import { makeInstallLink } from "./ext.js";
 import { call as askClaude, judge, WARN_AT } from "./compare.js";
+import { queueJobs, skoolPostUrl } from "./work.js";
 
 const s = (v) => (v === undefined || v === null ? "" : String(v));
 const esc = (x) => s(x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -245,11 +246,24 @@ async function itemAction(env, m, b) {
   const db = env.DB;
   const row = await db.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='Drafts'").bind(m.id).first();
   const text = s(row && row.content);
-  const it = parseDrafts(text).find((x) => x.n === parseInt(b.n, 10));
+  let it = parseDrafts(text).find((x) => x.n === parseInt(b.n, 10));
+  // Posted items leave the list, but the page still asks how its post went.
+  if (!it && b.do === "status") {
+    for (const line of text.split("\n").reverse()) { if (!line.startsWith("ITEM ")) continue; try { const o = JSON.parse(line.slice(5)); if (+o.n === parseInt(b.n, 10)) { it = { n: +o.n, json: true, raw: line, o, status: s(o.status) }; break; } } catch (e) {} }
+  }
   if (!it) return { error: "not_found", message: "That item isn't in today's list any more. Reload the page." };
   let raw = it.raw;
   const draft = typeof b.draft === "string" ? b.draft.trim().slice(0, 3000) : "";
+  // The page asks how a post is going: read the extension's job.
+  if (b.do === "status") {
+    const st = s(it.o && it.o.status) || it.status;
+    if (/^posted/i.test(st)) return { ok: true, status: "posted", done: true, message: "Posted on Skool" + (it.o.post_note ? " (" + it.o.post_note + ")" : "") + "." };
+    if (/^failed/i.test(st)) return { ok: true, status: "failed", done: true, message: "Not posted: " + (it.o.post_note || "something went wrong") + ". Your next daily run tries again, or post it yourself." };
+    const job = it.o && it.o.post_job ? await db.prepare("SELECT status FROM ext_jobs WHERE id=? AND member_id=?").bind(it.o.post_job, m.id).first() : null;
+    return { ok: true, status: st.split(/\s/)[0], done: !job, message: job && job.status === "sent" ? "Posting on Skool…" : job ? "Waiting for the Chime In extension in Chrome…" : "" };
+  }
   if (it.json) {
+    if (text.lastIndexOf(it.raw) < 0) return { error: "changed", message: "Your list changed meanwhile. Reload the page." };
     const o = { ...it.o };
     if (draft && draft !== it.draft) { o.draft = draft; o.edited = true; }
     if (b.do === "approve" && !b.force && !b.edited && env.ANTHROPIC_API_KEY && (draft || it.draft)) {
@@ -257,11 +271,22 @@ async function itemAction(env, m, b) {
     }
     const to2 = b.do === "approve" ? "approved" : b.do === "skip" ? "skipped" : null;
     if (to2) o.status = to2;
+    // Approve = post now: a reply on a Skool post goes straight to the extension (likes and new posts
+    // still go out with the daily run).
+    const url = skoolPostUrl(o.link);
+    const reply = o.draft || "";
+    const isLike = /like/i.test(s(o.kind)) && !reply;
+    const isNewPost = /promo|new post|own post|intro/i.test(s(o.kind)) && !/comment|reply/i.test(s(o.kind));
+    let posting = false;
+    if (to2 === "approved" && /^skool/i.test(s(o.platform)) && url && reply && !isLike && !isNewPost) {
+      const [id] = await queueJobs(env, m.id, [{ kind: "skool_comment", url, text: reply, approved_item: String(o.n) }], "post:" + o.n);
+      if (id) { o.post_job = id; posting = true; }
+    }
     raw = "ITEM " + JSON.stringify(o);
     const j = text.lastIndexOf(it.raw);
     if (j < 0) return { error: "changed", message: "Your list changed meanwhile. Reload the page." };
     await db.prepare("UPDATE member_notes SET content=?, updated=? WHERE member_id=? AND file='Drafts'").bind(text.slice(0, j) + raw + text.slice(j + it.raw.length), new Date().toISOString(), m.id).run();
-    return { ok: true, status: o.status, message: to2 === "approved" ? "Approved. It goes out with your next run." : to2 === "skipped" ? "Skipped." : "Saved." };
+    return { ok: true, status: o.status, posting, message: posting ? "Approved. Posting on Skool now…" : to2 === "approved" ? "Approved. It goes out with your next run (Chime In posts straight away on Skool only)." : to2 === "skipped" ? "Skipped." : "Saved." };
   }
   if (draft && draft !== it.draft) {
     raw = it.draft && raw.includes(it.draft) ? raw.replace(it.draft, draft.replace(/"/g, "'")) : raw + ` | DRAFT: "${draft.replace(/"/g, "'")}" | edited in the app`;
@@ -306,7 +331,7 @@ ${note("Drafts", 9000)}`;
 }
 
 // ---------- Today's List (parsed from the Drafts note) ----------
-const ACTIVE = /^(waiting|approved|needs you|write-it-yourself|write it yourself|like only|held)/i;
+const ACTIVE = /^(waiting|approved|failed|needs you|write-it-yourself|write it yourself|like only|held)/i;
 export function parseDrafts(text) {
   const items = [];
   let cur = null;
@@ -366,7 +391,7 @@ ${it.context ? `<p class="ctx"><b>Context:</b> ${esc(it.context)}</p>` : ""}
 ${/like/i.test(it.kind + " " + it.where + " " + it.title) && !/likes? only/i.test(it.status) && !it.draft ? (it.original ? "" : `<p class="ctx">${esc(it.title || it.where)}</p>`) : `<div class="lbl">Draft</div><textarea class="draft" aria-label="Draft ${it.n}" placeholder="No draft yet: write yours here">${esc(it.draft)}</textarea>`}
 <div class="ifoot">${it.risk ? `<span class="risk ${lvl(it.risk)}">${esc(it.risk)}</span>` : "<span></span>"}<div class="acts"><button type="button" class="btn3 rm" data-do="skip">Skip</button><button type="button" class="btn3 addc" data-do="approve">Approve</button></div></div>
 <p class="meta" data-f="msg" role="status"></p></div>`).join("");
-  return `<section class="lead"><div class="eye">Today ${esc(today)}</div><h1>Today's List</h1><p class="big">${items.length ? items.length + " items for you to look at. Approve, edit or skip each one. What you approve is posted at the start of your next daily run, or sooner if you say <b>run it now</b> in your Chime In chat in Claude." : "Nothing waiting right now. Your next list arrives after your next daily run."}</p></section>
+  return `<section class="lead"><div class="eye">Today ${esc(today)}</div><h1>Today's List</h1><p class="big">${items.length ? items.length + " items for you to look at. Approve, edit or skip each one. Approve a Skool reply and Chime In posts it right away from your browser. Everything else you approve goes out with your next daily run." : "Nothing waiting right now. Your next list arrives after your next daily run."}</p></section>
 <div class="lcols"><div class="lmain">${cards}</div>
 <aside class="chat" id="chat"><div class="chead"><h2>Ask Chime In</h2><button type="button" class="cclose" id="chat-close" aria-label="Close chat">×</button></div><p class="m">Ask about today's list, your settings or your notes. For example: "why is item 3 on the list?", "make item 5 warmer", "which groups did you read today?"</p><div class="log" id="chat-log"></div><div class="add"><input type="text" id="chat-q" placeholder="Type a question…" aria-label="Ask Chime In"><button type="button" class="btn2" id="chat-go">Send</button></div></aside></div>
 <button type="button" class="chatfab" id="chatfab" aria-controls="chat">💬 Ask Chime In</button>`;
@@ -455,7 +480,7 @@ main{flex:1;max-width:1040px;margin:0 auto;padding:28px 32px}
 .item .draft:focus{outline:2px solid #F4C9AE;border-color:#B54A22}
 .ifoot{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}.ifoot .acts{display:flex;gap:6px}.ifoot .btn3{padding:8px 14px;font-size:13.5px}
 .risk{font-size:13px;font-weight:600;padding:4px 10px;border-radius:999px;max-width:60%}.risk.low{background:#ECFDF3;color:#166534}.risk.medium{background:#FEF9C3;color:#854D0E}.risk.high{background:#FEE2E2;color:#991B1B}
-.item.approved{border-color:#86efac;background:#FBFFFC}.item.approved .ihead .st{color:#166534;background:#ECFDF3;border-color:#BBF7D0}.item.skipped{opacity:.5}
+.item.approved{border-color:#86efac;background:#FBFFFC}.item.posted{border-color:#16a34a;background:#F0FDF4}.item.approved .ihead .st{color:#166534;background:#ECFDF3;border-color:#BBF7D0}.item.skipped{opacity:.5}
 .usage{margin:6px 0 14px;padding:16px 18px;border:1px solid #F0EBE3;border-radius:12px}.usage>b{display:block;margin-bottom:10px}.seg{display:inline-flex;border:1px solid #DDD5C9;border-radius:999px;overflow:hidden;margin:0 0 10px}.usage .m{margin:0}.seg label{margin:0;flex-direction:row}.seg input{position:absolute;opacity:0}.seg span{padding:8px 18px;cursor:pointer;font-weight:600}.seg input:checked+span{background:#B54A22;color:#fff}
 .lcols{display:flex;gap:20px;align-items:flex-start}.lmain{flex:1;min-width:0}
 .chat{flex:0 0 340px;background:#fff;border:1px solid #E9E3DA;border-radius:14px;padding:14px 16px;position:sticky;top:20px;display:flex;flex-direction:column;max-height:calc(100vh - 40px)}.chat .log{flex:1;min-height:120px;overflow:auto;font-size:14px}
@@ -528,7 +553,11 @@ go((location.hash||'#list').slice(1));})();
 function send(what,force){out.textContent='…';var body={n:+card.dataset.n,do:what,edited:!!(ta&&ta.value!==first),force:!!force};if(ta)body.draft=ta.value;
 fetch('/account/item',{method:'POST',headers:H(),body:JSON.stringify(body)}).then(function(r){return r.json()}).then(function(d){
 if(d.warn){out.innerHTML='';var t=document.createElement('span');t.textContent=d.message+' ';var b=document.createElement('button');b.className='btn3 addc';b.textContent='Post anyway';b.onclick=function(){send('approve',true)};out.appendChild(t);out.appendChild(b);return;}
-out.textContent=d.message||d.error||'';if(d.ok){orig=ta?ta.value:orig;card.classList.toggle('approved',d.status==='approved');card.classList.toggle('skipped',d.status==='skipped');var st=card.querySelector('.st');if(st)st.textContent=d.status;}}).catch(function(){out.textContent='Not saved. Check your connection.';});}
+out.textContent=d.message||d.error||'';if(d.ok){orig=ta?ta.value:orig;card.classList.toggle('approved',d.status==='approved');card.classList.toggle('skipped',d.status==='skipped');var st=card.querySelector('.st');if(st)st.textContent=d.status;if(d.posting)follow();}}).catch(function(){out.textContent='Not saved. Check your connection.';});}
+// Approved Skool replies: wake the extension now, then show how the post is going.
+function follow(){if(document.documentElement.getAttribute('data-chimein-ext')!=='1')out.textContent='Approved. The Chime In extension isn\'t in this browser, so it posts from the browser where it is, within a minute or two.';
+try{window.dispatchEvent(new Event('chimein-work'));}catch(e){}var k=0;(function tick(){fetch('/account/item',{method:'POST',headers:H(),body:JSON.stringify({n:+card.dataset.n,do:'status'})}).then(function(r){return r.json()}).then(function(d){if(d.message)out.textContent=d.message;var st=card.querySelector('.st');if(st&&d.status)st.textContent=d.status;if(d.status==='posted'){card.classList.add('posted');if(ta)ta.readOnly=true;card.querySelectorAll('[data-do]').forEach(function(b){b.disabled=true});}
+if(!d.done&&++k<60)setTimeout(tick,4000);}).catch(function(){if(++k<60)setTimeout(tick,4000);});})();}
 card.querySelectorAll('[data-do]').forEach(function(b){b.addEventListener('click',function(){send(b.dataset.do)})});
 // Edits save by themselves a moment after typing stops (and when leaving the box).
 if(ta){ta.addEventListener('input',function(){out.textContent='Editing…';clearTimeout(tm);tm=setTimeout(function(){if(ta.value!==orig)send('save');},1200);});ta.addEventListener('blur',function(){clearTimeout(tm);if(ta.value!==orig)send('save');});}});
