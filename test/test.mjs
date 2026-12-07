@@ -148,6 +148,37 @@ ok("old plan default (30 on Max 5x) moves up to 80", plan.max_items === 80, Stri
   await DB.prepare("UPDATE member_settings SET json=? WHERE member_id=?").bind(JSON.stringify(cur), m.id).run();
 }
 
+// 7c. S738: the job queue. next hands out one job at a time until finished.
+{
+  await DB.prepare("DELETE FROM sweep_plans WHERE member_id=?").bind(m.id).run();
+  let r = await callBeta(env, origin, m, "chimein_today", { action: "next" });
+  ok("next with no plan builds today's jobs and hands out job 1", r.job === 1 && r.of > 10 && r.kind === "prep" && /recheck/.test(r.do), JSON.stringify({ job: r.job, of: r.of, kind: r.kind }));
+  const total = r.of; const kinds = new Set(); const texts = [];
+  let again = await callBeta(env, origin, m, "chimein_today", { action: "next" });
+  ok("next without a job number repeats the current job", again.job === 1);
+  let bad = await callBeta(env, origin, m, "chimein_today", { action: "next", job: 1, result: "failed", reason: "the run got too long" });
+  ok("'too long' is refused and the same job comes back", bad.job === 1 && /not a reason/.test(bad.not_accepted || ""), JSON.stringify(bad.not_accepted));
+  let guard = 0, failedOne = false;
+  while (!r.finished && guard++ < 200) {
+    kinds.add(r.kind); texts.push(r.do);
+    ok("job " + r.job + " (" + r.kind + ") has instructions and a counter", r.do.length > 200 && /more job\(s\) after this one/.test(r.then) && !/undefined/.test(r.do), r.title);
+    const fail = !failedOne && r.kind === "dms";
+    if (fail) failedOne = true;
+    r = await callBeta(env, origin, m, "chimein_today", fail ? { action: "next", job: r.job, result: "failed", reason: "Skool chat page didn't load after a reload", items: 0 } : { action: "next", job: r.job, result: "done", items: 1 });
+  }
+  ok("all jobs handed out, then finished", r.finished === true && guard === total, guard + " of " + total);
+  ok("job order: prep, home, replies, DMs, feeds, groups, promos", ["prep", "home", "replies", "dms", "feed", "groups", "promo"].every((k) => kinds.has(k)));
+  ok("finish gives the list instructions and names the failed job", /never shortened to a title/.test(r.instruction) && /NOT covered/.test(r.instruction) && r.not_covered.length === 1, (r.not_covered || []).join());
+  ok("items are counted", r.items_saved === total - 1, String(r.items_saved));
+  const all = texts.join("\n");
+  ok("job texts carry the method (engagement sweep, likes, duplication, A2, feeds, promos)", /engagement sweep/.test(all) && /Likes: N likes across M posts/.test(all) && /supportive interjection/.test(all) && /notifications/.test(all) && /Following feed/.test(all) && /SOT §3/.test(all));
+  const st0 = await callBeta(env, origin, m, "chimein_start", {});
+  ok("daily start is the short job loop, not the whole sweep", /ONE JOB AT A TIME/.test(st0.now) && !/### 3. Sweep, in this order/.test(st0.now), st0.now.length + " chars");
+  const after = await callBeta(env, origin, m, "chimein_today", { action: "next" });
+  ok("next after finishing keeps saying finished", after.finished === true);
+  await DB.prepare("DELETE FROM sweep_plans WHERE member_id=?").bind(m.id).run();
+}
+
 // 8. Newly joined groups.
 await ins("skool", "brand-new-group", "Brand New Group", "https://www.skool.com/brand-new-group");
 let p3 = await callBeta(env, origin, m, "chimein_today", { action: "plan" });
@@ -182,7 +213,7 @@ let c2 = await callBeta(env, origin, m, "chimein_check_draft", { text: promoText
 ok("promo in Backstage is BLOCKED while it has no rules on file", c2.rules && c2.rules.verdict === "blocked" && c2.do_not_post === true, JSON.stringify(c2.rules && c2.rules.problems));
 
 // 11. What the daily run is handed.
-const st = await callBeta(env, origin, m, "chimein_start", {});
+const st = await callBeta(env, origin, m, "chimein_step", { part: "daily" });
 const text = JSON.stringify(st);
 for (const [label, re] of JSON.parse(process.env.MARKERS || '[["engagement sweep","engagement sweep"],["likes as one item","Likes: N likes across M posts"],["duplication check","supportive interjection"],["promo rules","promo_today"],["full item template","never shortened to a title"],["funnel line","why a group produced nothing"],["no time-based skips","There is no time limit"],["wrong account","wrong_account"],["new groups heading","New: You joined these since last sweep"],["account check before posting","never post as another account"]]')) ok("daily instructions include: " + label, new RegExp(re).test(text));
 console.log(process.exitCode ? "\nSOME TESTS FAILED" : "\nALL TESTS PASSED");

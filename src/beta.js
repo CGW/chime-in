@@ -11,6 +11,7 @@
 import BETA_PLAYBOOK from "./playbook-ext.md";
 import { versionInfo, aboutText, communityKey, checkDraft, rulesFor } from "./v4.js";
 import { makeInstallLink } from "./ext.js";
+import { buildJobs, jobInstructions, finishInstructions, JOB_LOOP } from "./jobs.js";
 
 export const BETA_MIGRATIONS = [
   `CREATE TABLE IF NOT EXISTS member_settings (member_id TEXT PRIMARY KEY, json TEXT NOT NULL DEFAULT '{}', updated TEXT)`,
@@ -154,8 +155,8 @@ export const BETA_TOOLS = [
   },
   {
     name: "chimein_today",
-    description: "Today's Chime In plan, worked out by Chime In: action 'plan' returns the date in their time zone, home communities, DM channels, the watched groups to check today (rotation already done) with their known rules, caps, max replies, drafting mode and channels to skip. action 'done' with checked: [{platform, id}] (groups you actually read), dms: [channels you covered], feeds: [channels whose feed you scanned, e.g. instagram, linkedin], home: [platform or platform:id covered], skipped: [{platform, id, reason}] records them so the rotation moves on, and replies with what is still missing from today's plan.",
-    inputSchema: { type: "object", required: ["action"], properties: { action: { type: "string", enum: ["plan", "done"] }, checked: { type: "array", items: { type: "object", properties: { platform: { type: "string" }, id: { type: "string" } } } }, dms: { type: "array", items: { type: "string" } }, feeds: { type: "array", items: { type: "string" } }, home: { type: "array", items: { type: "string" } }, skipped: { type: "array", items: { type: "object", properties: { platform: { type: "string" }, id: { type: "string" }, reason: { type: "string" } } } } } },
+    description: "Today's Chime In plan, worked out by Chime In: Daily runs use action 'next': call it with no job to get the first job, then after each job with job (its number), result ('done' or 'failed'), reason (for failed) and items (how many you saved); it answers with the next job, how many are left, and finally finished: true with the instructions for the one list. action 'plan' returns the date in their time zone, home communities, DM channels, the watched groups to check today (rotation already done) with their known rules, caps, max replies, drafting mode and channels to skip. action 'done' with checked: [{platform, id}] (groups you actually read), dms: [channels you covered], feeds: [channels whose feed you scanned, e.g. instagram, linkedin], home: [platform or platform:id covered], skipped: [{platform, id, reason}] records them so the rotation moves on, and replies with what is still missing from today's plan.",
+    inputSchema: { type: "object", required: ["action"], properties: { action: { type: "string", enum: ["next", "plan", "done"] }, job: { type: "integer" }, result: { type: "string", enum: ["done", "failed"] }, reason: { type: "string" }, items: { type: "integer" }, checked: { type: "array", items: { type: "object", properties: { platform: { type: "string" }, id: { type: "string" } } } }, dms: { type: "array", items: { type: "string" } }, feeds: { type: "array", items: { type: "string" } }, home: { type: "array", items: { type: "string" } }, skipped: { type: "array", items: { type: "object", properties: { platform: { type: "string" }, id: { type: "string" }, reason: { type: "string" } } } } } },
   },
   {
     name: "chimein_notes",
@@ -293,7 +294,7 @@ export async function callBeta(env, origin, m, name, a) {
         // Setup just started this run as a check: no sweep, just "can the daily run reach Chrome", then report.
         return { beta: true, version: vi.version + " beta", mode: "check", how: "This is a check run. Follow `now` only, then stop.", now: CHECK_RUN };
       }
-      if (st === "complete") { mode = "daily"; now = b.daily + "\n\n" + b.writing; }
+      if (st === "complete") { mode = "daily"; now = JOB_LOOP + "\n\n" + b.writing; }
       else {
         const done = st.match(/step\s+(\d+)\s+done/i);
         const n = done ? Number(done[1]) + 1 : 0;
@@ -550,6 +551,7 @@ const saveSettings = (db, memberId, obj) => db.prepare("INSERT INTO member_setti
 
 async function todayPlan(env, m, a) {
   const db = env.DB;
+  if (a.action === "next") return await nextJob(env, m, a);
   if (a.action === "done") {
     const t = now();
     // Compare with the plan Chime In handed out, so nothing is silently dropped.
@@ -757,13 +759,12 @@ async function todayPlan(env, m, a) {
   // Instagram and LinkedIn conversations mostly happen in the feed, not in groups: scan it every run.
   // Substack's conversations are in Notes (its feed); YouTube's are under recent videos, covered by home and watched channels.
   const feedsList = ["instagram", "linkedin", "substack"].filter((p) => active.includes(p));
-  try {
-    await db.prepare("INSERT INTO sweep_plans (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(m.id, JSON.stringify({ date: today, done_calls: 0, new_groups: new_groups.map((g) => ({ platform: g.platform, id: g.id })), groups: check_today.map((g) => ({ platform: g.platform, id: g.id, name: g.name })), dms: dmsList, feeds: feedsList, home: home.map((h) => ({ platform: h.platform, id: h.id, name: h.name })) }), now()).run();
-  } catch (e) { /* plan memory is best effort */ }
 
   const otherPool = otherAll.length;
   const findAll = active.filter((p) => !((st.watch || {})[p] || []).length);
-  return {
+  const runDays = Array.isArray(st.run_days) && st.run_days.length ? st.run_days : DAYS;
+  const discoveryToday = st.discovery === "daily" || (st.discovery === "weekly" && String(runDays[0]).slice(0, 3).toLowerCase() === String(day).slice(0, 3).toLowerCase());
+  const res = {
     ready: true,
     date: today, day, timezone: tz,
     checklist: "Required today: " + [].concat(home.map((h) => "home " + h.platform + " " + (h.name || h.id)), dmsList.map((p) => "DMs on " + p), feedsList.map((p) => "feed on " + p), check_today.map((g) => "group " + g.platform + " " + (g.name || g.id))).join("; ") + ". When done call chimein_today done with checked (groups), dms (channels), feeds (channels), home (platforms or platform:id) and skipped; it tells you what is still missing." + (wrong_account.length ? " First: " + wrong_account.map((w) => `${w.platform} is signed in as ${w.signed_in_as}, not ${w.expected}`).join("; ") + " (see wrong_account)." : ""),
@@ -790,5 +791,88 @@ async function todayPlan(env, m, a) {
     discovery: st.discovery || "off",
     promotion: st.promotion || "",
     push: !!st.push,
+    discovery_today: discoveryToday,
   };
+  const jobs = buildJobs(res);
+  res.jobs_total = jobs.length;
+  res.instruction = "Daily runs: don't work from this plan directly. Call chimein_today action next to get the jobs one at a time.";
+  try {
+    await db.prepare("INSERT INTO sweep_plans (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(m.id, JSON.stringify({ date: today, done_calls: 0, new_groups: new_groups.map((g) => ({ platform: g.platform, id: g.id })), groups: check_today.map((g) => ({ platform: g.platform, id: g.id, name: g.name })), dms: dmsList, feeds: feedsList, jobs, ctx: { wrong_account, skip, threads_per_group: res.threads_per_group }, home: home.map((h) => ({ platform: h.platform, id: h.id, name: h.name })) }), now()).run();
+  } catch (e) { /* plan memory is best effort */ }
+  return res;
+}
+
+// ---------- the daily run as a job queue (S738) ----------
+const JOB_WORDS = { done: "done", failed: "failed" };
+async function loadPlan(db, memberId) {
+  const row = await db.prepare("SELECT json FROM sweep_plans WHERE member_id=?").bind(memberId).first();
+  let plan = null; try { plan = row ? JSON.parse(row.json || "{}") : null; } catch (e) { plan = null; }
+  return plan;
+}
+async function nextJob(env, m, a) {
+  const db = env.DB;
+  const { settings: st } = await getSettings(env, m.id);
+  const tz = st.timezone || "Europe/Rome";
+  let today; try { today = new Date().toLocaleDateString("en-CA", { timeZone: tz }); } catch { today = new Date().toISOString().slice(0, 10); }
+  let plan = await loadPlan(db, m.id);
+  let fresh = false;
+  if (!plan || plan.date !== today || !Array.isArray(plan.jobs) || !plan.jobs.length) {
+    const made = await todayPlan(env, m, { action: "plan" });
+    if (!made || made.ready === false) return made;
+    plan = await loadPlan(db, m.id); fresh = true;
+    if (!plan || !Array.isArray(plan.jobs)) return { error: "Couldn't build today's jobs. Try again in a minute." };
+  }
+  const jobs = plan.jobs;
+  const out = {};
+  const n = parseInt(a.job, 10);
+  if (n && !fresh) {
+    const j = jobs.find((x) => x.n === n);
+    if (!j) out.note = "There is no job " + n + " today.";
+    else if (a.result === "failed" && weakReason(a.reason)) {
+      out.not_accepted = `Job ${n}: "${String(a.reason || "no reason").slice(0, 80)}" is not a reason. There is no time limit. Do job ${n} now.`;
+    } else if (JOB_WORDS[a.result] || !a.result) {
+      j.status = a.result === "failed" ? "failed" : "done";
+      if (a.reason) j.reason = String(a.reason).slice(0, 200);
+      j.items = Math.max(0, parseInt(a.items, 10) || 0);
+      j.at = now();
+      // Keep the old coverage record and the rotation in step with the jobs.
+      const acc = plan.acc && typeof plan.acc === "object" ? plan.acc : {};
+      const push = (k, v) => { acc[k] = (Array.isArray(acc[k]) ? acc[k] : []).concat(v); };
+      if (j.status === "done") {
+        if (j.kind === "groups" || j.kind === "promo") {
+          const ts = (j.targets || [j.target]).filter(Boolean);
+          push("checked", ts.map((g) => ({ platform: g.platform, id: g.id })));
+          if (ts.length) await db.batch(ts.map((g) => db.prepare("INSERT INTO member_sweeps (member_id,platform,group_id,last_swept) VALUES (?,?,?,?) ON CONFLICT(member_id,platform,group_id) DO UPDATE SET last_swept=excluded.last_swept").bind(m.id, g.platform, g.id, j.at)));
+        }
+        if (j.kind === "dms") push("dms", [j.platform]);
+        if (j.kind === "feed") push("feeds", [j.platform]);
+        if (j.kind === "home") push("home", [j.platform + ":" + j.id]);
+      } else {
+        push("skipped", (j.targets || [j.target || { platform: j.platform || "", id: j.kind === "dms" ? "dms" : j.kind === "feed" ? "feed" : j.id || "" }]).filter(Boolean).map((g) => ({ platform: g.platform, id: g.id, reason: j.reason || "failed" })));
+      }
+      plan.acc = acc;
+      if (j.kind === "new_groups") {
+        try {
+          const kg = { ...(st.known_groups || {}) };
+          for (const g of plan.new_groups || []) kg[g.platform] = Array.from(new Set((kg[g.platform] || []).concat([g.id])));
+          await saveSettings(db, m.id, { ...st, known_groups: kg });
+        } catch (e) { /* best effort */ }
+      }
+    }
+  }
+  const left = jobs.filter((x) => x.status === "pending");
+  plan.job_calls = (Number(plan.job_calls) || 0) + 1;
+  await db.prepare("UPDATE sweep_plans SET json=?, updated=? WHERE member_id=?").bind(JSON.stringify(plan), now(), m.id).run();
+  const daily = pb().daily;
+  const ctx = { ...(plan.ctx || {}) };
+  if (!left.length) {
+    const failed = jobs.filter((x) => x.status === "failed");
+    return { ...out, finished: true, jobs_total: jobs.length, jobs_done: jobs.length - failed.length, items_saved: jobs.reduce((s2, x) => s2 + (x.items || 0), 0),
+      not_covered: failed.map((x) => `${x.title}: ${x.reason || "failed"}`),
+      instruction: finishInstructions(daily, ctx) + (failed.length ? "\n\nThe list's second line must name each of these as NOT covered, with its reason: " + failed.map((x) => `${x.title} (${x.reason || "failed"})`).join("; ") + "." : "") };
+  }
+  const j = left[0];
+  return { ...out, job: j.n, of: jobs.length, left: left.length, after_this: left.length - 1, title: j.title, kind: j.kind, platform: j.platform || "",
+    do: jobInstructions(j, daily, ctx),
+    then: `When job ${j.n} is done, call chimein_today action next with job: ${j.n}, result: "done" (or "failed" with a reason) and items: <how many you saved>. ${left.length - 1} more job(s) after this one. Don't stop or summarise until it says finished.` };
 }

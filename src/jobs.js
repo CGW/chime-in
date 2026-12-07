@@ -1,0 +1,117 @@
+// Chime In daily run as a job queue (S738, 7 Dec 2026).
+// Three runs in a row stopped by themselves after a few steps: one long playbook plus a whole plan let Claude
+// decide when it had "done enough". Now the server keeps the list of jobs and hands out one at a time, each with
+// only the instructions it needs and a counter of what's left. The list is only sent once the server says so.
+
+const LABEL = { skool: "Skool", facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn", youtube: "YouTube", substack: "Substack" };
+const lab = (p) => LABEL[p] || p;
+const SKOOL_BATCH = 5;
+
+// Build today's jobs from the plan, in the order of the plan's `order`.
+export function buildJobs(p) {
+  const jobs = [];
+  const add = (j) => jobs.push({ n: jobs.length + 1, status: "pending", ...j });
+  add({ kind: "prep", title: "Get ready: recheck, notes, Chrome, approved items" });
+  for (const h of p.home || []) add({ kind: "home", platform: h.platform, id: h.id, title: `Home: ${lab(h.platform)} ${h.name || h.id}`, target: h });
+  add({ kind: "replies", title: "Replies to you elsewhere (notifications and your recent outside comments)" });
+  for (const d of p.dms || []) if (d !== "youtube") add({ kind: "dms", platform: d, title: `DMs on ${lab(d)}` });
+  for (const f of p.feeds || []) add({ kind: "feed", platform: f, title: `${lab(f)} feed` });
+  const sk = (p.check_today || []).filter((g) => g.platform === "skool");
+  for (let i = 0; i < sk.length; i += SKOOL_BATCH) {
+    const part = sk.slice(i, i + SKOOL_BATCH);
+    add({ kind: "groups", platform: "skool", title: `Skool groups ${i + 1}-${i + part.length} of ${sk.length}: ` + part.map((g) => g.name || g.id).join(", "), targets: part });
+  }
+  for (const g of (p.check_today || []).filter((g) => g.platform !== "skool")) add({ kind: "groups", platform: g.platform, title: `${lab(g.platform)} group: ${g.name || g.id}`, targets: [g] });
+  for (const g of p.promo_today || []) add({ kind: "promo", platform: g.platform, id: g.id, title: `Promo in ${g.name || g.id}`, target: (p.check_today || []).find((x) => x.platform === g.platform && x.id === g.id) || g });
+  if ((p.new_groups || []).length) add({ kind: "new_groups", title: "Newly joined groups", targets: p.new_groups });
+  for (const f of p.find_places || []) add({ kind: "find_places", platform: f, title: `Find places to listen on ${lab(f)}` });
+  if (p.discovery_today) add({ kind: "discovery", title: "Discovery: up to 3 new communities" });
+  return jobs;
+}
+
+// Pull one line (a bold-led paragraph or bullet) out of the daily playbook by how it starts.
+function finder(daily) {
+  const lines = String(daily || "").split("\n");
+  return (start) => { const l = lines.find((x) => x.trim().startsWith(start)); return l ? l.trim() : ""; };
+}
+const sectionOf = (daily, head, nextHead) => {
+  const s = String(daily || ""); const a = s.indexOf(head); if (a < 0) return "";
+  const b = nextHead ? s.indexOf(nextHead, a + head.length) : -1; return s.slice(a, b < 0 ? undefined : b).trim();
+};
+
+const SAVE = "Save each item as soon as it's drafted: run the draft through `chimein_check_draft`, then append it to the Drafts note (`chimein_notes` append, status `waiting`, full ORIGINAL, link and DRAFT, Part 7 format). Nothing posts now.";
+
+export function jobInstructions(job, daily, p) {
+  const L = finder(daily);
+  const t = [];
+  const k = job.kind, pl = job.platform;
+  if (k === "prep") {
+    t.push("Call `chimein_extension` recheck (no groups). Read `chimein_notes` SOT, Drafts and History (don't print them). Don't call `chimein_today` plan: these jobs are today's plan.");
+    t.push(L("Load Claude in Chrome"));
+    t.push("Drafts items with status `approved`: post them now, one at a time (Part 5 posting rules), unless older than 7 days or not allowed today (mark `expired` with the reason).");
+    if ((p.wrong_account || []).length) t.push("Wrong account today: " + p.wrong_account.map((w) => `${lab(w.platform)} is signed in as ${w.signed_in_as}, not ${w.expected}`).join("; ") + ". " + L("**Wrong account (the plan's `wrong_account`).**"));
+    if ((p.skip || []).length) t.push("Signed out today (no jobs for them; say so at the top of the list): " + p.skip.map(lab).join(", ") + ".");
+    t.push("If SOT §4 Voice is empty: " + L("- **Voice (when SOT §4 is empty)").replace(/^- /, ""));
+    t.push("If SOT §3 has no Focus line for this month, remember to put the focus question at the top of today's list (the last step tells you how).");
+  } else if (k === "home") {
+    if (pl === "skool") {
+      t.push(L("**Skool: read it the cheap way"));
+      t.push(L("**Skool home communities are an engagement sweep.**"));
+      for (const s of ["1. **Likes, as ONE item", "2. **A top-level comment**", "3. **A reply to every unanswered comment,**", "4. **Any @mention**"]) t.push(L(s));
+      t.push(L("**How to write home drafts.**"), L("**What they already said to this person"), L("**Duplication check, on every home draft.**"), L("**Home limits.**"));
+      t.push("This job is only " + (job.target && job.target.url ? job.target.url : job.id) + ". Pass nothing about likes to anyone: likes are one item in the list, done only after their yes.");
+    } else {
+      t.push(L("**A. Home spaces**"));
+      if (pl === "youtube" || pl === "substack") t.push(L("**YouTube and Substack (when in `channels`).**"));
+      t.push("This job: their " + lab(pl) + " home " + (job.target && job.target.url ? job.target.url : job.id) + ". Unanswered comments on their posts from the last 7 days, questions to them, @mentions.");
+      t.push(L("**How to write home drafts.**"), L("**What they already said to this person"));
+    }
+  } else if (k === "replies") {
+    t.push(L("**A2. Replies to them elsewhere"), L("**What they already said to this person"));
+  } else if (k === "dms") {
+    t.push(L("**B. DMs**"), "Never start a DM conversation: only reply where they were written to first.", "This job: " + lab(pl) + " DMs only." + (pl === "substack" ? " Substack DMs: https://substack.com/chat." : ""));
+  } else if (k === "feed") {
+    const head = { instagram: "- **Instagram:**", linkedin: "- **LinkedIn:**", substack: "- **Substack:**" }[pl];
+    t.push(L("**C2. Feeds**"), (L(head) || "").replace(/^- /, ""), L("Keep posts from the last 2 days"), L("**Outside groups**"));
+  } else if (k === "groups") {
+    if (pl === "skool") t.push(L("**Skool: read it the cheap way"));
+    t.push(L("**C. Today's groups**").replace(/ When you've finished, call `chimein_today` action done[\s\S]*$/, ""));
+    t.push(L("**Outside groups**"), L("**Skool-owned places**"), L("**What they already said to this person"));
+    t.push("This job's groups, with their rules on file (\"unknown\" = help only, no links or promos; read and log the rules on the page if you'll post there):\n" + (job.targets || []).map((g) => `- ${g.name || g.id} · ${g.url || g.id} · rules: ${typeof g.rules === "string" ? g.rules : JSON.stringify(g.rules)}`).join("\n"));
+    t.push(`At most ${p.threads_per_group || 1} thread(s) per group.`);
+  } else if (k === "promo") {
+    t.push(L("**D. Promotion.**"));
+    const g = job.target || {};
+    t.push(`This job: one promo in ${g.name || job.id} (${g.url || ""}). Rules on file: ${typeof g.rules === "string" ? g.rules : JSON.stringify(g.rules || {})}${g.rule_quote ? ` Quote: "${g.rule_quote}"` : ""}. Check the History note: if they already promoted there today, or a waiting promo for this group exists, write nothing new and report done.`);
+  } else if (k === "new_groups") {
+    t.push(L("**E0. Newly joined groups"), "Groups: " + (job.targets || []).map((g) => `${lab(g.platform)} · ${g.name || g.id} · ${g.url || ""}`).join("; "));
+  } else if (k === "find_places") {
+    t.push(L("**E1. First run"), L("- **Skool and Facebook:**"), L("- **Instagram, LinkedIn, YouTube, Substack:**"), L("- **Save them straight into `watch`**"), L("- In the list, add a short section headed \"Where Chime In listens now\""), "This job: " + lab(pl) + " only.");
+  } else if (k === "discovery") {
+    t.push(L("**E. Discovery**"));
+  }
+  t.push(SAVE);
+  return t.filter(Boolean).join("\n\n");
+}
+
+// After the last job: build and send the one list (draft checks, list format, wait, post, learn).
+export function finishInstructions(daily, p) {
+  return [
+    "All of today's jobs are done. Now send the ONE list. Don't do any more reading.",
+    sectionOf(daily, "### 4. Draft, then health-check", "### 5."),
+    sectionOf(daily, "### 5. Save Drafts and send ONE list", "### 7."),
+    finder(daily)("**Liking on Skool, only after their yes:**"),
+    sectionOf(daily, "### 7. Learn and log", "\n---"),
+    L2(daily),
+  ].filter(Boolean).join("\n\n");
+}
+const L2 = (daily) => finder(daily)("**§3 offers and facts (every run).**") + "\n" + ["- **First run, or §3 thin:**", "- **Focus for the month:**", "- **Every answer is a fact:**"].map((s) => finder(daily)(s)).join("\n");
+
+export const JOB_LOOP = `## TODAY'S RUN: ONE JOB AT A TIME
+Chime In hands out today's work as numbered jobs. This is the whole method:
+1. Call \`chimein_today\` with action **next** (no job number) to get job 1.
+2. Do exactly that job, and only that job. Save each item to the Drafts note as soon as it's drafted.
+3. Call \`chimein_today\` action **next** with \`job\` (its number), \`result\` ("done", or "failed" with a \`reason\`) and \`items\` (how many items you saved). It answers with the next job.
+4. Repeat until it answers \`finished: true\`. Then it gives you the instructions for the ONE list. Send the list only then.
+**Never stop, summarise or send a list while there are jobs left.** There is no time limit and nobody is waiting; every answer tells you how many jobs are left. A job that can't be done (page won't load after a reload and a screenshot, signed out, wrong account you can't switch, a platform warning, rules ban it) is reported as "failed" with that reason, and you go straight on to the next one: one failure never ends the run. "Too long", "no time", "manageable" and "covered earlier" are not reasons, and the server sends those jobs back.
+If you are not sure about a detail, \`chimein_step\` part "daily" has the full method; you rarely need it.`;
