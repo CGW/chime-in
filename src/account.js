@@ -588,13 +588,17 @@ document.addEventListener('click',function(e){var b=e.target.closest&&e.target.c
 [].slice.call(document.querySelectorAll('.item')).forEach(function(card){var ta=card.querySelector('textarea.draft'),first=ta?ta.value:'',orig=first,out=card.querySelector('[data-f=msg]'),tm=null;
 function send(what,force){out.textContent=what==='approve'?'Posting…':what==='skip'?'Skipping…':'Saving…';var body={n:+card.dataset.n,do:what,edited:!!(ta&&ta.value!==first),force:!!force};if(ta)body.draft=ta.value;
 fetch('/account/item',{method:'POST',headers:H(),body:JSON.stringify(body)}).then(function(r){return r.json()}).then(function(d){
-if(d.warn){out.innerHTML='';var t=document.createElement('span');t.textContent=d.message+' ';var b=document.createElement('button');b.className='btn3 addc';b.textContent='Post anyway';b.onclick=function(){send('approve',true)};out.appendChild(t);out.appendChild(b);return;}
+if(d.warn){out.innerHTML='';var t=document.createElement('span');t.textContent=d.message+' ';var b=document.createElement('button');b.className='btn3 addc';b.textContent='Post anyway';b.onclick=function(){approveSoon(true)};out.appendChild(t);out.appendChild(b);return;}
 out.textContent=d.message||d.error||'';if(d.ok){orig=ta?ta.value:orig;card.classList.toggle('approved',d.status==='approved');card.classList.toggle('skipped',d.status==='skipped');var st=card.querySelector('.st');if(st)st.textContent=d.status;if(d.posting)follow();}}).catch(function(){out.textContent='Not saved. Check your connection.';});}
 // Approved Skool replies: wake the extension now, then show how the post is going.
 function follow(){if(document.documentElement.getAttribute('data-chimein-ext')!=='1')out.textContent='Approved. The Chime In extension isn’t in this browser, so it posts from the browser where it is, within a minute or two.';
 try{window.dispatchEvent(new Event('chimein-work'));}catch(e){}var k=0;(function tick(){fetch('/account/item',{method:'POST',headers:H(),body:JSON.stringify({n:+card.dataset.n,do:'status'})}).then(function(r){return r.json()}).then(function(d){if(d.message)out.textContent=d.message;var st=card.querySelector('.st');if(st&&d.status)st.textContent=d.status;if(d.status==='posted'){card.classList.add('posted');if(ta)ta.readOnly=true;card.querySelectorAll('[data-do]').forEach(function(b){b.disabled=true});}
 if(!d.done&&++k<60)setTimeout(tick,4000);}).catch(function(){if(++k<60)setTimeout(tick,4000);});})();}
-card.querySelectorAll('[data-do]').forEach(function(b){b.addEventListener('click',function(){send(b.dataset.do)})});
+// Approve waits 5 seconds with a Cancel button before anything is sent.
+var wait=null;function cancelWait(){clearInterval(wait);wait=null;out.textContent='Cancelled. Nothing was posted.';}
+function approveSoon(force){if(wait)return;var left=5;out.innerHTML='';var t=document.createElement('span'),c=document.createElement('button');c.type='button';c.className='btn3 rm';c.textContent='Cancel';c.onclick=cancelWait;out.appendChild(t);out.appendChild(c);
+t.textContent='Posting in '+left+'… ';wait=setInterval(function(){left--;if(left>0){t.textContent='Posting in '+left+'… ';return;}clearInterval(wait);wait=null;send('approve',force);},1000);}
+card.querySelectorAll('[data-do]').forEach(function(b){b.addEventListener('click',function(){if(b.dataset.do==='approve')approveSoon();else send(b.dataset.do)})});
 // Edits save by themselves a moment after typing stops (and when leaving the box).
 if(ta){ta.addEventListener('input',function(){out.textContent='Editing…';clearTimeout(tm);tm=setTimeout(function(){if(ta.value!==orig)send('save');},1200);});ta.addEventListener('blur',function(){clearTimeout(tm);if(ta.value!==orig)send('save');});}});
 var q=document.getElementById('chat-q'),go=document.getElementById('chat-go'),log=document.getElementById('chat-log'),hist=[];
