@@ -47,6 +47,7 @@ export function sweepJobs(plan, st) {
     if (g.platform === "skool") add({ kind: "fetch", url: "https://www.skool.com/" + g.id, meta: { ...meta, step: "skool_feed" } });
     else if (g.platform === "facebook") add({ kind: "page", url: g.url, scrolls: 4, links: true, wait: 1500, meta: { ...meta, step: "text", what: "a Facebook group feed: posts from the last 48 hours" } });
     else if (g.platform === "instagram") add({ kind: "page", url: g.url || "https://www.instagram.com/" + String(g.id).replace(/^@/, "") + "/", links: true, wait: 2500, meta: { ...meta, step: "ig_profile" } });
+    else if (g.platform === "substack" && !/^https:\/\/([a-z0-9-]+\.)?substack\.com\//i.test(s(g.url))) continue; // own-domain newsletters: not readable by the extension yet
     else add({ kind: "page", url: g.url, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "recent posts from an account they follow: last 48 hours" } });
   }
   const feed = { instagram: "https://www.instagram.com/", linkedin: "https://www.linkedin.com/feed/", substack: "https://substack.com/notes" };
@@ -60,13 +61,24 @@ export function sweepJobs(plan, st) {
 export async function startSweep(env, m, plan, st, kind = "rerun") {
   const db = env.DB;
   const id = rid();
-  const jobs = sweepJobs(plan, st);
+  // Only read channels switched on in the member's Chrome extension (its newest browser); say which are off.
+  const { extStatus } = await import("./beta.js");
+  const ext = await extStatus(env, m).catch(() => ({ connected: false, channels: {} }));
+  const wanted = plan.channels || [];
+  const on = wanted.filter((c) => ext.channels && ext.channels[c] && ext.channels[c].enabled);
+  const off = wanted.filter((c) => !on.includes(c));
+  const jobs = sweepJobs({ ...plan, channels: on }, st);
   const ids = await queueJobs(env, m.id, jobs, "sweep:" + id);
   const stats = { ch: {} };
   for (const c of plan.channels || []) stats.ch[c] = { read: 0, failed: 0, found: 0, kept: 0, dropped: {} };
   await db.prepare("INSERT INTO sweep_runs (id, member_id, started, status, total, stats, kind) VALUES (?,?,?,?,?,?,?)").bind(id, m.id, now(), "running", ids.length, JSON.stringify(stats), kind).run();
   await appendDrafts(env, m.id, `\n## Sweep ${today(st)} (Chime In app ${kind === "daily" ? "daily run" : "re-run"}, run ${id}, started ${now().slice(11, 16)} UTC)`);
-  return { id, jobs: ids.length };
+  const notes = [];
+  if (!ext.connected) notes.push({ status: "info", platform: "", kind: "fyi", original: "Your Chime In extension isn't connected in Chrome, so nothing could be read. Open the Channels page and connect this browser, then start the run again.", draft: "" });
+  else if (off.length) notes.push({ status: "info", platform: "", kind: "fyi", original: `Not read: ${off.map((c) => LABEL[c] || c).join(", ")}. ${off.length === 1 ? "It's" : "They're"} switched off in your Chime In extension in this browser. Go to Channels and click "Switch on and recheck all", then start the run again.`, draft: "" });
+  if (notes.length) await saveItems(env, m.id, st, notes);
+  if (!ids.length) await db.prepare("UPDATE sweep_runs SET status='done', finished=? WHERE id=?").bind(now(), id).run();
+  return { id, jobs: ids.length, off };
 }
 
 // ---------- 2-3. a result came back ----------

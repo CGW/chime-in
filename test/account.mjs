@@ -230,3 +230,14 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   ok("after today's run the button is gone", /Today's run is done/.test(pg2) && !/id="start-now"/.test(pg2));
   await DB.prepare("UPDATE members SET access='owner' WHERE id='m1'").run();
 }
+
+// Notes from today's run show in a box above the cards (never hidden).
+{
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Rome" });
+  await DB.prepare("DELETE FROM member_notes WHERE member_id='m1' AND file='Drafts'").run();
+  await DB.prepare("INSERT INTO member_notes (member_id,file,content,updated) VALUES ('m1','Drafts',?,?)").bind("## Sweep " + today + "\nITEM " + JSON.stringify({ n: 1, status: "info", kind: "fyi", original: "Not read: Skool. It's switched off in your Chime In extension." }), new Date().toISOString()).run();
+  const tok4 = "ws_" + "d".repeat(32);
+  await DB.prepare("INSERT INTO web_sessions (hash,member_id,kind,expires,created) VALUES (?,?,?,?,?)").bind(await sha(tok4), "m1", "setup", Date.now() + 1e9, new Date().toISOString()).run();
+  const pg = await (await worker.fetch(new Request(O + "/account", { headers: { cookie: "ci_setup=" + tok4 } }), env)).text();
+  ok("run notes show (open when there are no cards)", /<details class="runnotes" open><summary>From today's run/.test(pg) && /Not read: Skool/.test(pg));
+}

@@ -26,6 +26,14 @@ globalThis.fetch = async (url, init) => {
   return new Response(JSON.stringify({ content: [{ type: "text", text }], usage: { input_tokens: 100, output_tokens: 20 } }), { status: 200, headers: { "content-type": "application/json" } });
 };
 
+await DB.prepare("INSERT INTO devices (id,member_id,token_hash,browser,version,created,last_seen) VALUES ('d1','m1','h','Chrome','0.6.1',?,?)").bind(new Date().toISOString(), new Date().toISOString()).run();
+await DB.prepare("INSERT INTO device_channels (device_id,channel,enabled,state) VALUES ('d1','skool',1,'ready'),('d1','facebook',1,'ready'),('d1','instagram',0,'off')").run();
+{
+  const r0 = await startSweep(env, { id: "m1" }, { channels: ["instagram"], home: [], check_today: [{ platform: "instagram", id: "x", name: "x" }], feeds: [] }, { timezone: "Europe/Rome" });
+  const d0 = (await DB.prepare("SELECT content FROM member_notes WHERE member_id='m1' AND file='Drafts'").first()).content;
+  ok("a switched-off channel isn't read and the run says so right away", r0.jobs === 0 && /Not read: Instagram\. It's switched off in your Chime In extension/.test(d0), d0.slice(-300));
+  await DB.prepare("DELETE FROM member_notes WHERE member_id='m1' AND file='Drafts'").run();
+}
 const plan = { channels: ["skool", "facebook"], home: [{ platform: "skool", id: "tm", name: "Tech Mastery" }], check_today: [{ platform: "skool", id: "club", name: "Club", rules: { level: "help only" } }, { platform: "facebook", id: "fbg", name: "FB Group", url: "https://www.facebook.com/groups/fbg/" }], feeds: [] };
 const run = await startSweep(env, { id: "m1" }, plan, { timezone: "Europe/Rome" });
 ok("run starts with one job per place", run.jobs === 3, JSON.stringify(run));

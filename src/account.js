@@ -405,7 +405,7 @@ ${note("Drafts", 9000)}`;
 }
 
 // ---------- Today's List (parsed from the Drafts note) ----------
-const ACTIVE = /^(waiting|approved|failed|needs you|write-it-yourself|write it yourself|like only|held)/i;
+const ACTIVE = /^(info|waiting|approved|failed|needs you|write-it-yourself|write it yourself|like only|held)/i;
 export function parseDrafts(text) {
   return parseAll(text).filter((x) => ACTIVE.test(x.status));
 }
@@ -491,7 +491,10 @@ function listPage(drafts, tz, keys = new Set(), rr = { today: false, left: RERUN
   // Today's items first; items not addressed from the last 48 hours follow as "Past content", then drop off.
   let dayNow; try { dayNow = new Date().toLocaleDateString("en-CA", { timeZone: tz || "Europe/Rome" }); } catch { dayNow = new Date().toISOString().slice(0, 10); }
   const ageOf = (it) => { if (!it.day) return 0; const d = Math.round((Date.parse(dayNow) - Date.parse(it.day)) / 864e5); const f = it.o && Date.parse(it.o.found); return /T/.test(s(it.o && it.o.found)) && f && Date.now() - f > 48 * 36e5 ? 9 : d; };
-  const all = parseDrafts(drafts).map((it) => ({ ...it, age: ageOf(it) })).filter((it) => it.age <= 2);
+  const every = parseDrafts(drafts).map((it) => ({ ...it, age: ageOf(it) }));
+  // Notes from today's run (what was read, why nothing was found, what's switched off): a small box, not cards.
+  const notes = every.filter((it) => /^info/i.test(it.status) && it.age <= 0);
+  const all = every.filter((it) => !/^info/i.test(it.status) && it.age <= 2);
   const items = all.filter((it) => it.age <= 0).sort((a, b) => a.n - b.n).concat(all.filter((it) => it.age > 0).sort((a, b) => a.age - b.age || a.n - b.n));
   const lvl = (r) => /high/i.test(r) ? "high" : /medium/i.test(r) ? "medium" : "low";
   const bucket = items.map((it) => (it.age > 0 ? "past" : bucketOf(it, keys)));
@@ -512,7 +515,7 @@ ${/like/i.test(it.kind + " " + it.where + " " + it.title) && !/likes? only/i.tes
   return `<section class="lead">${rr.running ? "" : SCAN(false)}${rerunBtn}
 <dialog id="rerun-dlg" class="dlg"><h2>Clear and re-run?</h2><p>This clears today's list and starts a fresh run now. Your Chime In extension reads your channels in Chrome, and new cards appear here as they're ready.</p><p class="m">You can do this once a day. <b>${rr.left}</b> left this month.</p><div class="dbtns"><button type="button" class="btn3 rm" id="rerun-no">Cancel</button><button type="button" class="btn3 addc" id="rerun-yes">Yes, clear and re-run</button></div></dialog><div class="eye">Today ${esc(today)}</div><h1>Today's List</h1>${items.length ? '<p class="big">' : ""}${items.length ? (items.length - count("past")) + " new today" + (count("past") ? ", " + count("past") + " still open from the last 48 hours" : "") + ". Edit, approve or skip each one. Nothing is ever posted without your Approve: a Skool reply goes out right away from your browser; for other sites, Approve copies your reply and gives you a link to the post to paste it."  : ""}${items.length ? "</p>" : empty}
 </section>
-<div class="lcols"><div class="lmain">${filters}${cards}</div>
+<div class="lcols"><div class="lmain">${notes.length ? `<details class="runnotes"${items.length ? "" : " open"}><summary>From today's run: what was read and why things were left out (${notes.length})</summary><ul>${notes.map((x) => `<li>${esc(x.original)}</li>`).join("")}</ul></details>` : ""}${filters}${cards}</div>
 <aside class="chat" id="chat"><div class="chead"><h2>Ask Chime In</h2><button type="button" class="cclose" id="chat-close" aria-label="Close chat">×</button></div><p class="m">Ask about today's list, your settings or your notes. For example: "why is item 3 on the list?", "make item 5 warmer", "which groups did you read today?"</p><div class="log" id="chat-log"></div><div class="cin"><textarea id="chat-q" rows="5" placeholder="Type a question… (Enter sends, Shift+Enter for a new line)" aria-label="Ask Chime In"></textarea><div class="cbtns"><button type="button" class="clr" id="chat-clear">Clear chat</button><button type="button" class="btn2" id="chat-go">Send</button></div></div></aside></div>
 <button type="button" class="chatfab" id="chatfab" aria-controls="chat">💬 Ask Chime In</button>`;
 }
@@ -606,7 +609,8 @@ main{flex:1;max-width:1040px;margin:0 auto;padding:28px 32px}
 .lcols{display:flex;gap:20px;align-items:flex-start}.lmain{flex:1;min-width:0}
 .ifilter{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}.ifilter button{font:inherit;font-size:14px;font-weight:700;padding:7px 14px;border-radius:999px;border:1px solid #E4DED4;background:#fff;color:#1C1A17;cursor:pointer}.ifilter button span{font-weight:600;color:#6B645B;margin-left:4px}.ifilter button.on{background:#1C1A17;color:#fff;border-color:#1C1A17}.ifilter button.on span{color:#d8d2c8}.ifilter button:disabled{opacity:.45;cursor:default}.lmain .item[hidden]{display:none}
 .item .ago{font-size:12px;font-weight:700;color:#6B645B;background:#F3EFE9;border-radius:999px;padding:2px 9px}.item.past{background:#FCFBF9}
-.lead{position:relative}.rerun{position:absolute;top:0;right:0;display:flex;flex-direction:column;align-items:flex-end;gap:6px;max-width:320px;text-align:right}.rerun .m{color:#6B645B;font-size:13px}.scan{position:relative;height:96px;margin:18px 0 6px;max-width:520px;overflow:hidden;border-radius:14px;background:#fff;border:1px solid #EFE9E0;-webkit-mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent);mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent)}
+.lead{position:relative}.rerun{position:absolute;top:0;right:0;display:flex;flex-direction:column;align-items:flex-end;gap:6px;max-width:320px;text-align:right}.rerun .m{color:#6B645B;font-size:13px}.runnotes{background:#fff;border:1px solid #E9E3DA;border-radius:12px;padding:12px 16px;margin:0 0 16px;font-size:14px;color:#45403A}.runnotes summary{cursor:pointer;font-weight:700;color:#1C1A17}.runnotes ul{margin:10px 0 0;padding-left:18px}.runnotes li{margin:6px 0;line-height:1.5}
+.scan{position:relative;height:96px;margin:18px 0 6px;max-width:520px;overflow:hidden;border-radius:14px;background:#fff;border:1px solid #EFE9E0;-webkit-mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent);mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent)}
 .scan .track{position:absolute;top:22px;left:0;display:flex;gap:22px;width:max-content;animation:ci-slide 9s linear infinite}
 .scan .pg{position:relative;width:40px;height:52px;border-radius:6px;background:#fff;border:1.5px solid #E4DED4;box-shadow:0 2px 6px rgba(28,26,23,.06);padding:9px 7px;box-sizing:border-box;display:flex;flex-direction:column;gap:5px;animation:ci-read 9s linear infinite}
 .scan .pg::before{content:"";position:absolute;top:-4px;left:-4px;width:10px;height:10px;border-radius:50%;background:var(--c)}
