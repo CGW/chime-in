@@ -26,14 +26,14 @@ export const LABEL = { skool: "Skool", facebook: "Facebook", instagram: "Instagr
 // Usage level (Christopher, 7 Dec): one Light / Medium / Heavy switch instead of a cap per channel.
 // Each level sets the most replies per site per day and the size of the daily list.
 export const USAGE = {
-  light: { label: "Light", caps: { skool: 8, facebook: 5, linkedin: 4, instagram: 4, youtube: 4, substack: 4 }, max_items: 20, say: "Up to about 20 items a day. Fewest replies, lowest chance a site notices a lot of activity, quickest to review (about 5 minutes)." },
-  medium: { label: "Medium", caps: { skool: 15, facebook: 10, linkedin: 8, instagram: 8, youtube: 8, substack: 8 }, max_items: 40, say: "Up to about 40 items a day. A good daily rhythm for most people (about 10-15 minutes to review)." },
-  heavy: { label: "Heavy", caps: { skool: 25, facebook: 15, linkedin: 12, instagram: 12, youtube: 12, substack: 12 }, max_items: 80, say: "Up to about 80 items a day. The most reach, but more to review (20-30 minutes) and more activity on each site, which sites can notice." },
+  light: { label: "Light", caps: { skool: 6, facebook: 4, linkedin: 3, instagram: 3, youtube: 3, substack: 3 }, max_items: 15, say: "Up to 15 items a day. Fewest replies, lowest chance a site notices a lot of activity, quickest to review (about 5 minutes)." },
+  medium: { label: "Medium", caps: { skool: 12, facebook: 8, linkedin: 6, instagram: 6, youtube: 5, substack: 5 }, max_items: 30, say: "Up to 30 items a day. A good daily rhythm for most people (about 10-15 minutes to review)." },
+  heavy: { label: "Heavy", caps: { skool: 20, facebook: 12, linkedin: 10, instagram: 10, youtube: 8, substack: 8 }, max_items: 50, say: "Up to 50 items a day. The most reach, but more to review (20-30 minutes) and more activity on each site, which sites can notice." },
 };
 export function usageOf(st) {
   if (st.usage && USAGE[st.usage]) return st.usage;
   const sk = Number((st.caps || {}).skool) || 15;
-  return sk <= 9 ? "light" : sk >= 20 ? "heavy" : "medium";
+  return sk <= 7 ? "light" : sk >= 18 ? "heavy" : "medium";
 }
 export const DEFAULT_CAPS = { skool: 15, facebook: 10, linkedin: 8, instagram: 8, youtube: 8, substack: 8 };
 const SWITCH = { skool: "https://www.skool.com/settings", facebook: "https://www.facebook.com/", instagram: "https://www.instagram.com/", linkedin: "https://www.linkedin.com/feed/", youtube: "https://www.youtube.com/account", substack: "https://substack.com/settings" };
@@ -867,7 +867,7 @@ function paint(st){var ch=(st&&st.channels)||{};
     if(stt==='Off'){txt='Off';cls='off';}else if(stt==='Ready'){txt=[r.account,r.found].filter(Boolean).join(' \u00b7 ')||'Connected';cls='ok';}else{txt=stt+(r.account?' ('+r.account+')':'')+(stt==='Signed out'?': sign in on the site, then Recheck':'');cls='warn';}
     var s=tr.querySelector('[data-f=state]');s.textContent=txt;s.className='state '+cls;
     Array.prototype.forEach.call(s.parentNode.children,function(el){el.hidden=false;});tr.querySelector('[data-f=id]').textContent=c.home_id||'';
-    var acts=tr.querySelector('.acts');if(panelOn&&acts){acts.innerHTML=c.enabled?'<button type="button" class="btn3" data-act="recheck">Recheck</button>':'';}
+    var acts=tr.querySelector('.acts');if(panelOn&&acts&&tr.querySelector('.swc iframe')){acts.innerHTML=c.enabled?'<button type="button" class="btn3" data-act="recheck">Recheck</button>':'';}
     else if(acts&&!acts.querySelector('.addnote')){var on=!!c.enabled;
       acts.innerHTML=on?'<button type="button" class="btn3" data-act="recheck">Recheck</button><button type="button" class="btn3 rm" data-act="remove">Remove</button>':'<button type="button" class="btn3 addc" data-act="add">Add</button>';}});
   var offRows=Array.prototype.filter.call(chBody.rows,function(tr){var c=ch[tr.dataset.ch]||{};return !c.enabled;});
@@ -912,6 +912,9 @@ function extChanged(){var r=document.documentElement;
   if(c==='1')showPanel();
   if(c==='1')fetch('/account/status').then(function(x){return x.json()}).then(function(st){paint(st);}).catch(function(){});}
 new MutationObserver(extChanged).observe(document.documentElement,{attributes:true,attributeFilter:['data-chimein-ext','data-chimein-connected','data-chimein-pairerr']});extChanged();
+// The extension marks the page a moment after it loads; look again in case that was missed.
+setTimeout(extChanged,1500);setTimeout(extChanged,4000);
+fetch('/account/status').then(function(x){return x.json()}).then(function(st){paint(st);}).catch(function(){});
 document.getElementById('ch-addall').addEventListener('click',function(){
   var ids=Array.prototype.filter.call(chBody.rows,function(tr){return tr.querySelector('[data-act=add]');}).map(function(tr){return tr.dataset.ch;});
   var used=ids.filter(function(p){var u=chBody.querySelector('tr[data-ch="'+p+'"] input[data-k=channels]');return u&&u.checked;});
@@ -920,12 +923,16 @@ document.getElementById('ch-addall').addEventListener('click',function(){
   chMsg.textContent='In the Chime In tab that just opened: press Switch on all, then Allow. It closes by itself and this page updates.';watch(new Date().toISOString(),'Switching on your channels.');});
 // "Switch on and recheck all" (Christopher, 7 Dec): channels that are off get switched on (Chrome asks Allow once
 // per site in the Chime In tab that opens), and every channel is rechecked.
-document.getElementById('ch-all').addEventListener('click',function(){
-  var off=Array.prototype.filter.call(chBody.rows,function(tr){return tr.querySelector('[data-act=add]');}).map(function(tr){return tr.dataset.ch;});
+document.getElementById('ch-all').addEventListener('click',function(){var btn=this;btn.disabled=true;
+  fetch('/account/status').then(function(x){return x.json()}).then(function(st){btn.disabled=false;paint(st);
+  var off=Object.keys(st.channels||{}).filter(function(k){return !st.channels[k].enabled;});
+  if(!off.length)off=Array.prototype.map.call(chBody.rows,function(tr){return tr.dataset.ch;}).filter(function(k){return !(st.channels||{})[k]||!st.channels[k].enabled;});
+  if(document.documentElement.getAttribute('data-chimein-ext')!=='1'){chMsg.textContent='The Chime In extension isn\u2019t answering in this browser. Open chrome://extensions, check Chime In is on, then reload this page.';return;}
   Array.prototype.forEach.call(chBody.rows,function(tr){if(tr.querySelector('[data-act=recheck]'))checking(tr);});
   if(off.length&&document.documentElement.getAttribute('data-chimein-connected')==='1'){document.documentElement.setAttribute('data-chimein-open',off.join(','));window.dispatchEvent(new Event('chimein-open'));
     chMsg.textContent='In the Chime In tab that just opened: press Switch on all, then Allow for each site. It closes by itself, then every channel is rechecked here.';watch(new Date().toISOString(),'Switching on your channels.');}
-  ask({},'Rechecking every channel.');});
+  else if(off.length){chMsg.textContent='This browser isn\u2019t connected to your Chime In account yet. Connecting\u2026 then press the button again.';connect();return;}
+  ask({},'Rechecking every channel.');}).catch(function(){btn.disabled=false;chMsg.textContent='Couldn\u2019t reach Chime In. Check your connection and try again.';});});
 chBody.addEventListener('click',function(e){var b=e.target.closest('button[data-act]');if(!b)return;var tr=b.closest('tr'),p=tr.dataset.ch,name=tr.querySelector('b').textContent;
   if(b.dataset.act==='recheck'){checking(tr);ask({channels:[p]},'Rechecking '+name+'.');}
   else if(b.dataset.act==='remove'){if(!window.confirm('Remove '+name+' from Chime In? You can add it back any time.'))return;
