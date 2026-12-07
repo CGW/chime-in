@@ -231,7 +231,7 @@ async function noticesFor(env, m, toolName) {
   return lines.length ? lines.join("\n\n") : "";
 }
 
-async function grant(db, { email, name, access }) {
+export async function grant(db, { email, name, access }) {
   email = s(email).trim().toLowerCase();
   if (!email) throw new Error("Give an email.");
   access = "admin_pass"; // every grant from the admin tool; Stripe checkouts are tagged stripe_pass
@@ -331,8 +331,8 @@ async function handleWelcome(request, env, url) {
 // The extension-based setup (beta): connector, sign in, then "Set up Chime In" in any chat.
 const setupSteps = (origin, email) => [
   `Open your setup page in Chrome on your computer: ${origin}/setup. Sign in with ${email} (we'll email you a code).`,
-  `The page walks you through the rest: add the Chime In extension, choose your channels (Skool, Facebook, Instagram, LinkedIn, YouTube, Substack), then add Chime In to Claude.`,
-  `Last step: open a new chat in Claude and say: Set up Chime In.`,
+  `The page walks you through the rest, about 5 minutes: add the Chime In extension, switch on your channels (Skool, Facebook, Instagram, LinkedIn, YouTube, Substack), choose how much Chime In does each day, and check your own spaces and themes.`,
+  `That's it: Chime In finds conversations worth joining every morning and your list appears in the Chime In app. Nothing is posted until you approve it.`,
 ];
 
 const connectSteps = (origin, email) => BETA_MODE
@@ -346,7 +346,7 @@ const connectSteps = (origin, email) => BETA_MODE
 </ol>`;
 
 // Welcome email with the setup steps (beta flow). Same sender as the sign-in codes.
-async function sendWelcomeEmail(env, origin, to) {
+export async function sendWelcomeEmail(env, origin, to) {
   if (!env.RESEND_API_KEY || !to) return false;
   const steps = setupSteps(origin, to);
   const r = await fetch("https://api.resend.com/emails", {

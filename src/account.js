@@ -74,6 +74,31 @@ export async function handleAccount(request, env, url, path, m) {
     return json(await rerunAction(env, m, b));
   }
   if (path === "/account/status" && request.method === "GET") return json(await extStatus(env, m));
+  // Admin (owners only): members list, give access (creates the account and sends the welcome email), remove access.
+  if (path.startsWith("/account/admin/")) {
+    if (m.access !== "owner") return json({ error: "forbidden" }, 403);
+    if (request.method === "GET" && path === "/account/admin/members") {
+      const rows = (await env.DB.prepare("SELECT m.id, m.email, m.name, m.access, m.active, m.created, (SELECT MAX(last_seen) FROM devices d WHERE d.member_id=m.id) AS seen, (SELECT json FROM member_settings s WHERE s.member_id=m.id) AS st FROM members m ORDER BY m.created DESC LIMIT 500").all()).results;
+      return json({ members: rows.map((r) => { let st = {}; try { st = JSON.parse(r.st || "{}"); } catch {} return { id: r.id, email: r.email, name: r.name || "", access: r.access, active: !!r.active, created: s(r.created).slice(0, 10), extension: r.seen ? s(r.seen).slice(0, 10) : "", setup: st.setup === "complete" ? "done" : s(st.setup) || "not started" }; }) });
+    }
+    if (request.method === "POST") {
+      if (!sameOrigin(request, url) || request.headers.get("x-ci-csrf") !== (await csrfFor(m._setupTok))) return json({ error: "bad_token", message: "This page is out of date. Reload it and try again." }, 403);
+      const b = await request.json().catch(() => ({}));
+      const email = s(b.email).trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: "bad_email", message: "That doesn't look like an email address." }, 400);
+      const { grant, sendWelcomeEmail } = await import("./index.js");
+      if (path === "/account/admin/grant") {
+        const g = await grant(env.DB, { email, name: s(b.name).slice(0, 80) });
+        const sent = await sendWelcomeEmail(env, url.origin, email).catch(() => false);
+        return json({ ok: true, message: `${email} has access${sent ? " and the welcome email is on its way." : ". The welcome email couldn't be sent: send them " + url.origin + "/setup yourself."}`, id: g.id });
+      }
+      if (path === "/account/admin/revoke") {
+        const r = await env.DB.prepare("UPDATE members SET active=0, updated=? WHERE email=? AND access<>'owner'").bind(new Date().toISOString(), email).run();
+        return json({ ok: true, message: r.meta && r.meta.changes ? `${email} no longer has access.` : `No member with ${email} (owners can't be removed here).` });
+      }
+    }
+    return json({ error: "not_found" }, 404);
+  }
   if (path === "/account/claude" && request.method === "GET") return json({ connected: !!(await env.DB.prepare("SELECT 1 AS x FROM oauth_tokens WHERE member_id=? AND expires>? LIMIT 1").bind(m.id, Date.now()).first().catch(() => null)) });
   if (path === "/account/recheck" && request.method === "POST") return accountRecheck(request, env, url, m);
   if ((path === "/account/item" || path === "/account/chat") && request.method === "POST") {
@@ -203,7 +228,7 @@ async function accountPage(env, url, m) {
   const claudeOn = !!(await env.DB.prepare("SELECT 1 AS x FROM oauth_tokens WHERE member_id=? AND expires>? LIMIT 1").bind(m.id, Date.now()).first().catch(() => null));
   const body = `<header class="mbar"><div class="brand"><button type="button" class="burger" id="burger" aria-label="Menu" aria-expanded="false"><span></span><span></span><span></span></button>${LOGO}<span>Chime In</span></div></header>
 <div class="app"><nav class="side" id="side"><div class="brand sbrand">${LOGO}<span>Chime In</span></div>
-<a href="#list" data-go="list" class="on">Today's List</a><a href="#channels" data-go="channels">Channels</a><a href="#settings" data-go="settings">Settings</a><a href="#targets" data-go="targets">Targets</a><a href="#claude" data-go="claude">Claude</a><div class="sfoot"><span class="who">Signed in as <b>${esc(m.email)}</b></span><button type="button" class="logout" id="logout">Log out</button></div></nav>
+<a href="#list" data-go="list" class="on">Today's List</a><a href="#channels" data-go="channels">Channels</a><a href="#settings" data-go="settings">Settings</a><a href="#targets" data-go="targets">Targets</a><a href="#claude" data-go="claude">Claude</a>${m.access === "owner" ? `<a href="#admin" data-go="admin">Admin</a>` : ""}<div class="sfoot"><span class="who">Signed in as <b>${esc(m.email)}</b></span><button type="button" class="logout" id="logout">Log out</button></div></nav>
 <dialog id="fb-dlg" class="dlg"><h2>Heads up</h2><p>Scanning Facebook requires opening some windows in your browser. If you see small windows pop up for a moment, this is normal: Chime In is reading your groups, and they close by themselves.</p><div class="dbtns"><button type="button" class="btn3 addc" id="fb-ok">Got it</button></div></dialog>
 <main id="acct" data-csrf="${esc(csrf)}" data-email="${esc(m.email)}" data-run="${esc((await runStatus(env, m)).status)}">
 <div class="page" data-page="list">${listPage(drafts, st.timezone, homeKeys(st, groups), { ...(m.access === "owner" ? { today: false, left: 99 } : await rerunUse(env, m, st.timezone)), next: nextRunText(st), dailyToday: m.access !== "owner" && await dailyRanToday(env, m, st.timezone), running: (await runStatus(env, m)).status === "running" })}</div>
@@ -250,6 +275,9 @@ ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser |
 <li><b>Approve on the Chime In page that opens</b>, signed in as ${esc(m.email)}.</li>
 <li><b>The Claude app opens</b> with a first question about your list. If Chrome asks "Open Claude?", click Open. No app yet? <a href="https://claude.ai/download" target="_blank" rel="noopener">Download Claude for your computer</a>.</li></ol>
 <p class="m" id="cl-wait" hidden><span class="spin" aria-hidden="true"></span>Waiting for Claude to connect… this page updates by itself.</p></section></div>
+${m.access === "owner" ? `<div class="page" data-page="admin" hidden><section class="lead"><div class="eye">Owners only</div><h1>Members</h1><p class="big">Give someone access: Chime In creates their account and emails them their setup link.</p></section>
+<section><div class="tbar"><input type="email" id="ad-email" placeholder="their@email.com" aria-label="Email" style="min-width:260px"><input type="text" id="ad-name" placeholder="Name (optional)" aria-label="Name"><button type="button" class="btn3 rerunb" id="ad-grant">Give access</button><span class="m" id="ad-msg" role="status"></span></div>
+<div class="tw"><table><thead><tr><th>Email</th><th>Name</th><th>Access</th><th>Setup</th><th>Extension seen</th><th>Since</th><th></th></tr></thead><tbody id="ad-body"><tr><td colspan="7" class="m">Loading…</td></tr></tbody></table></div></section></div>` : ""}
 <div class="page" data-page="targets" hidden><section class="lead"><div class="eye">Your account</div><h1>Targets</h1></section>
 <section id="targets"><h2>Where Chime In listens</h2>
 <p class="m">Every community, group, account and hashtag Chime In knows for you. Tick the ones to watch: as many as you like, they're checked in rotation so every one is covered every few days. Rules come from what Chime In has read on each community's page.</p>
@@ -876,6 +904,13 @@ b.addEventListener('click',function(){b.disabled=true;busy(b,'Starting…');fetc
 document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('[data-go-page]');if(!a)return;e.preventDefault();var l=document.querySelector('#side a[data-go="'+a.getAttribute('data-go-page')+'"]');if(l)l.click();});
 // Log out (bottom of the left menu).
 (function(){var b=document.getElementById('logout');if(!b)return;b.addEventListener('click',function(){b.disabled=true;busy(b,'Logging out…');fetch('/account/logout',{method:'POST'}).then(function(){location.href='/setup';},function(){location.href='/setup';});});})();
+// Admin tab (owners): list members, give and remove access.
+(function(){var body=document.getElementById('ad-body');if(!body)return;var msg=document.getElementById('ad-msg'),H2=function(){return {'content-type':'application/json','x-ci-csrf':document.getElementById('acct').dataset.csrf};};
+function td(x){var c=document.createElement('td');c.textContent=x==null?'':String(x);return c;}
+function load(){fetch('/account/admin/members').then(function(r){return r.json()}).then(function(d){body.textContent='';(d.members||[]).forEach(function(mm){var tr=document.createElement('tr');[mm.email,mm.name,(mm.active?'':'off · ')+mm.access,mm.setup,mm.extension||'—',mm.created].forEach(function(x){tr.appendChild(td(x));});var c=document.createElement('td');if(mm.active&&mm.access!=='owner'){var b=document.createElement('button');b.type='button';b.className='btn3 rm';b.textContent='Remove access';b.onclick=function(){if(!confirm('Remove Chime In access for '+mm.email+'?'))return;act('revoke',mm.email);};c.appendChild(b);}else if(!mm.active){var g=document.createElement('button');g.type='button';g.className='btn3';g.textContent='Give access again';g.onclick=function(){act('grant',mm.email);};c.appendChild(g);}tr.appendChild(c);body.appendChild(tr);});}).catch(function(){body.innerHTML='<tr><td colspan="7" class="m">Couldn\u2019t load the members.</td></tr>';});}
+function act(what,email,name){busy(msg,what==='grant'?'Giving access…':'Removing access…');fetch('/account/admin/'+what,{method:'POST',headers:H2(),body:JSON.stringify({email:email,name:name||''})}).then(function(r){return r.json()}).then(function(d){say(msg,d.message||d.error||'');load();}).catch(function(){say(msg,'Something went wrong. Try again.');});}
+document.getElementById('ad-grant').addEventListener('click',function(){var e=document.getElementById('ad-email'),n=document.getElementById('ad-name');if(!e.value.trim())return;act('grant',e.value.trim(),n.value.trim());e.value='';n.value='';});
+load();})();
 // Claude tab: after "Add Chime In to Claude", watch until Claude has connected.
 (function(){var a=document.getElementById('cl-add'),w=document.getElementById('cl-wait'),on=document.getElementById('cl-on');if(!a)return;var n=0;
 function poll(){fetch('/account/claude').then(function(r){return r.json()}).then(function(d){if(d.connected){w.hidden=true;on.hidden=false;return;}if(++n<200)setTimeout(poll,3000);}).catch(function(){if(++n<200)setTimeout(poll,5000);});}
