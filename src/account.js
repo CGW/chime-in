@@ -586,12 +586,12 @@ document.addEventListener('click',function(e){var b=e.target.closest&&e.target.c
 // Today's List: approve / save edit / skip, with the AI-detector warning on an unedited approve.
 (function(){function H(){return {'content-type':'application/json','x-ci-csrf':root.dataset.csrf};}
 [].slice.call(document.querySelectorAll('.item')).forEach(function(card){var ta=card.querySelector('textarea.draft'),first=ta?ta.value:'',orig=first,out=card.querySelector('[data-f=msg]'),tm=null;
-function send(what,force){out.textContent='…';var body={n:+card.dataset.n,do:what,edited:!!(ta&&ta.value!==first),force:!!force};if(ta)body.draft=ta.value;
+function send(what,force){out.textContent=what==='approve'?'Posting…':what==='skip'?'Skipping…':'Saving…';var body={n:+card.dataset.n,do:what,edited:!!(ta&&ta.value!==first),force:!!force};if(ta)body.draft=ta.value;
 fetch('/account/item',{method:'POST',headers:H(),body:JSON.stringify(body)}).then(function(r){return r.json()}).then(function(d){
 if(d.warn){out.innerHTML='';var t=document.createElement('span');t.textContent=d.message+' ';var b=document.createElement('button');b.className='btn3 addc';b.textContent='Post anyway';b.onclick=function(){send('approve',true)};out.appendChild(t);out.appendChild(b);return;}
 out.textContent=d.message||d.error||'';if(d.ok){orig=ta?ta.value:orig;card.classList.toggle('approved',d.status==='approved');card.classList.toggle('skipped',d.status==='skipped');var st=card.querySelector('.st');if(st)st.textContent=d.status;if(d.posting)follow();}}).catch(function(){out.textContent='Not saved. Check your connection.';});}
 // Approved Skool replies: wake the extension now, then show how the post is going.
-function follow(){if(document.documentElement.getAttribute('data-chimein-ext')!=='1')out.textContent='Approved. The Chime In extension isn\'t in this browser, so it posts from the browser where it is, within a minute or two.';
+function follow(){if(document.documentElement.getAttribute('data-chimein-ext')!=='1')out.textContent='Approved. The Chime In extension isn’t in this browser, so it posts from the browser where it is, within a minute or two.';
 try{window.dispatchEvent(new Event('chimein-work'));}catch(e){}var k=0;(function tick(){fetch('/account/item',{method:'POST',headers:H(),body:JSON.stringify({n:+card.dataset.n,do:'status'})}).then(function(r){return r.json()}).then(function(d){if(d.message)out.textContent=d.message;var st=card.querySelector('.st');if(st&&d.status)st.textContent=d.status;if(d.status==='posted'){card.classList.add('posted');if(ta)ta.readOnly=true;card.querySelectorAll('[data-do]').forEach(function(b){b.disabled=true});}
 if(!d.done&&++k<60)setTimeout(tick,4000);}).catch(function(){if(++k<60)setTimeout(tick,4000);});})();}
 card.querySelectorAll('[data-do]').forEach(function(b){b.addEventListener('click',function(){send(b.dataset.do)})});

@@ -27,6 +27,7 @@ ok("signed out → redirect to /setup?next=account", r.status === 302 && /\/setu
 r = await worker.fetch(new Request(O + "/account", { headers: ck }), env);
 const html = await r.text(); if (process.env.DUMP) (await import("node:fs")).writeFileSync(process.env.DUMP, html);
 ok("page renders with the four-page left menu", r.status === 200 && /Today's List/.test(html) && /data-page="channels"/.test(html) && /data-page="settings"/.test(html) && /data-page="targets"/.test(html), r.status + " " + html.slice(0, 200));
+{ const js = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((x) => x[1]).filter((x) => x.trim()); let bad = ""; for (const c of js) { try { new Function(c); } catch (e) { bad = e.message; } } ok("the page's scripts have no syntax errors", js.length > 0 && !bad, bad); }
 ok("watch shows group name", /Club Claude/.test(html));
 ok("unwatched group offered", /AI Money Lab/.test(html));
 ok("notes escaped", /&lt;script&gt;x&lt;\/script&gt;/.test(html) && !/<script>x<\/script>/.test(html));
