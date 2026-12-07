@@ -536,6 +536,22 @@ function runNotes(notes, open) {
 }
 
 const SCAN = (show) => `<div class="scan"${show ? "" : " hidden"} id="scan" aria-hidden="true"><div class="track">${["sk", "fb", "ig", "li", "yt", "ss", "sk", "fb", "ig", "li", "yt", "ss"].map((c) => `<span class="pg ${c}"><i></i><i></i><i></i></span>`).join("")}</div><div class="glass"><span class="lens"></span><span class="handle"></span></div></div>`;
+// Two short pills (rules-based AI-risk, blind detector score) with the reasons under a small "Why?".
+function riskHtml(it) {
+  const o = it.o || {};
+  const split = (v) => { const m = s(v).match(/^\s*([^-–:|]+?)\s*(?:[-–:|]\s*([\s\S]*))?$/); return m ? [m[1].trim(), s(m[2]).trim()] : ["", ""]; };
+  let [rl, rwhy] = split(o.ai_risk);
+  let [dl, dwhy] = split(o.detector);
+  if (!o.ai_risk && !o.detector && it.risk) { const r = s(it.risk).match(/AI-risk:?\s*(\w+)/i); rl = r ? r[1] : ""; }
+  const lv = (x) => (/high/i.test(x) ? "high" : /medium/i.test(x) ? "medium" : "low");
+  const score = (dl.match(/(\d+)\s*\/\s*10/) || [])[1];
+  const dlv = score ? (+score >= 6 ? "high" : +score >= 4 ? "medium" : "low") : "low";
+  const pills = [rl && !/^n\/?a$|^none$/i.test(rl) ? `<span class="risk ${lv(rl)}">AI-risk: ${esc(rl.toLowerCase())}</span>` : "", score ? `<span class="risk ${dlv}">Detector ${esc(score)}/10</span>` : ""].filter(Boolean).join("");
+  if (!pills) return "<span></span>";
+  const why = [rwhy ? `<p><b>AI-risk:</b> ${esc(rwhy)}</p>` : "", dwhy ? `<p><b>Detector:</b> ${esc(dwhy)}</p>` : ""].join("");
+  return `<div class="riskbox"><div class="pills">${pills}</div>${why ? `<details class="why"><summary>Why?</summary>${why}</details>` : ""}</div>`;
+}
+
 function listPage(drafts, tz, keys = new Set(), rr = { today: false, left: RERUN_PER_MONTH }) {
   let today;
   try { today = new Date().toLocaleDateString("en-US", { timeZone: tz || "Europe/Rome", month: "short", day: "numeric", year: "numeric" }); } catch { today = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); }
@@ -557,7 +573,7 @@ ${it.kind ? `<p class="kind">${esc(it.kind)}</p>` : ""}
 ${it.original ? (() => { const w = it.original.split(/\s+/); const short = w.length > 40 ? w.slice(0, 40).join(" ") + "…" : it.original; return w.length > 40 ? `<div class="lbl">They wrote</div><div class="orig"><span class="o-short">${esc(short)}</span><span class="o-full" hidden>${esc(it.original)}</span></div><button type="button" class="more">Show the full text</button>` : `<div class="lbl">They wrote</div><div class="orig">${esc(short)}</div>`; })() : ""}
 ${it.context ? `<p class="ctx"><b>Context:</b> ${esc(it.context)}</p>` : ""}
 ${/like/i.test(it.kind + " " + it.where + " " + it.title) && !/likes? only/i.test(it.status) && !it.draft ? (it.original ? "" : `<p class="ctx">${esc(it.title || it.where)}</p>`) : `<div class="lbl">Draft</div><textarea class="draft" aria-label="Draft ${i + 1}" placeholder="No draft yet: write yours here">${esc(it.draft)}</textarea>`}
-<div class="ifoot">${it.risk ? `<span class="risk ${lvl(it.risk)}">${esc(it.risk)}</span>` : "<span></span>"}<div class="acts"><button type="button" class="btn3 rm" data-do="skip">Skip</button><button type="button" class="btn3 addc" data-do="approve">Approve</button></div></div>
+<div class="ifoot">${riskHtml(it)}<div class="acts"><button type="button" class="btn3 rm" data-do="skip">Skip</button><button type="button" class="btn3 addc" data-do="approve">Approve</button></div></div>
 <p class="meta" data-f="msg" role="status"></p></div>`).join("");
   const rerunBtn = items.length && !rr.running ? `<div class="rerun"><button type="button" class="btn3 rerunb" id="rerun"${rr.today || rr.left <= 0 ? ` disabled title="${rr.today ? "Already re-run today. Next one tomorrow." : "No re-runs left this month."}"` : ""}>Clear and re-run</button><span class="m" id="rerun-msg" role="status"></span></div>` : `<span id="rerun-msg" role="status" hidden></span>`;
   // Empty list: say when the next run is, and offer to start today's run now (once per calendar day).
@@ -654,7 +670,7 @@ main{flex:1;max-width:1040px;margin:0 auto;padding:28px 32px}
 .item .draft{width:100%;min-height:84px;font-size:15px;line-height:1.55;border:1px solid #DDD5C9;border-radius:10px;padding:10px 12px}
 .item .draft:focus{outline:2px solid #F4C9AE;border-color:#B54A22}
 .ifoot{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}.ifoot .acts{display:flex;gap:6px}.ifoot .btn3{padding:8px 14px;font-size:13.5px}
-.risk{font-size:13px;font-weight:600;padding:4px 10px;border-radius:999px;max-width:60%}.risk.low{background:#ECFDF3;color:#166534}.risk.medium{background:#FEF9C3;color:#854D0E}.risk.high{background:#FEE2E2;color:#991B1B}
+.risk{display:inline-block;font-size:12.5px;font-weight:700;padding:3px 10px;border-radius:999px;white-space:nowrap}.riskbox{display:flex;flex-direction:column;gap:6px;max-width:65%;min-width:0}.riskbox .pills{display:flex;gap:6px;flex-wrap:wrap}.riskbox .why summary{cursor:pointer;font-size:12.5px;color:#6B645B;text-decoration:underline;list-style:none}.riskbox .why summary::-webkit-details-marker{display:none}.riskbox .why p{margin:6px 0 0;font-size:13px;line-height:1.5;color:#45403A;background:#FAF8F5;border:1px solid #EFE9E0;border-radius:10px;padding:8px 10px}.risk.low{background:#ECFDF3;color:#166534}.risk.medium{background:#FEF9C3;color:#854D0E}.risk.high{background:#FEE2E2;color:#991B1B}
 .item.approved{border-color:#86efac;background:#FBFFFC}.item.posted{border-color:#16a34a;background:#F0FDF4}.item.approved .ihead .st{color:#166534;background:#ECFDF3;border-color:#BBF7D0}.item.skipped{opacity:.5}
 .usage{margin:6px 0 14px;padding:16px 18px;border:1px solid #F0EBE3;border-radius:12px}.usage>b{display:block;margin-bottom:10px}.seg{display:inline-flex;border:1px solid #DDD5C9;border-radius:999px;overflow:hidden;margin:0 0 10px}.usage .m{margin:0}.seg label{margin:0;flex-direction:row}.seg input{position:absolute;opacity:0}.seg span{padding:8px 18px;cursor:pointer;font-weight:600}.seg input:checked+span{background:#B54A22;color:#fff}
 .lcols{display:flex;gap:20px;align-items:flex-start}.lmain{flex:1;min-width:0}
