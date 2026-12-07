@@ -200,7 +200,6 @@ ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser |
 <div class="add tadd"><select id="t-addp" aria-label="Platform to add to">${PLATFORMS.map((p) => `<option value="${p}">${LABEL[p]}</option>`).join("")}</select><input type="text" id="t-addid" placeholder="@handle, #hashtag, in/name, community slug or link" aria-label="Add a target"><button type="button" class="btn2" id="t-add">Add</button></div>
 </section>
 
-<section><h2>Sharing</h2><label class="sw"><input type="checkbox" data-k="share_rules"${share ? " checked" : ""}> Share the community rules Chime In reads with other Chime In members, so everyone follows them. Never your posts, DMs or anything about you.</label></section>
 
 <section><h2>Your notes</h2><p class="m">What Chime In knows about your business and voice (SOT), today's drafts, and what was posted (History). To change them, ask Claude.</p>${noteBlock}</section>
 </main>
