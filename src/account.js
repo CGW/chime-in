@@ -363,8 +363,8 @@ function listPage(drafts, tz) {
 ${it.kind ? `<p class="kind">${esc(it.kind)}</p>` : ""}
 ${it.original ? (() => { const w = it.original.split(/\s+/); const short = w.length > 40 ? w.slice(0, 40).join(" ") + "…" : it.original; return `<div class="lbl">They wrote</div><div class="orig">${esc(short)}</div>${w.length > 40 ? `<details class="full"><summary>Show the full text</summary><div class="orig">${esc(it.original)}</div></details>` : ""}`; })() : ""}
 ${it.context ? `<p class="ctx"><b>Context:</b> ${esc(it.context)}</p>` : ""}
-<div class="lbl">Draft</div><textarea class="draft" aria-label="Draft ${it.n}" placeholder="No draft yet: write yours here">${esc(it.draft)}</textarea>
-<div class="ifoot">${it.risk ? `<span class="risk ${lvl(it.risk)}">${esc(it.risk)}</span>` : "<span></span>"}<div class="acts"><button type="button" class="btn3 rm" data-do="skip">Skip</button><button type="button" class="btn3" data-do="save">Save edit</button><button type="button" class="btn3 addc" data-do="approve">Approve</button></div></div>
+${/like/i.test(it.kind + " " + it.where + " " + it.title) && !/likes? only/i.test(it.status) && !it.draft ? (it.original ? "" : `<p class="ctx">${esc(it.title || it.where)}</p>`) : `<div class="lbl">Draft</div><textarea class="draft" aria-label="Draft ${it.n}" placeholder="No draft yet: write yours here">${esc(it.draft)}</textarea>`}
+<div class="ifoot">${it.risk ? `<span class="risk ${lvl(it.risk)}">${esc(it.risk)}</span>` : "<span></span>"}<div class="acts"><button type="button" class="btn3 rm" data-do="skip">Skip</button><button type="button" class="btn3 addc" data-do="approve">Approve</button></div></div>
 <p class="meta" data-f="msg" role="status"></p></div>`).join("");
   return `<section class="lead"><div class="eye">Today ${esc(today)}</div><h1>Today's List</h1><p class="big">${items.length ? items.length + " items for you to look at. Approve, edit or skip each one. What you approve is posted at the start of your next daily run, or sooner if you say <b>run it now</b> in your Chime In chat in Claude." : "Nothing waiting right now. Your next list arrives after your next daily run."}</p></section>
 <div class="lcols"><div class="lmain">${cards}</div>
@@ -524,12 +524,14 @@ links.forEach(function(a){a.addEventListener('click',function(e){e.preventDefaul
 go((location.hash||'#list').slice(1));})();
 // Today's List: approve / save edit / skip, with the AI-detector warning on an unedited approve.
 (function(){function H(){return {'content-type':'application/json','x-ci-csrf':root.dataset.csrf};}
-[].slice.call(document.querySelectorAll('.item')).forEach(function(card){var ta=card.querySelector('textarea.draft'),orig=ta?ta.value:'',out=card.querySelector('[data-f=msg]');
-function send(what,force){out.textContent='…';var body={n:+card.dataset.n,do:what,edited:!!(ta&&ta.value!==orig),force:!!force};if(ta)body.draft=ta.value;
+[].slice.call(document.querySelectorAll('.item')).forEach(function(card){var ta=card.querySelector('textarea.draft'),first=ta?ta.value:'',orig=first,out=card.querySelector('[data-f=msg]'),tm=null;
+function send(what,force){out.textContent='…';var body={n:+card.dataset.n,do:what,edited:!!(ta&&ta.value!==first),force:!!force};if(ta)body.draft=ta.value;
 fetch('/account/item',{method:'POST',headers:H(),body:JSON.stringify(body)}).then(function(r){return r.json()}).then(function(d){
 if(d.warn){out.innerHTML='';var t=document.createElement('span');t.textContent=d.message+' ';var b=document.createElement('button');b.className='btn3 addc';b.textContent='Post anyway';b.onclick=function(){send('approve',true)};out.appendChild(t);out.appendChild(b);return;}
 out.textContent=d.message||d.error||'';if(d.ok){orig=ta?ta.value:orig;card.classList.toggle('approved',d.status==='approved');card.classList.toggle('skipped',d.status==='skipped');var st=card.querySelector('.st');if(st)st.textContent=d.status;}}).catch(function(){out.textContent='Not saved. Check your connection.';});}
-card.querySelectorAll('[data-do]').forEach(function(b){b.addEventListener('click',function(){send(b.dataset.do)})});});
+card.querySelectorAll('[data-do]').forEach(function(b){b.addEventListener('click',function(){send(b.dataset.do)})});
+// Edits save by themselves a moment after typing stops (and when leaving the box).
+if(ta){ta.addEventListener('input',function(){out.textContent='Editing…';clearTimeout(tm);tm=setTimeout(function(){if(ta.value!==orig)send('save');},1200);});ta.addEventListener('blur',function(){clearTimeout(tm);if(ta.value!==orig)send('save');});}});
 var q=document.getElementById('chat-q'),go=document.getElementById('chat-go'),log=document.getElementById('chat-log'),hist=[];
 function ask(){var t=(q.value||'').trim();if(!t)return;q.value='';var u=document.createElement('div');u.className='u';u.textContent=t;log.appendChild(u);var a=document.createElement('div');a.className='a';a.textContent='…';log.appendChild(a);log.scrollTop=log.scrollHeight;
 fetch('/account/chat',{method:'POST',headers:H(),body:JSON.stringify({q:t,history:hist})}).then(function(r){return r.json()}).then(function(d){a.textContent=d.answer||d.message||'No answer.';hist.push({who:'me',text:t},{who:'ci',text:a.textContent});log.scrollTop=log.scrollHeight;}).catch(function(){a.textContent='Something went wrong. Try again.';});}
