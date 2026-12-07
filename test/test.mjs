@@ -275,6 +275,6 @@ console.log(process.exitCode ? "\nSOME TESTS FAILED" : "\nALL TESTS PASSED");
   ok("check run: the next run is a normal sweep", st3.mode === "daily");
   await set({ check_pending: "start" });
   const bad = await set({ check_result: { chrome: "no_tools", extension: "connected" } });
-  ok("check run: no Chrome tools says to fix it in the app", bad.check_ok === false && /\*\*fix my daily run\*\*/.test(bad.message) && /Claude app/.test(bad.message));
+  ok("check run: no Chrome tools says to fix it in the app", bad.check_ok === false && /help\/create-run/.test(bad.message) && /Claude app/.test(bad.message));
 }
 console.log(process.exitCode ? "\nSOME TESTS FAILED (see above)" : "\nALL TESTS PASSED (second block)");

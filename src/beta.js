@@ -276,7 +276,20 @@ async function rulesCheck(env, m, a) {
   };
 }
 
+// Playbook text says {HELP} for our help pages; fill in this host's address.
+function fixHelp(x, origin) { try { return JSON.parse(JSON.stringify(x).split("{HELP}").join((origin || "") + "/help")); } catch (e) { return x; } }
+async function stepPart(a) {
+  const part = String(a.part || "");
+  const b = pb();
+  if (part === "setup") return setupStep(parseInt(a.step, 10) || 0);
+  if (part === "daily") return { part, text: b.daily + "\n\n" + b.writing };
+  if (["rules", "writing", "changes", "templates", "help"].includes(part)) return { part, text: b[part] };
+  throw new Error("Unknown part.");
+}
 export async function callBeta(env, origin, m, name, a) {
+  return fixHelp(await callBetaInner(env, origin, m, name, a), origin);
+}
+async function callBetaInner(env, origin, m, name, a) {
   const db = env.DB;
   switch (name) {
     case "chimein_check_draft": {
@@ -303,7 +316,7 @@ export async function callBeta(env, origin, m, name, a) {
         const n = done ? Number(done[1]) + 1 : 0;
         mode = "setup"; now = setupStep(n);
       }
-      return {
+      return fixHelp({
         beta: true,
         version: vi.version + " beta",
         version_date: vi.date,
@@ -316,10 +329,14 @@ export async function callBeta(env, origin, m, name, a) {
         how: "Follow `core`, then `now`. If they asked for a change, help, or anything else, get it with chimein_step (changes / help / rules / writing / templates).",
         core: b.core,
         now,
-      };
+      }, origin);
     }
 
     case "chimein_step": {
+      return fixHelp(await stepPart(a), origin);
+    }
+    case "chimein_today": return fixHelp(await todayPlan(env, m, a), origin);
+    case "_unused_step": {
       const part = String(a.part || "");
       const b = pb();
       if (part === "setup") return setupStep(parseInt(a.step, 10) || 0);
@@ -328,7 +345,6 @@ export async function callBeta(env, origin, m, name, a) {
       throw new Error("Unknown part.");
     }
 
-    case "chimein_today": return await todayPlan(env, m, a);
 
     case "chimein_my_setup": {
       if (a.action === "get") return await getSettings(env, m.id);
@@ -478,9 +494,10 @@ export function checkVerdict(r, st, origin) {
   const out = Array.isArray(r.signed_out) ? r.signed_out.map((x) => LABEL_CH[String(x).toLowerCase()] || String(x)).slice(0, 6) : [];
   const when = nextRunText(st || {});
   let ok = false, message;
-  if (chrome === "no_tools") message = "❌ **Your Chime In daily run can't open your Chrome.** It needs to be tied to your computer. Open the **Claude app** on your computer, go back to your Chime In setup chat and reply **fix my daily run**.";
-  else if (chrome !== "ok") message = "❌ **Your Chime In daily run couldn't reach Chrome.** Make sure Chrome is open with the Claude extension switched on, then go back to your Chime In setup chat and reply **fix my daily run**.";
-  else if (ext !== "connected") message = `❌ **Your daily run reached Chrome, but the Chime In extension isn't connected.** Open your settings page (${origin}/account) in Chrome and click Connect, then go back to your Chime In setup chat and reply **fix my daily run**.`;
+  const H = (origin || "") + "/help/";
+  if (chrome === "no_tools") message = `❌ **Your daily run was created from the wrong place.** It has to be created from the **Claude app** on your computer, not from claude.ai in a web browser. Here's how, step by step: ${H}create-run`;
+  else if (chrome !== "ok") message = `❌ **Your daily run couldn't open your Chrome.** Usually one of these: Chrome wasn't open, or the free **Claude in Chrome** helper isn't added to your Chrome yet (it's different from the Chime In one). Follow these steps (about 3 minutes), then type **fix my daily run** in your Chime In chat: ${H}chrome`;
+  else if (ext !== "connected") message = `❌ **Your daily run opened Chrome, but the Chime In helper in your Chrome isn't connected to your account.** Follow these steps (1 minute), then type **fix my daily run** in your Chime In chat: ${H}extension`;
   else if (out.length) { ok = true; message = `✅ **Your Chime In daily run works.** One thing: you're signed out of ${out.join(", ")} in Chrome. Sign in there before your next run, ${when}.`; }
   else { ok = true; message = `✅ **Your Chime In daily run works.** It opened your Chrome and your sites are signed in. Your first list arrives ${when}.`; }
   return { chrome, extension: ext, signed_out: out, note: String(r.note || "").slice(0, 200), ok, message, at: now() };
@@ -512,12 +529,13 @@ export function nextRunText(st, from = new Date()) {
   return `${st.run_time || "05:30"} ${zone}`;
 }
 
+const HELP_BASE = (env) => (env && env.BETA === "1" ? "https://chime-in-beta.christopher-ee2.workers.dev" : "https://chime-in.christopher-ee2.workers.dev") + "/help";
 export const COMPUTER_CHECKLIST = [
-  ["Your computer is on and awake", "Plugged in, and set not to sleep (or lid open). A sleeping computer can't run it."],
-  ["The Claude desktop app is open", "Signed in to the same Claude account. It can sit in the background."],
-  ["Chrome is open", "With the Chime In extension and the Claude extension (Claude in Chrome) both on."],
-  ["You're signed in to your channels in Chrome", "Skool, Facebook, Instagram, LinkedIn, YouTube, Substack: whichever you use. The Chime In extension shows a ! if you've been signed out."],
-  ["Chime In is set to Always allow in Claude", "Once is enough: Claude's connector settings (https://claude.ai/customize/connectors) → Chime In → Always allow. Otherwise your morning run stops and waits for you."],
+  ["Your computer is on and awake", "Leave it on and plugged in overnight, set so it doesn't go to sleep (a laptop: lid open). How to set that on a Mac or Windows: {HELP}/daily-run"],
+  ["The Claude app is open", "The Claude program on your computer (its own icon, an orange star shape), not claude.ai in a web browser. Signed in with your Claude email. You can minimise it."],
+  ["Chrome is open", "Google's web browser. Leave it open overnight; you can minimise it. Claude in Chrome must be added to it (the small orange Claude icon at the top right): {HELP}/chrome"],
+  ["You're signed in to your sites in Chrome", "Skool, Facebook, Instagram, LinkedIn, YouTube, Substack: whichever you use. Chime In never signs in for you."],
+  ["Chime In is set to Always allow in Claude", "Once is enough: open https://claude.ai/customize/connectors, click Chime In, and choose Always allow. Otherwise your morning run stops and waits for you."],
 ];
 
 async function readyEmail(env, m, st, nextRun) {
@@ -525,10 +543,10 @@ async function readyEmail(env, m, st, nextRun) {
   const origin = env.PUBLIC_ORIGIN || "https://chime-in-beta.christopher-ee2.workers.dev";
   const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const text = `Your Chime In is scheduled for ${nextRun}.\n\nMake sure that, at that time:\n` +
-    COMPUTER_CHECKLIST.map(([a, b], i) => `${i + 1}. ${a}. ${b}`).join("\n") +
+    COMPUTER_CHECKLIST.map(([a, b], i) => `${i + 1}. ${a}. ${b}`).join("\n").split("{HELP}").join(HELP_BASE(env)) +
     `\n\nIf any of these is off, that day's run can't happen. Nothing is lost: open Claude and say "Chime In, go" when you're back.\n\nChime In will NEVER post without your explicit approval. Your list of drafts waits for your yes.\n\nYour settings: ${origin}/account\n\nChime In by Dreamtech`;
   const html = `<p style="font-size:17px">Your Chime In is scheduled for <b>${esc(nextRun)}</b>.</p><p><b>Make sure that, at that time:</b></p><ol>` +
-    COMPUTER_CHECKLIST.map(([a, b]) => `<li style="margin:6px 0"><b>${esc(a)}.</b> ${esc(b)}</li>`).join("") +
+    COMPUTER_CHECKLIST.map(([a, b]) => `<li style="margin:6px 0"><b>${esc(a)}.</b> ${esc(b.split("{HELP}").join(HELP_BASE(env)))}</li>`).join("") +
     `</ol><p>If any of these is off, that day's run can't happen. Nothing is lost: open Claude and say <b>Chime In, go</b> when you're back.</p>` +
     `<p style="background:#EAF6EE;border:1.5px solid #2E7D4F;color:#1E5C38;border-radius:12px;padding:12px 16px;font-weight:700">🔒 Chime In will NEVER post without your explicit approval.</p>` +
     `<p><a href="${origin}/account">Your Chime In settings</a></p><p style="color:#888">Chime In by Dreamtech</p>`;

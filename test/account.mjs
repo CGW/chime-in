@@ -17,6 +17,11 @@ await DB.prepare("INSERT INTO member_sweeps (member_id,platform,group_id,last_sw
 const tok = "ws_" + "a".repeat(32);
 await DB.prepare("INSERT INTO web_sessions (hash,member_id,kind,expires,created) VALUES (?,?,?,?,?)").bind(await sha(tok), "m1", "setup", Date.now() + 1e9, new Date().toISOString()).run();
 const ck = { cookie: "ci_setup=" + tok };
+for (const slug of ["chrome", "daily-run", "create-run", "extension"]) {
+  const hr = await worker.fetch(new Request(O + "/help/" + slug), env); const ht = await hr.text();
+  ok("help page /help/" + slug + " is served in plain steps", hr.status === 200 && /class="hs"/.test(ht) && /Don't see it\?|<h1>/.test(ht));
+}
+{ const hr = await worker.fetch(new Request(O + "/help/chrome"), env); const ht = await hr.text(); ok("Claude in Chrome help links the store page and explains the words", /fcoeoabgfenejglbffodgkkbkcdhcgfn/.test(ht) && /Extension<\/b> \(also called an add-on\)/.test(ht)); }
 let r = await worker.fetch(new Request(O + "/account"), env);
 ok("signed out → redirect to /setup?next=account", r.status === 302 && /\/setup\?next=account/.test(r.headers.get("location")), r.status + " " + r.headers.get("location"));
 r = await worker.fetch(new Request(O + "/account", { headers: ck }), env);

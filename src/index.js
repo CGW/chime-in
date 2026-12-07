@@ -868,7 +868,7 @@ export default {
     if (path === "/setup" && request.method === "GET") return handleSetup(request, env, url);
     if (BETA_MODE && path.startsWith("/setup/")) return handleSetupFlow(request, env, url, path, await setupMember(request, env));
     if (BETA_MODE && (path === "/account" || path.startsWith("/account/"))) return handleAccount(request, env, url, path, await setupMember(request, env));
-    if (path === "/install" || path === "/privacy" || path.startsWith("/ext/")) { const r = await handleExt(request, env, url, path); if (r) return path.startsWith("/ext/") ? withCors(r) : r; }
+    if (path === "/install" || path === "/privacy" || path === "/help" || path.startsWith("/help/") || path.startsWith("/ext/")) { const r = await handleExt(request, env, url, path); if (r) return path.startsWith("/ext/") ? withCors(r) : r; }
     if (path === "/" || path === "/buy") return env.BUY_URL ? Response.redirect(env.BUY_URL, 302) : new Response("Chime In by Dreamtech", { status: 200 });
     return new Response("Not found", { status: 404 });
   },

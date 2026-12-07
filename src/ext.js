@@ -1,4 +1,5 @@
 import { ICON_LINKS } from "./icon.js";
+import { helpBody, HELP_CSS } from "./help.js";
 // Chime In extension: server side (install link, pairing, channels, heartbeat).
 //
 // The extension is thin: it reads posts as plain data and posts what it is told. Everything
@@ -315,6 +316,10 @@ function privacyPage() {
 
 export async function handleExt(request, env, url, path) {
   if (path === "/privacy" && request.method === "GET") return privacyPage();
+  if ((path === "/help" || path.startsWith("/help/")) && request.method === "GET") {
+    const { title, html } = helpBody(path.slice(6).replace(/\/$/, ""), url.origin);
+    return htmlResponse(installShell(title, `${header("")}<style>${HELP_CSS}</style><div class="card" style="max-width:760px;margin:6vh auto">${html}</div>`), "");
+  }
   if (path === "/install" && request.method === "GET") return installPage(request, env, url);
   if (!path.startsWith("/ext/")) return null;
   if (path === "/ext/pair" && request.method === "POST") return pair(request, env);
