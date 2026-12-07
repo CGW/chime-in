@@ -171,6 +171,8 @@ async function harvestSkoolCommunities() {
 
 // Background tabs aren't drawn by Chrome, so pages that load more as you scroll (Facebook) stop early.
 // visible: true opens a small window in front instead (used while the member is watching setup).
+const SEPIA = `html{filter:sepia(.85) saturate(.7) brightness(.98)!important}
+body::before{content:"Chime In is reading this page \\2014  it closes by itself";position:fixed;z-index:2147483647;left:50%;top:10px;transform:translateX(-50%);background:#7C2D12;color:#fff;font:600 13px/1 -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;padding:9px 14px;border-radius:999px;box-shadow:0 4px 14px rgba(0,0,0,.25);pointer-events:none}`;
 export async function harvestInTab(url, func, maxMs = 60000, visible = false, world = "ISOLATED", args = []) {
   let win = null, tab;
   if (visible) {
@@ -189,6 +191,9 @@ export async function harvestInTab(url, func, maxMs = 60000, visible = false, wo
   const keep = win ? setInterval(() => chrome.windows.update(win.id, { focused: true, state: "normal" }).catch(() => {}), 4000) : null;
   try {
     await waitForLoad(tab.id, 25000);
+    // Windows Chime In opens itself (Facebook, LinkedIn) are sepia-toned with a small label, so they're easy
+    // to tell apart from your own browsing. Reading is unaffected.
+    if (visible) chrome.scripting.insertCSS({ target: { tabId: tab.id }, css: SEPIA }).catch(() => {});
     const [res] = await Promise.race([
       chrome.scripting.executeScript({ target: { tabId: tab.id }, func, world, args }),
       new Promise((_, rej) => setTimeout(() => rej(new Error("reading the list took too long")), maxMs)),
