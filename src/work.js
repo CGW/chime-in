@@ -49,7 +49,9 @@ export async function handleWork(env, request, m, b) {
       // Setup's "find my accounts" (src/findme.js).
       if (row && s(row.batch).startsWith("find:")) { try { await findResult(env, m, row, r); } catch (e) { console.warn("find", e && e.message); } continue; }
       const pm = row && /^post:(.+)$/.exec(s(row.batch));
-      if (pm) await markItem(env, m.id, pm[1], ok && r.posted ? "posted" : "failed", ok && r.posted ? (r.already ? "was already there" : "") : s(r.error || "not posted").slice(0, 200)).catch(() => {});
+      // Likes and Skool DMs are plain calls (no "posted" flag): a 2xx answer means done.
+      const sent = ok && (r.posted || (row && JSON.parse(row.job || "{}").kind === "fetch" && r.status >= 200 && r.status < 300));
+      if (pm) await markItem(env, m.id, pm[1], sent ? "posted" : "failed", sent ? (r.already ? "was already there" : "") : s(r.error || (r.status ? "Skool answered " + r.status : "not posted")).slice(0, 200)).catch(() => {});
     }
     return { ok: true, saved: results.length };
   }

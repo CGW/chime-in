@@ -311,7 +311,18 @@ async function itemAction(env, m, b) {
     const isLike = /like/i.test(s(o.kind)) && !reply;
     const isNewPost = /promo|new post|own post|intro/i.test(s(o.kind)) && !/comment|reply/i.test(s(o.kind));
     let posting = false;
-    if (to2 === "approved" && /^skool/i.test(s(o.platform)) && url && reply && !isLike && !isNewPost) {
+    const isSkool = /^skool/i.test(s(o.platform));
+    // Likes card: like every post and comment on it (Skool's own vote call, through the extension).
+    if (to2 === "approved" && isSkool && Array.isArray(o.like_targets) && o.like_targets.length) {
+      const ids = await queueJobs(env, m.id, o.like_targets.slice(0, 50).map((pid) => ({ kind: "fetch", method: "PUT", url: `https://api2.skool.com/posts/${encodeURIComponent(pid)}/vote`, headers: { "content-type": "application/json" }, body: { old: "", new: "up" }, approved_item: String(o.n) })), "post:" + it.key);
+      if (ids.length) { o.post_job = ids[ids.length - 1]; posting = true; }
+    }
+    // A Skool DM: sent in that conversation (Skool's own message call, through the extension).
+    else if (to2 === "approved" && isSkool && o.channel_id && reply) {
+      const [id] = await queueJobs(env, m.id, [{ kind: "fetch", method: "POST", url: `https://api2.skool.com/channels/${encodeURIComponent(o.channel_id)}/messages`, headers: { "content-type": "application/json" }, body: { content: reply, attachments: [], video_ids: [] }, approved_item: String(o.n) }], "post:" + it.key);
+      if (id) { o.post_job = id; posting = true; }
+    }
+    else if (to2 === "approved" && isSkool && url && reply && !isLike && !isNewPost) {
       const [id] = await queueJobs(env, m.id, [{ kind: "skool_comment", url, text: reply, approved_item: String(o.n) }], "post:" + it.key);
       if (id) { o.post_job = id; posting = true; }
     }
@@ -319,7 +330,7 @@ async function itemAction(env, m, b) {
     const j = text.lastIndexOf(it.raw);
     if (j < 0) return { error: "changed", message: "Your list changed meanwhile. Reload the page." };
     await db.prepare("UPDATE member_notes SET content=?, updated=? WHERE member_id=? AND file='Drafts'").bind(text.slice(0, j) + raw + text.slice(j + it.raw.length), new Date().toISOString(), m.id).run();
-    return { ok: true, status: o.status, posting, copy: to2 === "approved" && !posting && reply && o.link ? { text: reply, link: o.link } : null, message: posting ? "Approved. Posting on Skool now…" : to2 === "approved" ? (reply && o.link ? "Copied your reply. Open the post and paste it there." : isLike ? "Approved. Likes aren't sent for you yet: open the post and like them yourself." : "Approved. Chime In can't post this one for you: open it and post it yourself.") : to2 === "skipped" ? "Skipped." : "Saved." };
+    return { ok: true, status: o.status, posting, copy: to2 === "approved" && !posting && reply && o.link ? { text: reply, link: o.link } : null, message: posting ? (Array.isArray(o.like_targets) && o.like_targets.length ? "Approved. Liking them on Skool now…" : o.channel_id ? "Approved. Sending your message on Skool now…" : "Approved. Posting on Skool now…") : to2 === "approved" ? (reply && o.link ? "Copied your reply. Open the post and paste it there." : isLike ? "Approved. Likes aren't sent for you yet: open the post and like them yourself." : "Approved. Chime In can't post this one for you: open it and post it yourself.") : to2 === "skipped" ? "Skipped." : "Saved." };
   }
   if (draft && draft !== it.draft) {
     raw = it.draft && raw.includes(it.draft) ? raw.replace(it.draft, draft.replace(/"/g, "'")) : raw + ` | DRAFT: "${draft.replace(/"/g, "'")}" | edited in the app`;
@@ -444,6 +455,9 @@ export function describeJob(j) {
     case "skool_comments": return `Reading the comments on a post in ${name || "a Skool community"} to see who's waiting for a reply…`;
     case "ig_profile": return mt.home ? `Opening your Instagram ${name} to find your recent posts…` : `Opening ${name} on Instagram to find their recent posts…`;
     case "yt_videos": return `Listing ${own || "the "}recent YouTube videos on ${name || "the channel"}…`;
+    case "skool_dms": return "Checking your Skool messages for people waiting on you…";
+    case "skool_dm_thread": return `Reading your Skool conversation with ${s(mt.person) || "someone"} and drafting a reply…`;
+    case "dm_inbox": return `Checking your ${ch} messages for people waiting on you…`;
   }
   const w = s(mt.what);
   if (/LinkedIn/.test(w) && /notifications/.test(w)) return "Reading your LinkedIn notifications for comments and mentions on your posts…";

@@ -50,6 +50,11 @@ export function sweepJobs(plan, st) {
     else if (g.platform === "substack" && !/^https:\/\/([a-z0-9-]+\.)?substack\.com\//i.test(s(g.url))) continue; // own-domain newsletters: not readable by the extension yet
     else add({ kind: "page", url: g.url, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "recent posts from an account they follow: last 48 hours" } });
   }
+  // DMs: people waiting on them. Skool through its own data (no window); the others from the inbox page.
+  const dmOn = (p) => chans.has(p) && !(st && st.dms && st.dms[p] === false);
+  if (dmOn("skool")) add({ kind: "fetch", url: "https://api2.skool.com/self/chat-channels?offset=0&limit=30&last=true&unread-only=false", meta: { ch: "skool", home: true, name: "Skool messages", step: "skool_dms" } });
+  const INBOX = { instagram: "https://www.instagram.com/direct/inbox/", linkedin: "https://www.linkedin.com/messaging/", facebook: "https://www.facebook.com/messages/t/" };
+  for (const [p, u] of Object.entries(INBOX)) if (dmOn(p)) add({ kind: "page", url: u, visible: p !== "instagram", wait: 2500, scrolls: 1, links: true, meta: { ch: p, home: true, name: LABEL[p] + " messages", step: "dm_inbox" } });
   const feed = { instagram: "https://www.instagram.com/", linkedin: "https://www.linkedin.com/feed/", substack: "https://substack.com/notes" };
   for (const f of plan.feeds || []) {
     if (!chans.has(f) || !feed[f]) continue;
@@ -69,8 +74,10 @@ export async function startSweep(env, m, plan, st, kind = "rerun") {
   const off = wanted.filter((c) => !on.includes(c));
   const jobs = sweepJobs({ ...plan, channels: on }, st);
   const ids = await queueJobs(env, m.id, jobs, "sweep:" + id);
-  const stats = { ch: {} };
+  const stats = { ch: {}, likes: [] };
   for (const c of plan.channels || []) stats.ch[c] = { read: 0, failed: 0, found: 0, kept: 0, dropped: {} };
+  // Promos: groups whose rules allow a promo today (at most 3 a run), drafted when the reading is done.
+  stats.promos = (plan.check_today || []).filter((g) => g.promo_today && on.includes(g.platform)).slice(0, 3).map((g) => ({ platform: g.platform, id: g.id, name: g.name, url: g.url || "", rules: typeof g.rules === "string" ? g.rules : JSON.stringify(g.rules || {}), quote: s(g.rule_quote).slice(0, 600) }));
   await db.prepare("INSERT INTO sweep_runs (id, member_id, started, status, total, stats, kind) VALUES (?,?,?,?,?,?,?)").bind(id, m.id, now(), "running", ids.length, JSON.stringify(stats), kind).run();
   await appendDrafts(env, m.id, `\n## Sweep ${today(st)} (Chime In app ${kind === "daily" ? "daily run" : "re-run"}, run ${id}, started ${now().slice(11, 16)} UTC)`);
   const notes = [];
@@ -97,6 +104,9 @@ export async function sweepResult(env, m, jobRow, r) {
     else if (meta.step === "ig_profile") await igProfile(env, m, runId, meta, r, add);
     else if (meta.step === "yt_videos") await ytVideos(env, m, runId, meta, r, add);
     else if (meta.step === "text") items.push(...await fromText(env, m, st, meta, job, r, add));
+    else if (meta.step === "skool_dms") await skoolDms(env, m, runId, meta, r, add);
+    else if (meta.step === "skool_dm_thread") items.push(...await skoolDmThread(env, m, st, meta, r, add));
+    else if (meta.step === "dm_inbox") items.push(...await dmInbox(env, m, st, meta, job, r, add));
   } catch (e) { add.failed = 1; add.dropped["error: " + s(e && e.message).slice(0, 80)] = 1; }
   if (add.read && meta.id && !meta.home && (meta.step === "skool_feed" || (meta.step === "text" && meta.ch !== "instagram" && !/feed/i.test(s(meta.name))) || meta.step === "ig_profile"))
     await env.DB.prepare("INSERT INTO member_sweeps (member_id,platform,group_id,last_swept) VALUES (?,?,?,?) ON CONFLICT(member_id,platform,group_id) DO UPDATE SET last_swept=excluded.last_swept").bind(m.id, ch, s(meta.id), now()).run().catch(() => {});
@@ -137,7 +147,7 @@ async function skoolFeed(env, m, runId, meta, r, add) {
     url: `https://api2.skool.com/posts/${p.id}/comments?group-id=${gid}&limit=50&pinned=true`,
     meta: {
       ch: "skool", step: "skool_comments", home: !!meta.home, name: meta.name, id: meta.id, rules: meta.rules, me,
-      post: { id: p.id, slug: p.name, title: s(p.metadata && p.metadata.title), content: s(p.metadata && p.metadata.content).slice(0, 4000), author: p.user ? [p.user.firstName, p.user.lastName].filter(Boolean).join(" ") : "", author_id: p.userId, created: p.createdAt, comments: (p.metadata && p.metadata.comments) || 0 },
+      post: { id: p.id, slug: p.name, title: s(p.metadata && p.metadata.title), content: s(p.metadata && p.metadata.content).slice(0, 4000), author: p.user ? [p.user.firstName, p.user.lastName].filter(Boolean).join(" ") : "", author_id: p.userId, created: p.createdAt, comments: (p.metadata && p.metadata.comments) || 0, voted: s(p.metadata && p.metadata.myVote) === "up" },
     },
   }));
   await queueJobs(env, m.id, jobs, "sweep:" + runId);
@@ -168,6 +178,10 @@ async function skoolThread(env, m, st, meta, r, add) {
       cands.push({ ...base, kind: "reply", person: c.who, original: c.text });
     }
     if (P.author_id !== me && !mine.length && Date.now() - Date.parse(P.created) < 7 * DAY) cands.unshift({ ...base, kind: "top comment", person: P.author, original: P.content || P.title });
+    // Likes for their own communities: the post (if they haven't liked it) and others' comments from the last 7 days.
+    add.likes = [];
+    if (P.author_id !== me && !P.voted && Date.now() - Date.parse(P.created) < 7 * DAY) add.likes.push({ id: P.id, what: "post", who: P.author, text: s(P.title || P.content).slice(0, 80), link });
+    for (const c of flat) if (c.uid !== me && Date.now() - Date.parse(c.at) < 7 * DAY) add.likes.push({ id: c.id, what: "comment", who: c.who, text: c.text.slice(0, 80), link });
   } else {
     if (mine.length) { add.dropped["already answered"] = (add.dropped["already answered"] || 0) + 1; return []; }
     cands.push({ ...base, kind: "comment", person: P.author, original: (P.title ? P.title + "\n" : "") + P.content });
@@ -224,6 +238,60 @@ async function fromText(env, m, st, meta, job, r, add) {
     items.push({ platform: meta.ch, community: meta.name, post_title: s(x.post_title).slice(0, 140), post_author: s(x.post_author), kind: s(x.kind) || "comment", person: s(x.person), link: /^https:\/\//.test(link) ? link : job.url, post_date: s(x.post_date), original: s(x.original).slice(0, 3000), context: s(x.context).slice(0, 400), draft: s(x.draft), tag: s(x.tag), bucket: meta.home ? "home" : "outreach", rule: meta.home ? "home" : "outside", ai_risk: s(x.ai_risk) || "low" });
   }
   return await checkDrafts(env, items);
+}
+
+// ---------- DMs ----------
+// Skool conversations whose last message is theirs (last 7 days): read each one, then draft a reply.
+async function skoolDms(env, m, runId, meta, r, add) {
+  let j; try { j = JSON.parse(s(r.body)); } catch { add.failed = 1; add.dropped["couldn't read Skool messages"] = 1; return; }
+  add.read = 1;
+  const waiting = (j.channels || []).filter((c) => c.last_message && c.user && s(c.last_message.metadata && c.last_message.metadata.src) === s(c.user.id) && Date.now() - Date.parse(c.last_message_at || c.updated_at) < 7 * DAY);
+  add.found = waiting.length;
+  if (!waiting.length) { add.dropped["no messages waiting on you"] = 1; return; }
+  const jobs = waiting.slice(0, 6).map((c) => ({ kind: "fetch", url: `https://api2.skool.com/channels/${c.id}/messages?after=1`, meta: { ch: "skool", home: true, name: "Skool messages", step: "skool_dm_thread", channel_id: c.id, person: [c.user.first_name, c.user.last_name].filter(Boolean).join(" ") || s(c.user.name), person_id: c.user.id, last: s(c.last_message.metadata && c.last_message.metadata.content).slice(0, 2000), last_at: c.last_message_at } }));
+  await queueJobs(env, m.id, jobs, "sweep:" + runId);
+  await env.DB.prepare("UPDATE sweep_runs SET total=total+? WHERE id=?").bind(jobs.length, runId).run();
+}
+async function skoolDmThread(env, m, st, meta, r, add) {
+  let j; try { j = JSON.parse(s(r.body)); } catch { j = {}; }
+  const msgs = (j.messages || []).slice().sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).slice(-12);
+  const convo = msgs.length ? msgs.map((x) => `${s(x.metadata && x.metadata.src) === s(meta.person_id) ? meta.person : "THEM (the member you write for)"}: ${s(x.metadata && x.metadata.content).slice(0, 600)}`).join("\n") : `${meta.person}: ${meta.last}`;
+  add.read = 1;
+  const sot = await note(env, m.id, "SOT");
+  const out = await call(env, "haiku", system(sot) + "\n\nThis is a private direct message on Skool. Answer the last message as them, warm and short, like a person texting back. Never pitch unless they asked about an offer. If nothing needs saying back, answer with SKIP only.", `Conversation (oldest first):\n${convo.slice(-6000)}`);
+  const draft = s(out.text).replace(/^["“]|["”]$/g, "").trim();
+  if (!draft || /^SKIP\b/i.test(draft)) { add.dropped["nothing to answer"] = (add.dropped["nothing to answer"] || 0) + 1; return []; }
+  return await checkDrafts(env, [{ platform: "skool", community: "Skool messages", kind: "DM", person: meta.person, link: "https://www.skool.com/chat?ch=" + meta.channel_id, channel_id: meta.channel_id, post_date: s(meta.last_at).slice(0, 10), original: meta.last || (msgs.length ? s(msgs[msgs.length - 1].metadata && msgs[msgs.length - 1].metadata.content) : ""), context: msgs.length > 1 ? `Conversation of ${msgs.length} messages; they wrote last.` : "They wrote last.", draft, tag: "[adds: an answer to someone waiting on you]", bucket: "home", rule: "home", ai_risk: "low" }]);
+}
+// Instagram, LinkedIn, Facebook inboxes: who is waiting on them (from the inbox list). Inbox previews are too
+// short to answer well, so these are "write it yourself" cards that open the conversation.
+async function dmInbox(env, m, st, meta, job, r, add) {
+  let pg; try { pg = JSON.parse(s(r.body)); } catch { pg = { text: s(r.body) }; }
+  const text = s(pg.text).slice(0, 15000);
+  if (text.length < 100) { add.failed = 1; add.dropped[/log ?in|sign ?in/i.test(text) ? "not signed in" : "inbox didn't load"] = 1; return []; }
+  add.read = 1;
+  const links = (pg.links || []).filter((l) => /\/direct\/t\/|\/messaging\/thread\/|\/messages\/t\/|\/messages\/e2ee\/t\//.test(s(l[0]))).slice(0, 60).map((l, i) => `[L${i}] ${s(l[0]).replace(/\?.*$/, "")} ${s(l[1]).replace(/\s+/g, " ").slice(0, 80)}`);
+  const out = await call(env, "haiku", `You read a ${LABEL[meta.ch]} messages inbox (page text). List the conversations where the OTHER person sent the last message (the preview does not start with "You:" or "You sent") in the last 7 days, skipping ads, spam, automated or group notifications. Answer with JSON only: {"waiting":[{"person":"<name>","preview":"<their last words as shown>","when":"<as shown>","link":"<L number of that conversation, else empty>"}]} (at most 6).`, `LINKS:\n${links.join("\n") || "(none)"}\n\nINBOX TEXT:\n"""${text}"""`);
+  const w = (parseJson(out.text).waiting || []).slice(0, 6);
+  add.found = w.length;
+  if (!w.length) { add.dropped["no messages waiting on you"] = 1; return []; }
+  return w.map((x) => { const li = /^\[?L(\d+)\]?$/.exec(s(x.link).trim()); const link = li && links[+li[1]] ? links[+li[1]].split(" ")[1] : job.url; return { status: "write-it-yourself", platform: meta.ch, community: LABEL[meta.ch] + " messages", kind: "DM", person: s(x.person).slice(0, 80), link, original: s(x.preview).slice(0, 500), context: `Waiting on you${x.when ? " since " + s(x.when) : ""}. Open the conversation to read it all and answer.`, draft: "", bucket: "home", rule: "home", ai_risk: "low" }; });
+}
+
+// ---------- promos ----------
+// One promo for a group whose rules allow it today, from their offers and focus (SOT §3). Posted by them
+// (copied, group opened), never automatically.
+async function draftPromo(env, m, st, g) {
+  const sot = await note(env, m.id, "SOT");
+  const pick = (h) => { const i = sot.indexOf(h); if (i < 0) return ""; const j = sot.indexOf("\n## ", i + 3); return sot.slice(i, j < 0 ? undefined : j).slice(0, 3000); };
+  const offers = pick("## §3") || pick("## 3.") || pick("## §1") || "";
+  if (!offers && !sot) return null;
+  const out = await call(env, "haiku", system(sot) + `\n\nWrite ONE promotional post for this community, following its rules exactly (where, format, links allowed). Lead with something useful or a proof point, then say plainly what the offer is and who it's for, then one clear next step with the link from their notes. Only facts from their notes. Short, plain, no hype, no emojis unless the rules or their voice use them. Answer with JSON only: {"title":"<post title, if the community uses titles>","post":"<the post>"}`, `Community: ${g.name} (${g.platform})\nRules: ${g.rules}\nRule wording: ${g.quote}\n\nTheir offers, facts and focus:\n${offers || sot.slice(0, 3000)}`);
+  const j = parseJson(out.text);
+  const post = s(j.post).trim();
+  if (!post) return null;
+  const [chk] = await checkDrafts(env, [{ platform: g.platform, community: g.name, kind: "promo post", post_title: s(j.title).slice(0, 140), person: "", link: g.url || (g.platform === "skool" ? "https://www.skool.com/" + g.id : ""), original: "Your promo for today: this community's rules allow one. " + (g.quote || ""), context: "You post it yourself: the post is copied and the community opens.", draft: (j.title ? s(j.title) + "\n\n" : "") + post, tag: "[promo]", bucket: "promo", rule: g.rules.slice(0, 300), ai_risk: "low" }]);
+  return chk;
 }
 
 // ---------- drafting ----------
@@ -317,6 +385,7 @@ async function bump(env, runId, ch, add) {
   const c = st.ch[ch] || (st.ch[ch] = { read: 0, failed: 0, found: 0, kept: 0, dropped: {} });
   c.read += add.read; c.failed += add.failed; c.found += add.found; c.kept += add.kept;
   for (const [k, v] of Object.entries(add.dropped)) c.dropped[k] = (c.dropped[k] || 0) + v;
+  if (add.likes && add.likes.length) { st.likes = st.likes || []; const seen = new Set(st.likes.map((x) => x.id)); for (const x of add.likes) if (!seen.has(x.id) && st.likes.length < 50) { st.likes.push(x); seen.add(x.id); } }
   await env.DB.prepare("UPDATE sweep_runs SET stats=? WHERE id=?").bind(JSON.stringify(st), runId).run();
 }
 
@@ -328,6 +397,16 @@ async function maybeFinish(env, m, runId, st) {
   if (left && left.n > 0) return;
   await db.prepare("UPDATE sweep_runs SET status='done', finished=? WHERE id=? AND status='running'").bind(now(), runId).run();
   let stats; try { stats = JSON.parse(run.stats || "{}"); } catch { stats = {}; }
+  const extra = [];
+  // One Likes card for their own communities: Approve likes them all (on Skool, through the extension).
+  if ((stats.likes || []).length) {
+    const L = stats.likes.slice(0, 50);
+    const posts = L.filter((x) => x.what === "post").length;
+    extra.push({ platform: "skool", community: "Your communities", kind: "likes", bucket: "home", person: "", link: L[0].link, original: `Like ${L.length} thing${L.length === 1 ? "" : "s"} in your own communities (${posts} post${posts === 1 ? "" : "s"}, ${L.length - posts} comment${L.length - posts === 1 ? "" : "s"}) from the last 7 days:\n` + L.map((x) => `• ${x.who}: ${x.text}${x.text.length >= 80 ? "…" : ""}`).join("\n"), draft: "", like_targets: L.map((x) => x.id), tag: "[support]", ai_risk: "low" });
+  }
+  // Promos where the rules allow one today.
+  for (const g of stats.promos || []) { try { const pr = await draftPromo(env, m, st, g); if (pr) extra.push(pr); } catch (e) {} }
+  if (extra.length) { await saveItems(env, m.id, st, extra); const c = (stats.ch.skool = stats.ch.skool || { read: 0, failed: 0, found: 0, kept: 0, dropped: {} }); c.kept += extra.length; }
   const lines = [];
   for (const [ch, c] of Object.entries(stats.ch || {})) {
     const why = Object.entries(c.dropped || {}).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${v} ${k}`).join(", ");

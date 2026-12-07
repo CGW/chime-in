@@ -35,7 +35,7 @@ await DB.prepare("INSERT INTO device_channels (device_id,channel,enabled,state) 
   await DB.prepare("DELETE FROM member_notes WHERE member_id='m1' AND file='Drafts'").run();
 }
 const plan = { channels: ["skool", "facebook"], home: [{ platform: "skool", id: "tm", name: "Tech Mastery" }], check_today: [{ platform: "skool", id: "club", name: "Club", rules: { level: "help only" } }, { platform: "facebook", id: "fbg", name: "FB Group", url: "https://www.facebook.com/groups/fbg/" }], feeds: [] };
-const run = await startSweep(env, { id: "m1" }, plan, { timezone: "Europe/Rome" });
+const run = await startSweep(env, { id: "m1" }, plan, { timezone: "Europe/Rome", dms: { skool: false, facebook: false } });
 ok("run starts with one job per place", run.jobs === 3, JSON.stringify(run));
 const m = { id: "m1" };
 const take = async () => (await handleWork(env, new Request("https://t.test/ext/work"), m, {})).jobs;
@@ -64,7 +64,7 @@ const w = items.filter((x) => x.status === "waiting");
 ok("home: Vanessa waiting gets a reply; Bob (answered) doesn't", w.some((x) => x.person === "Vanessa C" && x.kind === "reply") && !w.some((x) => x.person === "Bob D"), JSON.stringify(w.map((x) => x.person)));
 ok("outside Skool post gets a comment draft with the post link", w.some((x) => x.person === "Ana B" && x.link === "https://www.skool.com/club/help-claude"));
 ok("Facebook: Haiku picked a post from the page text, with its permalink", w.some((x) => x.platform === "facebook" && x.link === "https://www.facebook.com/groups/fbg/posts/123/"));
-ok("every draft has a detector score and a found time", w.every((x) => /^\d+\/10/.test(x.detector) && /T\d\d:\d\d/.test(x.found)));
+ok("every draft has a detector score and a found time", w.filter((x) => x.kind !== "likes").every((x) => /^\d+\/10/.test(x.detector) && /T\d\d:\d\d/.test(x.found)));
 const info = items.filter((x) => x.status === "info").map((x) => x.original);
 ok("when the last result is in, one summary per channel", info.some((t) => /^Skool: read \d+ pages?/.test(t)) && info.some((t) => /^Facebook: read 1 page, 7 fresh, 1 kept \(dropped: 4 promo, 2 off-theme\)/.test(t)), info.join(" || "));
 const r = await DB.prepare("SELECT status FROM sweep_runs WHERE id=?").bind(run.id).first();
@@ -127,4 +127,13 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   await findResult(env, { id: "m1" }, { batch: "find:" + st0.run, job: JSON.stringify({ meta: { step: "ig_me", extra: true } }) }, { ok: true, body: JSON.stringify({ text: "bio here" }) });
   const st = await findStatus(env, { id: "m1" });
   ok("late Instagram bio keeps the search finished", st.done === true && st.sources.instagram === "bio here", JSON.stringify({ done: st.done, ig: st.sources && st.sources.instagram }));
+}
+
+// DMs, likes and promos in app runs (7 Dec).
+{
+  const { sweepJobs } = await import(SRC + "/sweep.js");
+  const js = sweepJobs({ channels: ["skool", "instagram", "linkedin"], home: [], check_today: [], feeds: [] }, {});
+  ok("DMs are read: Skool messages by data, Instagram and LinkedIn inboxes", js.some((j) => j.meta.step === "skool_dms") && js.filter((j) => j.meta.step === "dm_inbox").length === 2, js.map((j) => j.meta.step).join(","));
+  const js2 = sweepJobs({ channels: ["skool"], home: [], check_today: [], feeds: [] }, { dms: { skool: false } });
+  ok("DMs switched off for a channel aren't read", !js2.some((j) => j.meta.step === "skool_dms"));
 }
