@@ -111,8 +111,11 @@ async function check(id, withGroups) {
       console.warn("[Chime In]", c.error);
     }
   }
-  channels[id] = c;
-  await set({ channels });
+  // Save only this channel, on a fresh copy: another check or the heartbeat may have saved in the meantime,
+  // and writing back the copy read before the slow network reads would undo it (Instagram kept switching off).
+  const fresh = await channelState();
+  fresh[id] = c;
+  await set({ channels: fresh });
   await report(groups ? { groups: { [id]: groups.slice(0, 500) } } : {});
   return { ok: true, channel: c };
 }
@@ -137,11 +140,14 @@ async function syncSettings() {
 // Heartbeat: tell the server we're alive and re-check sign-ins (cheap: cookie reads only).
 async function heartbeat() {
   if (!(await account())) return;
-  const channels = await channelState();
+  const seen = {};
   for (const c of CHANNELS) {
-    if (!channels[c.id].enabled) continue;
-    channels[c.id].state = await checkSignIn(c);
+    if (!(await channelState())[c.id].enabled) continue;
+    seen[c.id] = await checkSignIn(c);
   }
+  // Only the sign-in state changes here, on a fresh copy (never switch a channel on or off from an old copy).
+  const channels = await channelState();
+  for (const [id, st] of Object.entries(seen)) if (channels[id].enabled) channels[id].state = st;
   await set({ channels });
   await report();
   await syncSettings();
