@@ -64,6 +64,11 @@ export async function handleAccount(request, env, url, path, m) {
     if (tok) await env.DB.prepare("DELETE FROM web_sessions WHERE hash=? AND member_id=?").bind(await sha256hex(tok), m.id).run();
     return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json", "cache-control": "no-store", "set-cookie": "ci_setup=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax" } });
   }
+  if (path === "/account/rerun" && request.method === "POST") {
+    if (!sameOrigin(request, url) || request.headers.get("x-ci-csrf") !== (await csrfFor(((request.headers.get("cookie") || "").match(/(?:^|;\s*)ci_setup=([^;]+)/) || [])[1] || ""))) return json({ error: "forbidden" }, 403);
+    let b = {}; try { b = await request.json(); } catch {}
+    return json(await rerunAction(env, m, b));
+  }
   if (path === "/account/status" && request.method === "GET") return json(await extStatus(env, m));
   if (path === "/account/recheck" && request.method === "POST") return accountRecheck(request, env, url, m);
   if ((path === "/account/item" || path === "/account/chat") && request.method === "POST") {
@@ -192,7 +197,7 @@ async function accountPage(env, url, m) {
 <div class="app"><nav class="side" id="side"><div class="brand sbrand">${LOGO}<span>Chime In</span></div>
 <a href="#list" data-go="list" class="on">Today's List</a><a href="#channels" data-go="channels">Channels</a><a href="#settings" data-go="settings">Settings</a><a href="#targets" data-go="targets">Targets</a><div class="sfoot"><span class="who">Signed in as <b>${esc(m.email)}</b></span><button type="button" class="logout" id="logout">Log out</button></div></nav>
 <main id="acct" data-csrf="${esc(csrf)}" data-email="${esc(m.email)}">
-<div class="page" data-page="list">${listPage(drafts, st.timezone, homeKeys(st, groups))}</div>
+<div class="page" data-page="list">${listPage(drafts, st.timezone, homeKeys(st, groups), await rerunUse(env, m, st.timezone))}</div>
 <div class="page" data-page="channels" hidden>
 <section class="lead"><div class="eye">Your account</div><h1>Channels</h1>
 <p class="big">The sites Chime In works on, as the Chime In extension sees them in this browser.</p>
@@ -314,6 +319,33 @@ async function itemAction(env, m, b) {
   return { ok: true, status: to || it.status.split(/\s/)[0], message: to === "approved" ? "Approved. It goes out with your next run." : to === "skipped" ? "Skipped." : "Saved." };
 }
 
+// "Clear and re-run" (Christopher, 7 Dec): clears today's list and starts a fresh run in a new Claude chat.
+// At most once a day and RERUN_PER_MONTH times a month (the scheduled daily run doesn't count).
+export const RERUN_PER_MONTH = 8;
+const RUN_NOW_URL = "claude://claude.ai/new?q=" + encodeURIComponent("Run my Chime In daily sweep now: call chimein_start and follow it.");
+async function rerunUse(env, m, tz) {
+  const day = (d) => { try { return new Date(d).toLocaleDateString("en-CA", { timeZone: tz || "Europe/Rome" }); } catch { return new Date(d).toISOString().slice(0, 10); } };
+  const today = day(Date.now());
+  const rows = (await env.DB.prepare("SELECT at FROM member_reruns WHERE member_id=? AND at>?").bind(m.id, new Date(Date.now() - 40 * 864e5).toISOString()).all().catch(() => ({ results: [] }))).results || [];
+  const month = rows.filter((r) => day(r.at).slice(0, 7) === today.slice(0, 7)).length;
+  return { today: rows.some((r) => day(r.at) === today), left: Math.max(0, RERUN_PER_MONTH - month) };
+}
+async function rerunAction(env, m, b) {
+  const { settings: st } = await getSettings(env, m.id);
+  const u = await rerunUse(env, m, st.timezone);
+  if (u.today) return { error: "limit", message: "You've already cleared and re-run today. You can do it again tomorrow; your scheduled run still happens as usual." };
+  if (u.left <= 0) return { error: "limit", message: `You've used all ${RERUN_PER_MONTH} re-runs this month. Your scheduled daily run still happens as usual.` };
+  if (!b.confirm) return { ok: true, ask: true, left: u.left };
+  const db = env.DB;
+  const t = new Date().toISOString();
+  const row = await db.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='Drafts'").bind(m.id).first();
+  const mark = `\n## Cleared by you ${t} (Clear and re-run): everything above is cleared. Don't carry it into the new list; approved items above still get posted.\n`;
+  if (row) await db.prepare("UPDATE member_notes SET content=?, updated=? WHERE member_id=? AND file='Drafts'").bind(s(row.content) + mark, t, m.id).run();
+  await db.prepare("DELETE FROM sweep_plans WHERE member_id=?").bind(m.id).run().catch(() => {});
+  await db.prepare("INSERT INTO member_reruns (member_id, at) VALUES (?,?)").bind(m.id, t).run();
+  return { ok: true, cleared: true, left: u.left - 1, start_url: RUN_NOW_URL, message: "Cleared. A new Claude chat is opening to run your sweep. Keep it open: your new list fills in here as it goes (reload to see it)." };
+}
+
 // "Ask Chime In": Haiku on Dreamtech's key, with this member's notes, list and settings. Answers only.
 async function chatAction(env, m, b) {
   if (!env.ANTHROPIC_API_KEY) return { answer: "The chat isn't switched on yet." };
@@ -349,6 +381,7 @@ export function parseDrafts(text) {
       try { const o = JSON.parse(line.slice(5)); if (o && o.n != null) items.push({ json: true, raw: line, o }); } catch (e) { /* skip a broken line */ }
       continue;
     }
+    if (line.startsWith("## Cleared by you")) { items.length = 0; cur = null; continue; }
     const m = line.match(/^(\d+)\.\s+(.*)$/);
     if (m) { cur = { n: +m[1], raw: line, body: m[2] }; items.push(cur); continue; }
     if (/^#/.test(line)) { cur = null; continue; }
@@ -411,7 +444,7 @@ export function bucketOf(it, keys) {
   return "outreach";
 }
 
-function listPage(drafts, tz, keys = new Set()) {
+function listPage(drafts, tz, keys = new Set(), rr = { today: false, left: RERUN_PER_MONTH }) {
   let today;
   try { today = new Date().toLocaleDateString("en-US", { timeZone: tz || "Europe/Rome", month: "short", day: "numeric", year: "numeric" }); } catch { today = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); }
   const items = parseDrafts(drafts);
@@ -427,7 +460,8 @@ ${it.context ? `<p class="ctx"><b>Context:</b> ${esc(it.context)}</p>` : ""}
 ${/like/i.test(it.kind + " " + it.where + " " + it.title) && !/likes? only/i.test(it.status) && !it.draft ? (it.original ? "" : `<p class="ctx">${esc(it.title || it.where)}</p>`) : `<div class="lbl">Draft</div><textarea class="draft" aria-label="Draft ${i + 1}" placeholder="No draft yet: write yours here">${esc(it.draft)}</textarea>`}
 <div class="ifoot">${it.risk ? `<span class="risk ${lvl(it.risk)}">${esc(it.risk)}</span>` : "<span></span>"}<div class="acts"><button type="button" class="btn3 rm" data-do="skip">Skip</button><button type="button" class="btn3 addc" data-do="approve">Approve</button></div></div>
 <p class="meta" data-f="msg" role="status"></p></div>`).join("");
-  return `<section class="lead"><div class="eye">Today ${esc(today)}</div><h1>Today's List</h1><p class="big">${items.length ? items.length + " items for you to look at. Approve, edit or skip each one. Approve a Skool reply and Chime In posts it right away from your browser. Everything else you approve goes out with your next daily run." : "Nothing waiting right now. Your next list arrives after your next daily run."}</p></section>
+  return `<section class="lead"><div class="eye">Today ${esc(today)}</div><h1>Today's List</h1><p class="big">${items.length ? items.length + " items for you to look at. Approve, edit or skip each one. Approve a Skool reply and Chime In posts it right away from your browser. Everything else you approve goes out with your next daily run." : "Nothing waiting right now. Your next list arrives after your next daily run."}</p>
+<div class="rerun"><button type="button" class="btn3" id="rerun"${rr.today || rr.left <= 0 ? " disabled" : ""}>Clear and re-run</button><span class="m" id="rerun-msg">${rr.today ? "Already re-run today. Next one tomorrow." : rr.left <= 0 ? "No re-runs left this month." : `Clears this list and runs a fresh sweep now. Once a day, ${rr.left} left this month.`}</span></div></section>
 <div class="lcols"><div class="lmain">${filters}${cards}</div>
 <aside class="chat" id="chat"><div class="chead"><h2>Ask Chime In</h2><button type="button" class="cclose" id="chat-close" aria-label="Close chat">×</button></div><p class="m">Ask about today's list, your settings or your notes. For example: "why is item 3 on the list?", "make item 5 warmer", "which groups did you read today?"</p><div class="log" id="chat-log"></div><div class="cin"><textarea id="chat-q" rows="5" placeholder="Type a question… (Enter sends, Shift+Enter for a new line)" aria-label="Ask Chime In"></textarea><div class="cbtns"><button type="button" class="clr" id="chat-clear">Clear chat</button><button type="button" class="btn2" id="chat-go">Send</button></div></div></aside></div>
 <button type="button" class="chatfab" id="chatfab" aria-controls="chat">💬 Ask Chime In</button>`;
@@ -521,6 +555,7 @@ main{flex:1;max-width:1040px;margin:0 auto;padding:28px 32px}
 .usage{margin:6px 0 14px;padding:16px 18px;border:1px solid #F0EBE3;border-radius:12px}.usage>b{display:block;margin-bottom:10px}.seg{display:inline-flex;border:1px solid #DDD5C9;border-radius:999px;overflow:hidden;margin:0 0 10px}.usage .m{margin:0}.seg label{margin:0;flex-direction:row}.seg input{position:absolute;opacity:0}.seg span{padding:8px 18px;cursor:pointer;font-weight:600}.seg input:checked+span{background:#B54A22;color:#fff}
 .lcols{display:flex;gap:20px;align-items:flex-start}.lmain{flex:1;min-width:0}
 .ifilter{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}.ifilter button{font:inherit;font-size:14px;font-weight:700;padding:7px 14px;border-radius:999px;border:1px solid #E4DED4;background:#fff;color:#1C1A17;cursor:pointer}.ifilter button span{font-weight:600;color:#6B645B;margin-left:4px}.ifilter button.on{background:#1C1A17;color:#fff;border-color:#1C1A17}.ifilter button.on span{color:#d8d2c8}.ifilter button:disabled{opacity:.45;cursor:default}.lmain .item[hidden]{display:none}
+.rerun{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:10px}.rerun .m{color:#6B645B;font-size:14px}.rerun button:disabled{opacity:.5;cursor:default}
 .chat{position:fixed;top:0;right:0;bottom:0;width:380px;background:#fff;border-left:1px solid #E9E3DA;padding:18px 18px 16px;display:flex;flex-direction:column;z-index:30}.chat .log{flex:1;min-height:120px;overflow:auto;font-size:14px;margin:6px 0}
 .chat .cin textarea{width:100%;box-sizing:border-box;min-height:120px;resize:vertical;font:inherit;font-size:15px;line-height:1.5;padding:10px 12px;border:1px solid #DDD5C9;border-radius:10px}
 .chat .cbtns{display:flex;justify-content:space-between;align-items:center;margin-top:8px}.chat .clr{background:none;border:0;color:#6B645B;font:inherit;font-size:13px;text-decoration:underline;cursor:pointer;padding:0}
@@ -583,6 +618,12 @@ if(x)x.addEventListener('click',function(){c.classList.remove('open');});})();
 (function(){var b=document.getElementById('burger'),side=document.getElementById('side');if(!b||!side)return;
 b.addEventListener('click',function(){var o=side.classList.toggle('open');b.setAttribute('aria-expanded',o?'true':'false');});
 [].slice.call(side.querySelectorAll('a')).forEach(function(a){a.addEventListener('click',function(){side.classList.remove('open');b.setAttribute('aria-expanded','false');});});})();
+// Clear and re-run: asks once, then clears the list and opens a new Claude chat that runs the sweep.
+(function(){var b=document.getElementById('rerun'),msg=document.getElementById('rerun-msg');if(!b)return;var root=document.getElementById('acct');
+function go(confirm){b.disabled=true;fetch('/account/rerun',{method:'POST',headers:{'content-type':'application/json','x-ci-csrf':root.dataset.csrf},body:JSON.stringify({confirm:!!confirm})}).then(function(r){return r.json()}).then(function(d){
+if(d.ask){b.disabled=false;msg.innerHTML='';var t=document.createElement('span');t.textContent='Clear today\u2019s list and start a fresh run now? ('+d.left+' left this month) ';var y=document.createElement('button');y.type='button';y.className='btn3 addc';y.textContent='Yes, clear and re-run';y.onclick=function(){go(true)};var n=document.createElement('button');n.type='button';n.className='btn3 rm';n.textContent='Cancel';n.onclick=function(){msg.textContent='Nothing changed.';};msg.appendChild(t);msg.appendChild(y);msg.appendChild(document.createTextNode(' '));msg.appendChild(n);return;}
+msg.textContent=d.message||d.error||'';if(d.cleared){[].slice.call(document.querySelectorAll('.lmain .item')).forEach(function(c){c.remove()});if(d.start_url)location.href=d.start_url;}}).catch(function(){b.disabled=false;msg.textContent='Something went wrong. Try again.';});}
+b.addEventListener('click',function(){go(false)});})();
 // Log out (bottom of the left menu).
 (function(){var b=document.getElementById('logout');if(!b)return;b.addEventListener('click',function(){b.disabled=true;b.textContent='Logging out…';fetch('/account/logout',{method:'POST'}).then(function(){location.href='/setup';},function(){location.href='/setup';});});})();
 // Left menu: four pages, remembered in the address (#list, #channels, #settings, #targets).

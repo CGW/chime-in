@@ -162,6 +162,18 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   ok("filter bar shows All | Home | Outreach | Promotions above the items", /class="ifilter"[\s\S]*All[\s\S]*Home[\s\S]*Outreach[\s\S]*Promotions/.test(fh) && fh.indexOf('class="ifilter"') < fh.indexOf('class="item'));
 }
 
+// Clear and re-run: asks first, then clears, then once a day only.
+{
+  const page = await (await worker.fetch(new Request(O + "/account", { headers: ck }), env)).text();
+  ok("Clear and re-run button on Today's List", /id="rerun"/.test(page) && /Once a day, 8 left this month/.test(page));
+  const rr = (body) => worker.fetch(new Request(O + "/account/rerun", { method: "POST", headers: { ...ck, origin: O, "content-type": "application/json", "x-ci-csrf": csrf }, body: JSON.stringify(body) }), env).then((x) => x.json());
+  let d = await rr({}); ok("re-run asks before clearing", d.ask === true && d.left === 8, JSON.stringify(d));
+  d = await rr({ confirm: true }); ok("re-run clears and opens a new Claude chat", d.cleared && /^claude:\/\/claude\.ai\/new\?q=Run%20my%20Chime%20In/.test(d.start_url) && d.left === 7, JSON.stringify(d));
+  const { parseDrafts } = await import(SRC + "/account.js");
+  const dr = (await DB.prepare("SELECT content FROM member_notes WHERE member_id='m1' AND file='Drafts'").first()).content;
+  ok("the list is empty after clearing", parseDrafts(dr).length === 0);
+  d = await rr({ confirm: true }); ok("only once a day", d.error === "limit", JSON.stringify(d));
+}
 // Log out from the bottom of the left menu.
 {
   ok("signed-in line and Log out sit at the bottom of the left menu", /<div class="sfoot"><span class="who">Signed in as <b>c@example.com<\/b><\/span><button[^>]*id="logout"/.test(html));

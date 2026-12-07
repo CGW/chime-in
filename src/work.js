@@ -5,6 +5,9 @@
 export const WORK_MIGRATIONS = [
   `CREATE TABLE IF NOT EXISTS ext_jobs (id TEXT PRIMARY KEY, member_id TEXT NOT NULL, batch TEXT DEFAULT '', job TEXT NOT NULL, status TEXT DEFAULT 'pending', tries INTEGER DEFAULT 0, result TEXT DEFAULT '', created TEXT, sent_at TEXT, done_at TEXT)`,
   `CREATE INDEX IF NOT EXISTS ext_jobs_member ON ext_jobs(member_id, status)`,
+  // "Clear and re-run" on Today's List: one row per use (limit 1 a day, RERUN_PER_MONTH a month).
+  `CREATE TABLE IF NOT EXISTS member_reruns (member_id TEXT NOT NULL, at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS member_reruns_member ON member_reruns(member_id, at)`,
 ];
 
 const s = (x) => (x == null ? "" : String(x));
