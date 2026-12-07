@@ -180,7 +180,7 @@ async function accountPage(env, url, m) {
     return `<details><summary><b>${f}</b> <span class="m">${n ? (c.length < 1000 ? "under 1k" : Math.round(c.length / 1000) + "k") + " characters · updated " + esc(s(n.updated).slice(0, 10)) : "empty"}</span></summary><pre>${esc(shownC) || "Nothing yet."}</pre></details>`;
   }).join("");
 
-  const body = `<header><div class="brand">${LOGO}<span>Chime In</span></div><span class="who">Signed in as <b>${esc(m.email)}</b></span></header>
+  const body = `<header><div class="brand"><button type="button" class="burger" id="burger" aria-label="Menu" aria-expanded="false"><span></span><span></span><span></span></button>${LOGO}<span>Chime In</span></div><span class="who">Signed in as <b>${esc(m.email)}</b></span></header>
 <div class="app"><nav class="side" id="side">
 <a href="#list" data-go="list" class="on">Today's List</a><a href="#channels" data-go="channels">Channels</a><a href="#settings" data-go="settings">Settings</a><a href="#targets" data-go="targets">Targets</a></nav>
 <main id="acct" data-csrf="${esc(csrf)}" data-email="${esc(m.email)}">
@@ -424,7 +424,11 @@ main{flex:1;max-width:1040px;margin:0 auto;padding:28px 32px}
 .chat{flex:0 0 340px;background:#fff;border:1px solid #E9E3DA;border-radius:14px;padding:14px 16px;position:sticky;top:20px;display:flex;flex-direction:column;max-height:calc(100vh - 40px)}.chat .log{flex:1;min-height:120px;overflow:auto;font-size:14px}
 main:has(.page[data-page="list"]:not([hidden])){max-width:1320px}
 @media (max-width:1000px){.lcols{flex-direction:column}.chat{position:static;width:100%;flex:none;max-height:none}}.chat .u{margin:8px 0;font-weight:600}.chat .a{margin:4px 0 12px;white-space:pre-wrap;color:#45403A}
-@media (max-width:820px){.app{flex-direction:column}.side{flex-direction:row;height:auto;position:static;overflow-x:auto;border-right:0;border-bottom:1px solid #E9E3DA}}
+.burger{display:none;background:none;border:0;padding:6px;margin-right:4px;cursor:pointer;flex-direction:column;gap:4px}.burger span{display:block;width:22px;height:2px;background:#1C1A17;border-radius:2px}
+header{position:relative}
+@media (max-width:820px){.app{display:block;position:relative}.burger{display:flex}.who{display:none}
+.side{display:none;position:absolute;top:0;left:0;right:0;height:auto;z-index:30;border-right:0;border-bottom:1px solid #E9E3DA;box-shadow:0 8px 24px rgba(28,26,23,.12);padding:10px}
+.side.open{display:flex}.side a{padding:14px 16px}}
 section{background:#fff;border:1px solid #E9E3DA;border-radius:16px;padding:22px 24px;margin:0 0 18px}
 section.lead{background:none;border:none;padding:8px 0 4px}
 .eye{font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#C2410C}
@@ -463,6 +467,10 @@ a{color:#B54A22}
 var root=document.getElementById('acct'),save=document.getElementById('save'),msg=document.getElementById('msg'),dirty=false;
 // Usage switch: show what the chosen level means.
 (function(){var say=${JSON.stringify(Object.fromEntries(Object.entries(USAGE).map(([k, u]) => [k, u.say])))};[].slice.call(document.querySelectorAll('input[name=usage]')).forEach(function(r){r.addEventListener('change',function(){var p=document.getElementById('usage-say');if(p&&r.checked)p.textContent=say[r.value];});});})();
+// Mobile: the menu opens from the burger button and closes when a page is picked.
+(function(){var b=document.getElementById('burger'),side=document.getElementById('side');if(!b||!side)return;
+b.addEventListener('click',function(){var o=side.classList.toggle('open');b.setAttribute('aria-expanded',o?'true':'false');});
+[].slice.call(side.querySelectorAll('a')).forEach(function(a){a.addEventListener('click',function(){side.classList.remove('open');b.setAttribute('aria-expanded','false');});});})();
 // Left menu: four pages, remembered in the address (#list, #channels, #settings, #targets).
 (function(){var pages=[].slice.call(document.querySelectorAll('.page')),links=[].slice.call(document.querySelectorAll('#side a')),bar=document.querySelector('.bar');
 function go(id){if(!pages.some(function(p){return p.dataset.page===id}))id='list';pages.forEach(function(p){p.hidden=p.dataset.page!==id});links.forEach(function(a){a.classList.toggle('on',a.dataset.go===id)});if(bar)bar.hidden=id==='list';}
