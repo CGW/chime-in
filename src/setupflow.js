@@ -1,7 +1,6 @@
 // ---------- Setup steps on the web, after Channels ----------
 // 4. Daily run & safety (/setup/run): Claude plan, run days and time, the account-risk message. Caps keep their defaults (changed on /account).
-// 5. Add to Claude (/setup/claude). Then 6 happens in Claude ("Set up Chime In"), where Claude uses what it
-// already knows about the member (memory, projects, past chats) for business, themes and voice.
+// Then the app opens (/account): no Claude steps since 7 Dec 2026. Old /setup/claude and /setup/start links open the app.
 // Everything here is saved to the same settings Claude and the settings page (/account) use, and stays editable there.
 
 import { installShell, htmlResponse, header, isPhone, phoneNotice } from "./ext.js";
@@ -17,7 +16,7 @@ const START_SETUP = "claude://claude.ai/new?q=" + encodeURIComponent("Start Chim
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const PLAN_NOTE = { "Pro": "up to 40 items a day", "Max 5x": "up to 80 a day", "Max 20x": "up to 120 a day", "Team": "as Pro", "Enterprise": "as Pro", "Free": "run by hand only" };
 
-const steps = (on) => `<div class="steps">${["Sign in", "Install", "Channels", "Daily run", "Add to Claude", "Start Chime In"].map((t, i) => i + 1 < on ? `<span class="done">✓ ${i + 1}. ${t}</span>` : i + 1 === on ? `<span class="on">${i + 1}. ${t}</span>` : `<span>${i + 1}. ${t}</span>`).join("")}</div>`;
+const steps = (on) => `<div class="steps">${["Sign in", "Install", "Channels", "Daily run"].map((t, i) => i + 1 < on ? `<span class="done">✓ ${i + 1}. ${t}</span>` : i + 1 === on ? `<span class="on">${i + 1}. ${t}</span>` : `<span>${i + 1}. ${t}</span>`).join("")}</div>`;
 
 const EXTRA_CSS = `<style>
 .form{flex:999 1 520px;display:flex;flex-direction:column;gap:22px}
@@ -46,12 +45,8 @@ export async function handleSetupFlow(request, env, url, path, m) {
   if (request.method === "GET" && path !== "/setup/status" && isPhone(request)) return phoneNotice(url.origin, m.email);
   if (path === "/setup/run" && request.method === "POST") return saveRun(request, env, url, m);
   if (path === "/setup/run") return runPage(env, url, m, "");
-  if (path === "/setup/claude") {
-    // Already connected? Step 5 is done: go on to step 6.
-    if (await claudeConnected(env, m)) return Response.redirect(url.origin + "/setup/start", 302);
-    return claudePage(env, url, m);
-  }
-  if (path === "/setup/start") return startPage(env, url, m);
+  // 7 Dec 2026: Chime In runs in the app, with no Claude steps. Old links to them open the app.
+  if (path === "/setup/claude" || path === "/setup/start") return Response.redirect(url.origin + "/account#list", 302);
   if (path === "/setup/status") {
     // Has this member's Claude connected yet? (Claude gets a token when they approve.)
     return new Response(JSON.stringify({ connected: await claudeConnected(env, m) }), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
@@ -75,19 +70,19 @@ ${steps(4)}
 <main>
 <form class="form" method="post" action="/setup/run">
 <input type="hidden" name="csrf" value="${esc(await csrfFor(m._setupTok))}">
-<div class="eye">Step 4 of 6</div>
+<div class="eye">Step 4 of 4</div>
 <h1>Your daily run</h1>
 <p class="big">When Chime In looks for conversations, and how much it may post. You can change all of this later on your settings page.</p>
 <p class="promise" role="note"><span class="i" aria-hidden="true">🔒</span><span>Chime In will NEVER post without your explicit approval.</span></p>
 ${error ? `<p class="err">${esc(error)}</p>` : ""}
-<div class="box"><h3>Your Claude plan</h3>
-<p class="m">It sets how many replies Chime In drafts for you each day. Not sure? Check <a href="https://claude.ai/settings/billing" target="_blank" rel="noopener">Claude → Settings → Billing</a> (opens in a new window).</p>
-<label class="f">Plan<select name="plan">${Object.keys(PLANS).map((p) => `<option value="${esc(p)}"${p === plan ? " selected" : ""}>${esc(p)} (${esc(PLAN_NOTE[p] || "")})</option>`).join("")}</select></label></div>
+<div class="box"><h3>How much each day</h3>
+<p class="m">How many conversations Chime In finds for you each day. You can change this any time.</p>
+<div class="days">${[["light", "Light", "up to 15 a day"], ["medium", "Medium", "up to 30 a day"], ["heavy", "Heavy", "up to 50 a day"]].map(([k, l, d]) => `<label class="chip"><input type="radio" name="usage" value="${k}"${(v.usage || st.usage || "medium") === k ? " checked" : ""}> <b>${l}</b>&nbsp;${d}</label>`).join("")}</div></div>
 <div class="box"><h3>When it runs</h3>
 <div class="days">${DAYS.map((d) => `<label class="chip"><input type="checkbox" name="day" value="${d}"${days.map((x) => s(x).slice(0, 3).toLowerCase()).includes(d.toLowerCase()) ? " checked" : ""}> ${d}</label>`).join("")}</div>
 <div class="grid2"><label class="f">Start time<input type="time" name="run_time" value="${esc(time)}" required></label>
 <label class="f">Time zone<input type="text" name="timezone" id="tz" value="${esc(tz)}" placeholder="Europe/Rome" required></label></div>
-<p class="m">Early morning works best: your list is ready when you start your day. Your computer needs to be on and awake at that time, with Chrome open.</p></div>
+<p class="m">Early morning works best: your list is ready when you start your day. Your computer needs to be on and awake at that time, with Chrome open: your Chime In extension does the reading.</p></div>
 <div class="box"><h3>A quick, honest word about your accounts</h3>
 <div class="risk"><p>Facebook, Instagram, LinkedIn, YouTube, Substack and Skool all watch for automated activity. If a platform thinks an account is acting like a bot, it can temporarily block you from commenting or messaging, remove posts, or in rare cases restrict the account. Big communities also remove posts that look AI-written. Here's how Chime In keeps that risk low:</p>
 <ul><li><b>Nothing goes out without your yes.</b> You see the exact text first.</li>
@@ -98,11 +93,11 @@ ${error ? `<p class="err">${esc(error)}</p>` : ""}
 <li><b>It writes from your own words</b> and checks every draft for things that sound like AI.</li>
 <li><b>It stops at the first warning</b> (a rate limit, "action blocked" or a CAPTCHA) and tells you.</li></ul></div>
 <label class="ack"><input type="checkbox" name="risk_ok" value="1" required${st.risk_ok ? " checked" : ""}> I understand, and my accounts are my responsibility.</label></div>
-<div class="row"><button class="btn" type="submit">Save and continue</button><a class="m" href="/account">Settings page</a></div>
+<div class="row"><button class="btn" type="submit">Finish and open Chime In</button></div>
 </form>
 <aside><h3 style="font-size:20px">What happens next</h3>
-<div class="st"><span class="n">5</span><div><p>Add Chime In to Claude</p><p>One custom connector in Claude's settings.</p></div></div>
-<div class="st"><span class="n">6</span><div><p>Start Chime In</p><p>Claude already knows your business, so it's a few quick confirmations and you're live.</p></div></div></aside>
+<div class="st"><span class="n">✓</span><div><p>Your Chime In app opens</p><p>Your Today's List, where you read, edit and approve each reply.</p></div></div>
+<div class="st"><span class="n">→</span><div><p>Start your first run right away</p><p>Or wait for your daily run time. Nothing is ever posted without your Approve.</p></div></div></aside>
 </main>${EXTRA_CSS}`;
   // Fill in the time zone from this browser if none is saved.
   const js = `(function(){var t=document.getElementById('tz');if(t&&!t.value){try{t.value=Intl.DateTimeFormat().resolvedOptions().timeZone||'';}catch(e){}}})();`;
@@ -114,12 +109,13 @@ async function saveRun(request, env, url, m) {
   const f = await request.formData();
   if (s(f.get("csrf")) !== (await csrfFor(m._setupTok))) return Response.redirect(url.origin + "/setup/run", 303);
   const plan = PLANS[s(f.get("plan"))] ? s(f.get("plan")) : "Pro";
+  const usage = ["light", "medium", "heavy"].includes(s(f.get("usage"))) ? s(f.get("usage")) : "medium";
   const run_days = DAYS.filter((d) => f.getAll("day").includes(d));
   const run_time = s(f.get("run_time"));
   const timezone = s(f.get("timezone")).trim();
   const caps = {};
   for (const p of PLATFORMS) { const v = f.get("cap_" + p); if (v !== null && v !== "") caps[p] = Math.max(0, Math.min(50, Math.round(Number(v)) || 0)); }
-  const typed = { plan, run_days, run_time, timezone, caps };
+  const typed = { plan, run_days, run_time, timezone, caps, usage };
   let tzOk = true; try { new Intl.DateTimeFormat("en-US", { timeZone: timezone }); } catch { tzOk = false; }
   if (!run_days.length) return runPage(env, url, m, "Pick at least one day.", typed);
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(run_time)) return runPage(env, url, m, "Start time must look like 05:30.", typed);
@@ -128,9 +124,11 @@ async function saveRun(request, env, url, m) {
   const { settings: cur } = await getSettings(env, m.id);
   const p = PLANS[plan];
   const clean = cleanSettings({ plan, groups_per_run: p.groups_per_run, threads_per_group: p.threads_per_group, max_items: p.max_items, run_days, run_time, timezone, caps, push: cur.push === false ? false : true, risk_ok: new Date().toISOString().slice(0, 10) });
-  const next = { ...cur, ...clean, caps: { ...(cur.caps || {}), ...caps } };
+  const USE = { light: { max: 15, caps: { skool: 6, facebook: 4, linkedin: 3, instagram: 3, youtube: 3, substack: 3 } }, medium: { max: 30, caps: { skool: 12, facebook: 8, linkedin: 6, instagram: 6, youtube: 5, substack: 5 } }, heavy: { max: 50, caps: { skool: 20, facebook: 12, linkedin: 10, instagram: 10, youtube: 8, substack: 8 } } }[usage];
+  // The daily run happens in the app (extension + Chime In), started by Chime In's timer at the run time.
+  const next = { ...cur, ...clean, usage, max_items: USE.max, caps: { ...(cur.caps || {}), ...USE.caps, ...caps }, app_run: true, setup: "complete" };
   await env.DB.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(m.id, JSON.stringify(next), new Date().toISOString()).run();
-  return Response.redirect(url.origin + "/setup/claude", 303);
+  return Response.redirect(url.origin + "/account?welcome=1#list", 303);
 }
 
 async function claudePage(env, url, m) {

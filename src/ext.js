@@ -178,7 +178,7 @@ async function installPage(request, env, url) {
     ? `<div class="row" id="ci-add"><a class="btn" href="${esc(store)}" target="_blank" rel="noopener"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add to ${esc(b.name === "Edge" ? "Edge" : "Chrome")}</a><span class="m">Free · takes about a minute</span></div>`
     : `<div class="dev" id="ci-add"><b>Test build (not in the Chrome Web Store yet)</b><ol><li>Open <code>chrome://extensions</code> and switch on <b>Developer mode</b> (top right).</li><li>Click <b>Load unpacked</b> and choose the <code>chime-in/extension</code> folder.</li><li>Come back to this tab. It connects by itself.</li></ol></div>`;
   const body = `${header(email)}
-<div class="steps"><span class="done">✓ 1. Sign in</span><span class="on">2. Install</span><span>3. Channels</span><span>4. Daily run</span><span>5. Add to Claude</span><span>6. Start Chime In</span></div>
+<div class="steps"><span class="done">✓ 1. Sign in</span><span class="on">2. Install</span><span>3. Channels</span><span>4. Daily run</span></div>
 <main id="ci-install" data-token="${esc(tok)}" data-api="${esc(url.origin)}">
 <section class="lead"><div class="eye">Step 2 of 5</div><h1>Add Chime In to your browser</h1>
 <p class="big">A small extension that reads your groups and, soon, finds posts worth replying to and sends the replies you approve. It works in your own browser, with your own logins. Nothing posts without your OK.</p>

@@ -73,7 +73,7 @@ ok("step 4 needs sign-in", r.status === 302 && /\/setup$/.test(r.headers.get("lo
 r = await worker.fetch(new Request(O + "/setup/run", { headers: ck }), env);
 const runHtml = await r.text();
 if (process.env.DUMP3) (await import("node:fs")).writeFileSync(process.env.DUMP3, runHtml);
-ok("step 4 page shows plan, days and the account note, no caps", r.status === 200 && /Your daily run/.test(runHtml) && /name="plan"/.test(runHtml) && /name="day"/.test(runHtml) && !/cap_linkedin|Most posts per day/.test(runHtml) && /name="risk_ok"/.test(runHtml) && /4\. Daily run/.test(runHtml));
+ok("step 4 (of 4) shows how much each day, days and the account note, no caps, no Claude steps", r.status === 200 && /Your daily run/.test(runHtml) && /Step 4 of 4/.test(runHtml) && /name="usage" value="heavy"/.test(runHtml) && !/Add to Claude/.test(runHtml) && /NEVER post without your explicit approval/.test(runHtml) && /name="day"/.test(runHtml) && !/cap_linkedin|Most posts per day/.test(runHtml) && /name="risk_ok"/.test(runHtml) && /4\. Daily run/.test(runHtml));
 const runCsrf = (runHtml.match(/name="csrf" value="([a-f0-9]+)"/) || [])[1];
 const form = (o) => { const f = new URLSearchParams(); for (const [k, v] of Object.entries(o)) (Array.isArray(v) ? v : [v]).forEach((x) => f.append(k, x)); return f; };
 const postRun = (o) => worker.fetch(new Request(O + "/setup/run", { method: "POST", headers: { ...ck, origin: O, "content-type": "application/x-www-form-urlencoded" }, body: form(o) }), env);
@@ -81,30 +81,20 @@ r = await postRun({ csrf: runCsrf, plan: "Max 5x", day: ["Mon", "Wed"], run_time
 ok("step 4 refuses without the account note ticked", r.status === 400 && /tick the box/.test(await r.text()));
 r = await postRun({ csrf: runCsrf, plan: "Max 5x", day: ["Mon", "Wed"], run_time: "05:30", timezone: "Mars/Base", risk_ok: "1" });
 ok("step 4 refuses an unknown time zone", r.status === 400);
-r = await postRun({ csrf: runCsrf, plan: "Max 5x", day: ["Mon", "Wed"], run_time: "05:30", timezone: "Europe/Rome", cap_linkedin: "5", risk_ok: "1" });
+r = await postRun({ csrf: runCsrf, usage: "heavy", day: ["Mon", "Wed"], run_time: "05:30", timezone: "Europe/Rome", cap_linkedin: "5", risk_ok: "1" });
 const st3 = JSON.parse((await DB.prepare("SELECT json FROM member_settings WHERE member_id='m1'").first()).json);
-ok("step 4 saves and moves on to Add to Claude", r.status === 303 && /\/setup\/claude$/.test(r.headers.get("location")) && st3.plan === "Max 5x" && st3.max_items === 80 && st3.run_days.join() === "Mon,Wed" && st3.caps.linkedin === 5 && st3.caps.skool === 15 && /^\d{4}-\d\d-\d\d$/.test(st3.risk_ok) && st3.watch.skool.length === 2, JSON.stringify(st3));
+ok("step 4 finishes setup: app daily run on, Heavy = 50 a day, then the app opens", r.status === 303 && /\/account\?welcome=1#list$/.test(r.headers.get("location")) && st3.app_run === true && st3.setup === "complete" && st3.usage === "heavy" && st3.max_items === 50 && st3.run_days.join() === "Mon,Wed" && st3.caps.linkedin === 5 && st3.caps.skool === 20 && /^\d{4}-\d\d-\d\d$/.test(st3.risk_ok) && st3.watch.skool.length === 2, JSON.stringify(st3));
 r = await worker.fetch(new Request(O + "/setup/claude", { headers: ck }), env);
-ok("step 5 button opens Claude with the name Chime In and our address", r.status === 200 && (await r.text()).includes("connectorName=Chime%20In&amp;connectorUrl=" + encodeURIComponent(O + "/mcp")));
+ok("old Add to Claude link opens the app", r.status === 302 && /\/account#list$/.test(r.headers.get("location")));
 r = await worker.fetch(new Request(O + "/setup/run", { method: "POST", headers: { ...ck, origin: "null", "content-type": "application/x-www-form-urlencoded" }, body: form({ csrf: runCsrf, plan: "Pro", day: ["Tue"], run_time: "06:00", timezone: "Europe/Rome", risk_ok: "1" }) }), env);
 ok("step 4 accepts Chrome's 'null' origin (no-referrer pages) with the page token", r.status === 303);
 r = await worker.fetch(new Request(O + "/setup/run", { method: "POST", headers: { ...ck, origin: "https://evil.example", "content-type": "application/x-www-form-urlencoded" }, body: form({ csrf: runCsrf, plan: "Pro", day: ["Tue"], run_time: "06:00", timezone: "Europe/Rome", risk_ok: "1" }) }), env);
 ok("step 4 refuses another site", r.status === 403);
-r = await worker.fetch(new Request(O + "/setup/status", { headers: ck }), env);
-ok("step 5 sees Claude isn't connected yet", (await r.json()).connected === false);
+{ const pa = await (await worker.fetch(new Request(O + "/account", { headers: ck }), env)).text();
+  ok("Settings offers Chime In in Claude as an optional extra", /Chime In in Claude <span class="opt">Optional<\/span>/.test(pa) && pa.includes("connectorName=Chime%20In&amp;connectorUrl=" + encodeURIComponent(O + "/mcp"))); }
 await DB.prepare("INSERT INTO oauth_tokens (hash,member_id,client_id,expires,created) VALUES ('h1','m1','c1',?,?)").bind(Date.now() + 1e9, new Date().toISOString()).run();
-r = await worker.fetch(new Request(O + "/setup/status", { headers: ck }), env);
-ok("step 5 sees Claude connected", (await r.json()).connected === true);
-r = await worker.fetch(new Request(O + "/setup/claude", { headers: ck }), env);
-const cl = await r.text();
-if (process.env.DUMP4) (await import("node:fs")).writeFileSync(process.env.DUMP4, cl);
-ok("step 5 after connecting goes to step 6", r.status === 302);
-r = await worker.fetch(new Request(O + "/setup/claude", { headers: ck }), env);
-ok("step 5 moves on to step 6 once Claude is connected", r.status === 302 && /\/setup\/start$/.test(r.headers.get("location")));
-r = await worker.fetch(new Request(O + "/setup/start", { headers: ck }), env);
-const s6 = await r.text();
-ok("step 6 opens a new Claude chat with 'Start Chime In'", r.status === 200 && s6.includes("claude://claude.ai/new?q=Start%20Chime%20In") && !s6.includes("https://claude.ai/new") && /6\. Start Chime In/.test(s6));
-ok("setup pages promise no posting without approval", /NEVER post without your explicit approval/.test(s6));
+{ const pa = await (await worker.fetch(new Request(O + "/account", { headers: ck }), env)).text();
+  ok("once connected, Settings says so", /Chime In is connected to your Claude/.test(pa)); }
 const { nextRunText } = await import(SRC + "/beta.js");
 const fri = new Date("2026-12-04T16:50:00Z");
 ok("next run: tomorrow 5:30 AM CET", nextRunText({ run_time: "05:30", timezone: "Europe/Rome" }, fri) === "5:30 AM CET tomorrow (Sat 5 Dec)", nextRunText({ run_time: "05:30", timezone: "Europe/Rome" }, fri));

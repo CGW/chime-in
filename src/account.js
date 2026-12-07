@@ -196,6 +196,7 @@ async function accountPage(env, url, m) {
     return `<details><summary><b>${f}</b> <span class="m">${n ? (c.length < 1000 ? "under 1k" : Math.round(c.length / 1000) + "k") + " characters · updated " + esc(s(n.updated).slice(0, 10)) : "empty"}</span></summary><pre>${esc(shownC) || "Nothing yet."}</pre></details>`;
   }).join("");
 
+  const claudeOn = !!(await env.DB.prepare("SELECT 1 AS x FROM oauth_tokens WHERE member_id=? AND expires>? LIMIT 1").bind(m.id, Date.now()).first().catch(() => null));
   const body = `<header class="mbar"><div class="brand"><button type="button" class="burger" id="burger" aria-label="Menu" aria-expanded="false"><span></span><span></span><span></span></button>${LOGO}<span>Chime In</span></div></header>
 <div class="app"><nav class="side" id="side"><div class="brand sbrand">${LOGO}<span>Chime In</span></div>
 <a href="#list" data-go="list" class="on">Today's List</a><a href="#channels" data-go="channels">Channels</a><a href="#settings" data-go="settings">Settings</a><a href="#targets" data-go="targets">Targets</a><div class="sfoot"><span class="who">Signed in as <b>${esc(m.email)}</b></span><button type="button" class="logout" id="logout">Log out</button></div></nav>
@@ -233,7 +234,10 @@ ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser |
 
 <section><h2>Your own spaces</h2><p class="m">Communities, pages and accounts you run. Chime In checks these first every run.</p><div class="lists">${listBlock("home", "Home", HINTS)}</div></section>
 
-<section><h2>Your notes</h2><p class="m">What Chime In knows about your business and voice (SOT), today's drafts, and what was posted (History). To change them, ask Claude, or use the chat on Today's List.</p>${noteBlock}</section></div>
+<section><h2>Your notes</h2><p class="m">What Chime In knows about your business and voice (SOT), today's drafts, and what was posted (History). To change them, use the chat on Today's List.</p>${noteBlock}</section>
+<section class="claudecard"><h2>Chime In in Claude <span class="opt">Optional</span></h2>
+<p class="m">You don't need Claude for Chime In: your daily run, Today's List and posting all happen here. If you use Claude, you can also add Chime In there, then ask Claude about your list, your groups or your notes in any chat.</p>
+${claudeOn ? `<p class="okline">✓ Chime In is connected to your Claude.</p>` : `<p><a class="btn3 rerunb" href="${esc("https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=" + encodeURIComponent("Chime In") + "&connectorUrl=" + encodeURIComponent(url.origin + "/mcp"))}" target="_blank" rel="noopener">Add Chime In to Claude</a></p><p class="m">In Claude, click <b>Add</b>, then <b>Connect</b>, and sign in with ${esc(m.email)}. Don't see Connect? It's under Customize → Connectors → Chime In.</p>`}</section></div>
 <div class="page" data-page="targets" hidden><section class="lead"><div class="eye">Your account</div><h1>Targets</h1></section>
 <section id="targets"><h2>Where Chime In listens</h2>
 <p class="m">Every community, group, account and hashtag Chime In knows for you. Tick the ones to watch: as many as you like, they're checked in rotation so every one is covered every few days. Rules come from what Chime In has read on each community's page.</p>
@@ -684,6 +688,7 @@ main{flex:1;max-width:1040px;margin:0 auto;padding:28px 32px}
 .rn-badge{font-size:12px;font-weight:700;border-radius:999px;padding:3px 10px;white-space:nowrap}.rn-badge.ok{background:#ECFDF3;color:#166534}.rn-badge.none{background:#F3EFE9;color:#6B645B}.rn-badge.warn{background:#FEF3C7;color:#92400E}
 .rn-chips{grid-column:2 / 4;display:flex;flex-wrap:wrap;gap:6px;align-items:center}.rn-why{font-size:12px;color:#8A8378;margin-right:2px}.rn-chip{font-size:12px;background:#FAF8F5;border:1px solid #EFE9E0;border-radius:999px;padding:2px 9px;color:#45403A}
 #ch-all-ext{border:0;width:260px;height:44px;background:transparent;vertical-align:middle;color-scheme:normal}
+.claudecard .opt{font-size:12px;font-weight:700;color:#6B645B;background:#F3EFE9;border-radius:999px;padding:3px 9px;vertical-align:middle;margin-left:6px}.claudecard .okline{color:#166534;font-weight:700}
 .rn-more{margin-top:14px;padding:14px 16px;border-radius:12px;background:#FAF8F5;border:1px dashed #E4DED4;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}.rn-more>div{flex:1 1 260px;line-height:1.5}.rn-more .m{flex-basis:100%;margin:0;color:#6B645B;font-size:13px}
 .rn-tip{grid-column:2 / 4;margin:0;font-size:13px;color:#6B645B}
 @media (max-width:820px){.rn-row{grid-template-columns:1fr auto}.rn-stats{grid-column:1 / 3}.rn-chips,.rn-tip{grid-column:1 / 3}}
