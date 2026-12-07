@@ -53,7 +53,7 @@ export function sweepJobs(plan, st) {
   const feed = { instagram: "https://www.instagram.com/", linkedin: "https://www.linkedin.com/feed/", substack: "https://substack.com/notes" };
   for (const f of plan.feeds || []) {
     if (!chans.has(f) || !feed[f]) continue;
-    add({ kind: "page", url: feed[f], visible: f === "linkedin", scrolls: 5, wait: 1500, links: true, meta: { ch: f, home: false, name: LABEL[f] + " feed", step: "text", what: "their " + LABEL[f] + " feed: posts from the last 48 hours" } });
+    add({ kind: "page", url: feed[f], visible: f === "linkedin", scrolls: plan.deep ? 12 : 5, wait: 1500, links: true, meta: { ch: f, home: false, name: LABEL[f] + " feed", step: "text", what: "their " + LABEL[f] + " feed: posts from the last 48 hours" } });
   }
   return jobs;
 }
@@ -394,6 +394,6 @@ export async function expandSweep(env, m, plan, st) {
   const tz = st.timezone || "Europe/Rome";
   const notToday = (g) => !g.last_checked_by_you || new Date(g.last_checked_by_you).toLocaleDateString("en-CA", { timeZone: tz }) !== day;
   const more = (plan.check_today || []).filter(notToday);
-  const p2 = { ...plan, home: [], check_today: more, feeds: plan.feeds || [] };
+  const p2 = { ...plan, home: [], check_today: more, feeds: plan.feeds || [], deep: true };
   return { ...(await startSweep(env, m, p2, st, "expand")), places: more.length };
 }
