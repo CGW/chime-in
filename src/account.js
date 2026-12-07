@@ -185,7 +185,7 @@ async function accountPage(env, url, m) {
 <div class="app"><nav class="side" id="side">
 <a href="#list" data-go="list" class="on">Today's List</a><a href="#channels" data-go="channels">Channels</a><a href="#settings" data-go="settings">Settings</a><a href="#targets" data-go="targets">Targets</a></nav>
 <main id="acct" data-csrf="${esc(csrf)}" data-email="${esc(m.email)}">
-<div class="page" data-page="list">${listPage(drafts, st.timezone)}</div>
+<div class="page" data-page="list">${listPage(drafts, st.timezone, homeKeys(st, groups))}</div>
 <div class="page" data-page="channels" hidden>
 <section class="lead"><div class="eye">Your account</div><h1>Channels</h1>
 <p class="big">The sites Chime In works on, as the Chime In extension sees them in this browser.</p>
@@ -378,12 +378,41 @@ export function parseDrafts(text) {
   return [...by.values()].filter((x) => ACTIVE.test(x.status)).sort((a, b) => a.n - b.n);
 }
 
-function listPage(drafts, tz) {
+// Filter buttons on Today's List (Christopher, 7 Dec): All | Home | Outreach | Promotions.
+// An item says its own bucket ("bucket": home|outreach|promo, PART 7 of the playbook); older
+// items are sorted here: promo kinds → Promotions, the member's own spaces → Home, else Outreach.
+export function homeKeys(st, groups) {
+  const keys = new Set();
+  const home = (st && st.home) || {};
+  for (const p of Object.keys(home)) for (const id of home[p] || []) {
+    const sid = String(id).toLowerCase();
+    if (sid) keys.add(sid);
+    const g = (groups || []).find((x) => x.channel === p && String(x.group_id) === String(id));
+    if (g && g.name) keys.add(String(g.name).toLowerCase());
+  }
+  return keys;
+}
+export function bucketOf(it, keys) {
+  const b = s(it.o && it.o.bucket).toLowerCase();
+  if (b === "home" || b === "outreach" || b === "promo") return b;
+  if (/promo/i.test(it.kind)) return "promo";
+  const where = s(it.where).toLowerCase(), link = s(it.link).toLowerCase();
+  for (const k of keys || []) {
+    if (!k) continue;
+    if (where === k || (k.length > 3 && link.includes("/" + k))) return "home";
+  }
+  return "outreach";
+}
+
+function listPage(drafts, tz, keys = new Set()) {
   let today;
   try { today = new Date().toLocaleDateString("en-US", { timeZone: tz || "Europe/Rome", month: "short", day: "numeric", year: "numeric" }); } catch { today = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); }
   const items = parseDrafts(drafts);
   const lvl = (r) => /high/i.test(r) ? "high" : /medium/i.test(r) ? "medium" : "low";
-  const cards = items.map((it, i) => `<div class="item${/^approved/i.test(it.status) ? " approved" : ""}" data-n="${it.n}">
+  const bucket = items.map((it) => bucketOf(it, keys));
+  const count = (b) => bucket.filter((x) => x === b).length;
+  const filters = items.length ? `<div class="ifilter" role="group" aria-label="Filter today's list">${[["all", "All", items.length], ["home", "Home", count("home")], ["outreach", "Outreach", count("outreach")], ["promo", "Promotions", count("promo")]].map(([k, l, n], j) => `<button type="button" class="${j ? "" : "on"}" data-f="${k}" aria-pressed="${j ? "false" : "true"}"${n || !j ? "" : " disabled"}>${l} <span>${n}</span></button>`).join("")}</div>` : "";
+  const cards = items.map((it, i) => `<div class="item${/^approved/i.test(it.status) ? " approved" : ""}" data-n="${it.n}" data-b="${bucket[i]}">
 <div class="ihead"><span class="num">${i + 1}</span>${it.plat ? `<span class="plat">${esc(it.plat[0].toUpperCase() + it.plat.slice(1))}</span>` : ""}<span class="where">${[esc(it.where), it.title ? `Post titled “${esc(it.title)}”` : "", it.author ? `by ${esc(it.author)}` : ""].filter(Boolean).join(" • ")}</span><span class="st">${esc(it.status.split(/\s/)[0])}</span>${it.link ? `<a href="${esc(it.link)}" target="_blank" rel="noopener" class="open">Open ↗</a>` : ""}</div>
 ${it.kind ? `<p class="kind">${esc(it.kind)}</p>` : ""}
 ${it.original ? (() => { const w = it.original.split(/\s+/); const short = w.length > 40 ? w.slice(0, 40).join(" ") + "…" : it.original; return w.length > 40 ? `<div class="lbl">They wrote</div><div class="orig"><span class="o-short">${esc(short)}</span><span class="o-full" hidden>${esc(it.original)}</span></div><button type="button" class="more">Show the full text</button>` : `<div class="lbl">They wrote</div><div class="orig">${esc(short)}</div>`; })() : ""}
@@ -392,7 +421,7 @@ ${/like/i.test(it.kind + " " + it.where + " " + it.title) && !/likes? only/i.tes
 <div class="ifoot">${it.risk ? `<span class="risk ${lvl(it.risk)}">${esc(it.risk)}</span>` : "<span></span>"}<div class="acts"><button type="button" class="btn3 rm" data-do="skip">Skip</button><button type="button" class="btn3 addc" data-do="approve">Approve</button></div></div>
 <p class="meta" data-f="msg" role="status"></p></div>`).join("");
   return `<section class="lead"><div class="eye">Today ${esc(today)}</div><h1>Today's List</h1><p class="big">${items.length ? items.length + " items for you to look at. Approve, edit or skip each one. Approve a Skool reply and Chime In posts it right away from your browser. Everything else you approve goes out with your next daily run." : "Nothing waiting right now. Your next list arrives after your next daily run."}</p></section>
-<div class="lcols"><div class="lmain">${cards}</div>
+<div class="lcols"><div class="lmain">${filters}${cards}</div>
 <aside class="chat" id="chat"><div class="chead"><h2>Ask Chime In</h2><button type="button" class="cclose" id="chat-close" aria-label="Close chat">×</button></div><p class="m">Ask about today's list, your settings or your notes. For example: "why is item 3 on the list?", "make item 5 warmer", "which groups did you read today?"</p><div class="log" id="chat-log"></div><div class="add"><input type="text" id="chat-q" placeholder="Type a question…" aria-label="Ask Chime In"><button type="button" class="btn2" id="chat-go">Send</button></div></aside></div>
 <button type="button" class="chatfab" id="chatfab" aria-controls="chat">💬 Ask Chime In</button>`;
 }
@@ -483,6 +512,7 @@ main{flex:1;max-width:1040px;margin:0 auto;padding:28px 32px}
 .item.approved{border-color:#86efac;background:#FBFFFC}.item.posted{border-color:#16a34a;background:#F0FDF4}.item.approved .ihead .st{color:#166534;background:#ECFDF3;border-color:#BBF7D0}.item.skipped{opacity:.5}
 .usage{margin:6px 0 14px;padding:16px 18px;border:1px solid #F0EBE3;border-radius:12px}.usage>b{display:block;margin-bottom:10px}.seg{display:inline-flex;border:1px solid #DDD5C9;border-radius:999px;overflow:hidden;margin:0 0 10px}.usage .m{margin:0}.seg label{margin:0;flex-direction:row}.seg input{position:absolute;opacity:0}.seg span{padding:8px 18px;cursor:pointer;font-weight:600}.seg input:checked+span{background:#B54A22;color:#fff}
 .lcols{display:flex;gap:20px;align-items:flex-start}.lmain{flex:1;min-width:0}
+.ifilter{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}.ifilter button{font:inherit;font-size:14px;font-weight:700;padding:7px 14px;border-radius:999px;border:1px solid #E4DED4;background:#fff;color:#1C1A17;cursor:pointer}.ifilter button span{font-weight:600;color:#6B645B;margin-left:4px}.ifilter button.on{background:#1C1A17;color:#fff;border-color:#1C1A17}.ifilter button.on span{color:#d8d2c8}.ifilter button:disabled{opacity:.45;cursor:default}.lmain .item[hidden]{display:none}
 .chat{flex:0 0 340px;background:#fff;border:1px solid #E9E3DA;border-radius:14px;padding:14px 16px;position:sticky;top:20px;display:flex;flex-direction:column;max-height:calc(100vh - 40px)}.chat .log{flex:1;min-height:120px;overflow:auto;font-size:14px}
 main:has(.page[data-page="list"]:not([hidden])){max-width:1320px}
 .chead{display:flex;justify-content:space-between;align-items:center}.cclose,.chatfab{display:none}
@@ -547,6 +577,10 @@ b.addEventListener('click',function(){var o=side.classList.toggle('open');b.setA
 function go(id){if(!pages.some(function(p){return p.dataset.page===id}))id='list';pages.forEach(function(p){p.hidden=p.dataset.page!==id});links.forEach(function(a){a.classList.toggle('on',a.dataset.go===id)});if(bar)bar.hidden=id==='list';}
 links.forEach(function(a){a.addEventListener('click',function(e){e.preventDefault();history.replaceState(null,'','#'+a.dataset.go);go(a.dataset.go);window.scrollTo(0,0);});});
 go((location.hash||'#list').slice(1));})();
+// Today's List filter: All | Home | Outreach | Promotions.
+document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('.ifilter button');if(!b||b.disabled)return;var f=b.dataset.f;
+[].slice.call(document.querySelectorAll('.ifilter button')).forEach(function(x){x.classList.toggle('on',x===b);x.setAttribute('aria-pressed',x===b?'true':'false')});
+[].slice.call(document.querySelectorAll('.lmain .item')).forEach(function(c){c.hidden=f!=='all'&&c.dataset.b!==f});});
 // "Show the full text" opens the quote in place (and "Show less" closes it).
 document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('.item .more');if(!b)return;var o=b.previousElementSibling,f=o.querySelector('.o-full'),sh=o.querySelector('.o-short'),open=f.hidden;f.hidden=!open;sh.hidden=open;b.textContent=open?'Show less':'Show the full text';});
 // Today's List: approve / save edit / skip, with the AI-detector warning on an unedited approve.

@@ -144,3 +144,19 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   await handleWork(env, new Request(O + "/ext/work", { method: "POST" }), { id: "m1" }, { results: [{ id: job.id, ok: true, posted: true }] });
   d = await it({ n: 1, do: "status" }); ok("after the extension posts, the item is posted", d.status === "posted" && d.done, JSON.stringify(d));
 }
+// Today's List filter buttons (7 Dec): bucket from the item, or inferred (promo kind / home space / outreach).
+{
+  const { bucketOf, homeKeys } = await import(SRC + "/account.js");
+  const keys = homeKeys({ home: { skool: ["tech-mastery"] } }, [{ channel: "skool", group_id: "tech-mastery", name: "Tech Mastery for Entrepreneurs" }]);
+  ok("bucket: explicit field wins", bucketOf({ o: { bucket: "promo" }, kind: "reply", where: "x" }, keys) === "promo");
+  ok("bucket: promo kind → promo", bucketOf({ kind: "promo comment", where: "Club Claude" }, keys) === "promo");
+  ok("bucket: home community name → home", bucketOf({ kind: "reply", where: "Tech Mastery for Entrepreneurs" }, keys) === "home");
+  ok("bucket: home link → home", bucketOf({ kind: "reply", where: "?", link: "https://www.skool.com/tech-mastery/abc" }, keys) === "home");
+  ok("bucket: elsewhere → outreach", bucketOf({ kind: "top comment", where: "Club Claude", link: "https://www.skool.com/clubclaude/x" }, keys) === "outreach");
+  await DB.prepare("INSERT INTO member_notes (member_id,file,content,updated) VALUES ('m1','Drafts',?,?)").bind([
+    'ITEM {"n":1,"status":"waiting","platform":"skool","community":"Tech Mastery for Entrepreneurs","kind":"reply","draft":"hi there friend"}',
+    'ITEM {"n":2,"status":"waiting","platform":"skool","community":"Club Claude","kind":"promo comment","draft":"try this"}',
+  ].join("\n"), new Date().toISOString()).run().catch(() => {});
+  const fr = await worker.fetch(new Request(O + "/account", { headers: ck }), env); const fh = await fr.text();
+  ok("filter bar shows All | Home | Outreach | Promotions above the items", /class="ifilter"[\s\S]*All[\s\S]*Home[\s\S]*Outreach[\s\S]*Promotions/.test(fh) && fh.indexOf('class="ifilter"') < fh.indexOf('class="item'));
+}
