@@ -294,6 +294,8 @@ ${error ? `<p class="err">${esc(error)}</p>` : ""}
 <div class="box"><h3>Your themes</h3><p class="m">What Chime In looks for everywhere else. Untick what you don't want.</p>
 <div id="themes" class="chips"><p class="m">Waiting for your accounts…</p></div>
 <label class="f" style="margin-top:12px">Add a theme <span class="m">(optional, one per line)</span><textarea name="more_themes" rows="2"></textarea></label></div>
+<div class="box"><h3>Your offers and promotions <span class="m">(optional)</span></h3><p class="m">What Chime In may suggest in your promos: describe them in a few words and/or paste links to their pages (one per line). Chime In reads the links and keeps the facts (what it is, who it's for, price, link) for your promo drafts.</p>
+<textarea name="offers" rows="4" placeholder="Premium membership: weekly live calls, $49/month&#10;https://www.yoursite.com/offer"></textarea></div>
 <div class="row"><button class="btn" type="submit" id="go">Save and continue</button></div></div>
 </form>
 <aside><h3 style="font-size:20px">Why this matters</h3>
@@ -316,6 +318,7 @@ if(d.themes&&d.themes.length&&!th.dataset.done){th.dataset.done=1;th.innerHTML='
 else if(!th.dataset.done){th.innerHTML='<p class="m">Couldn\\u2019t work out themes automatically. Add yours below.</p>';}}}
 var runId=null;function poll(){fetch('/setup/find').then(function(r){return r.json()}).then(function(d){if(runId&&d.run!==runId&&!d.done){document.getElementById('found').hidden=true;fd.hidden=false;wake();}runId=d.run;paint(d);if(!d.done&&++k<90){if(k%4===0)wake();setTimeout(poll,1000);}else if(!d.done){fd.hidden=true;paint({accounts:d.accounts,done:true,business:d.business,themes:d.themes});}}).catch(function(){if(++k<70)setTimeout(poll,4000);});}
 function wake(){try{window.dispatchEvent(new Event('chimein-work'));}catch(e){}}
+(function(){var f=document.getElementById('tf'),b=document.getElementById('go');if(f&&b)f.addEventListener('submit',function(){var o=f.querySelector('textarea[name=offers]');b.disabled=true;b.innerHTML='<span class="spin"></span>'+(o&&o.value.trim()?'Saving and reading your offers…':'Saving…');});})();
 fetch('/setup/find',{method:'POST'}).then(function(){wake();setTimeout(wake,1500);setTimeout(poll,1000);}).catch(function(){setTimeout(poll,1000);});})();`;
   return htmlResponse(installShell("Targeting · Chime In", body, nonce, js), nonce, error ? 400 : 200);
 }
@@ -342,10 +345,41 @@ async function saveFocus(request, env, url, m) {
   const put = (n, title, text) => { const r = new RegExp("## §" + n + "[^\\n]*\\n[\\s\\S]*?(?=\\n## |$)"); const blockTxt = `## §${n} ${title}\n${text}\n`; sot = r.test(sot) ? sot.replace(r, blockTxt) : sot.trimEnd() + "\n\n" + blockTxt; };
   if (business) put(1, "Business", business);
   put(2, "Themes", themes.map((x) => "- " + x).join("\n"));
+  // §3 Offers: what they typed plus what Chime In read on the links they gave (optional).
+  const offersIn = s(f.get("offers")).trim().slice(0, 4000);
+  if (offersIn) {
+    const offers = await readOffers(env, offersIn).catch(() => "");
+    put(3, "Offers, facts and focus", (offers || offersIn) + `\n- (added in setup ${new Date().toISOString().slice(0, 10)})`);
+    next.offers_input = offersIn;
+    await env.DB.prepare("UPDATE member_settings SET json=?, updated=? WHERE member_id=?").bind(JSON.stringify(next), new Date().toISOString(), m.id).run();
+  }
   if (row) await env.DB.prepare("UPDATE member_notes SET content=?, updated=? WHERE member_id=? AND file='SOT'").bind(sot, new Date().toISOString(), m.id).run();
   else await env.DB.prepare("INSERT INTO member_notes (member_id,file,content,updated) VALUES (?,?,?,?)").bind(m.id, "SOT", sot, new Date().toISOString()).run();
   return Response.redirect(url.origin + "/setup/launch", 303);
 }
+// Their offers, from what they typed and the pages they linked (public pages, read by the server; up to 5 links,
+// 6 seconds each). Haiku keeps only stated facts, as bullet lines for SOT §3.
+export async function readOffers(env, input) {
+  const urls = [...new Set((input.match(/https:\/\/[^\s<>"']+/g) || []).map((u) => u.replace(/[).,]+$/, "")))].slice(0, 5);
+  const pages = [];
+  for (const u of urls) {
+    try {
+      const ac = new AbortController(); const tm = setTimeout(() => ac.abort(), 6000);
+      const r = await fetch(u, { signal: ac.signal, headers: { "user-agent": "Mozilla/5.0 (compatible; ChimeIn/1.0)" }, redirect: "follow" });
+      clearTimeout(tm);
+      const h = (await r.text()).slice(0, 400000);
+      const title = (h.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || "";
+      const desc = (h.match(/<meta[^>]+(?:name|property)="(?:og:)?description"[^>]+content="([^"]*)"/i) || [])[1] || "";
+      const body = h.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+      pages.push(`PAGE ${u}\nTitle: ${title.trim()}\nDescription: ${desc}\nText: ${body.slice(0, 5000)}`);
+    } catch (e) { pages.push(`PAGE ${u}\n(couldn't be read)`); }
+  }
+  if (!env.ANTHROPIC_API_KEY) return "";
+  const { call } = await import("./compare.js");
+  const out = await call(env, "haiku", "You turn a business owner's notes and their offer pages into a short list of offers they want promoted. One bullet per offer: '- <name>: <what it is>, for <who>. <price or 'free', only if stated>. Link: <url>'. Then up to 3 bullets of proof points or facts stated on the pages (numbers, results), each with its source link. Only facts that are written in the notes or pages; never guess prices or numbers. Plain text bullets only.", `THEIR NOTES:\n${input}\n\n${pages.join("\n\n")}`.slice(0, 24000));
+  return s(out.text).trim().slice(0, 3000);
+}
+
 // "Suggest themes from my business": Haiku, 6 short themes.
 async function suggestThemes(request, env, url, m) {
   const J = (o) => new Response(JSON.stringify(o), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
