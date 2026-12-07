@@ -267,8 +267,8 @@ function linkSteps() {
     const n = parseInt((sp.textContent.match(/(\d)\./) || [])[1], 10);
     if (!paths[n] || sp.closest("a")) return;
     const a = document.createElement("a");
-    a.href = api + paths[n]; a.style.textDecoration = "none"; a.style.color = "inherit";
-    sp.replaceWith(a); a.appendChild(sp); sp.style.cursor = "pointer";
+    a.href = api + paths[n]; a.style.cssText = "display:flex;text-decoration:none;color:inherit";
+    sp.replaceWith(a); a.appendChild(sp); sp.style.cursor = "pointer"; sp.style.display = "block"; if (a.parentNode) a.parentNode.style.alignItems = "center";
   });
 }
 async function init() {

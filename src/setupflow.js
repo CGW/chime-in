@@ -23,7 +23,7 @@ const STEP_PATHS = ["/setup", "/setup", "/setup/run", "/setup/focus", "/setup/la
 const steps = (on) => `<div class="steps">${["Extension", "Channels", "Settings", "Targeting", "Wait or go now"].map((t, i) => i + 1 < on ? `<a class="stepl" href="${STEP_PATHS[i]}"><span class="done">✓ ${i + 1}. ${t}</span></a>` : i + 1 === on ? `<span class="on">${i + 1}. ${t}</span>` : `<span>${i + 1}. ${t}</span>`).join("")}</div>`;
 
 const EXTRA_CSS = `<style>
-.steps a.stepl{text-decoration:none;color:inherit}.steps a.stepl span{cursor:pointer}.steps a.stepl:hover span{filter:brightness(.96);text-decoration:underline}
+.steps{align-items:center}.steps a.stepl{display:flex;text-decoration:none;color:inherit}.steps a.stepl span{display:block;cursor:pointer}.steps a.stepl:hover span{filter:brightness(.96);text-decoration:underline}
 .form{flex:999 1 520px;display:flex;flex-direction:column;gap:22px}
 .box{border:1px solid var(--line);border-radius:16px;padding:20px 22px;display:flex;flex-direction:column;gap:12px}
 .box h3{font-size:19px}
