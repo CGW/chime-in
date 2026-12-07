@@ -90,7 +90,8 @@ export function phoneNotice(origin, email) {
   return htmlResponse(installShell("Use a computer to set up Chime In", `${header(email || "")}<div class="card">
 <h1 style="font-size:34px">Please use a computer</h1>
 <p class="big">You must set up Chime In initially on a desktop or laptop computer. After that you can use your phone to view daily runs.</p>
-<p class="m">On your computer, open this address in Chrome:</p><p><code>${esc(origin + "/setup")}</code></p></div>`), "");
+<p class="m">On your computer, open this address in Chrome:</p><p><code>${esc(origin + "/setup")}</code></p>
+<p class="big" style="margin-top:18px">Already set up?</p><p><a class="btn" href="/setup?next=account">Open my list</a></p></div>`), "");
 }
 
 export function browserOf(ua) {

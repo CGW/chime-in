@@ -686,9 +686,19 @@ async function setupMember(request, env) {
 // Ties a one-click approval to this browser's sign-in, so another site can't send someone a ready-made approve link.
 const approveKey = async (pid, tok) => (await sha256hex(pid + ":" + tok)).slice(0, 32);
 async function handleSetup(request, env, url) {
-  if (isPhone(request)) return phoneNotice(url.origin);
+  const phone = isPhone(request);
   const m = await setupMember(request, env);
-  const next = url.searchParams.get("next") === "account" ? "account" : "";
+  let next = url.searchParams.get("next") === "account" ? "account" : "";
+  // Phones (7 Dec): setup itself needs a computer, but the app (Today's List) works on a phone. Someone signed in
+  // whose setup is done goes to the app; signing in from a phone to reach the app is allowed.
+  if (phone) {
+    let done = false;
+    if (m) { try { const { settings: st } = await getSettings(env, m.id); done = st.setup === "complete"; } catch (e) {} }
+    if (m && (done || next)) return Response.redirect(url.origin + "/account", 302);
+    if (!m && next) { /* sign in below, then the app */ }
+    else return phoneNotice(url.origin);
+    next = "account";
+  }
   if (m && next) return Response.redirect(url.origin + "/account", 302);
   if (m) return Response.redirect(await makeInstallLink(env, url.origin, m.id, false), 302);
   const pid = "p_" + rand(24);
