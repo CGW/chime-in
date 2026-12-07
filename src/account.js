@@ -258,11 +258,10 @@ async function itemAction(env, m, b) {
   const db = env.DB;
   const row = await db.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='Drafts'").bind(m.id).first();
   const text = s(row && row.content);
-  let it = parseDrafts(text).find((x) => x.n === parseInt(b.n, 10));
+  const want = s(b.key);
+  const pick = (x) => (want ? x.key === want : x.n === parseInt(b.n, 10));
   // Posted items leave the list, but the page still asks how its post went.
-  if (!it && b.do === "status") {
-    for (const line of text.split("\n").reverse()) { if (!line.startsWith("ITEM ")) continue; try { const o = JSON.parse(line.slice(5)); if (+o.n === parseInt(b.n, 10)) { it = { n: +o.n, json: true, raw: line, o, status: s(o.status) }; break; } } catch (e) {} }
-  }
+  let it = (b.do === "status" ? parseAll(text) : parseDrafts(text)).find(pick);
   if (!it) return { error: "not_found", message: "That item isn't in today's list any more. Reload the page." };
   let raw = it.raw;
   const draft = typeof b.draft === "string" ? b.draft.trim().slice(0, 3000) : "";
@@ -277,6 +276,7 @@ async function itemAction(env, m, b) {
   if (it.json) {
     if (text.lastIndexOf(it.raw) < 0) return { error: "changed", message: "Your list changed meanwhile. Reload the page." };
     const o = { ...it.o };
+    if (!o.found && it.day) o.found = it.day;
     if (draft && draft !== it.draft) { o.draft = draft; o.edited = true; }
     if (b.do === "approve" && !b.force && !b.edited && env.ANTHROPIC_API_KEY && (draft || it.draft)) {
       try { const d = await judge(env, draft || it.draft, it.original); if (d.score >= WARN_AT) return { warn: true, score: d.score, why: d.why, message: `AI detector: ${d.score}/10 (${d.why}). Post it anyway, or edit it first?` }; } catch (e) { /* no warning if the detector is down */ }
@@ -291,7 +291,7 @@ async function itemAction(env, m, b) {
     const isNewPost = /promo|new post|own post|intro/i.test(s(o.kind)) && !/comment|reply/i.test(s(o.kind));
     let posting = false;
     if (to2 === "approved" && /^skool/i.test(s(o.platform)) && url && reply && !isLike && !isNewPost) {
-      const [id] = await queueJobs(env, m.id, [{ kind: "skool_comment", url, text: reply, approved_item: String(o.n) }], "post:" + o.n);
+      const [id] = await queueJobs(env, m.id, [{ kind: "skool_comment", url, text: reply, approved_item: String(o.n) }], "post:" + it.key);
       if (id) { o.post_job = id; posting = true; }
     }
     raw = "ITEM " + JSON.stringify(o);
@@ -372,26 +372,31 @@ ${note("Drafts", 9000)}`;
 // ---------- Today's List (parsed from the Drafts note) ----------
 const ACTIVE = /^(waiting|approved|failed|needs you|write-it-yourself|write it yourself|like only|held)/i;
 export function parseDrafts(text) {
+  return parseAll(text).filter((x) => ACTIVE.test(x.status));
+}
+// Every item in the Drafts note, newest entry per day+number. An item's day is its "found" date, else the date
+// in the section header above it ("## Sweep 2026-12-07 ..."). Numbers restart each day, so the key is day#n.
+export function parseAll(text) {
   const items = [];
-  let cur = null;
+  let cur = null, secDay = "";
   for (const line of s(text).split("\n")) {
     // New format (7 Dec): one "ITEM {json}" line per item.
     if (line.startsWith("ITEM ")) {
       cur = null;
-      try { const o = JSON.parse(line.slice(5)); if (o && o.n != null) items.push({ json: true, raw: line, o }); } catch (e) { /* skip a broken line */ }
+      try { const o = JSON.parse(line.slice(5)); if (o && o.n != null) items.push({ json: true, raw: line, o, day: s(o.found).slice(0, 10) || secDay }); } catch (e) { /* skip a broken line */ }
       continue;
     }
     if (line.startsWith("## Cleared by you")) { items.length = 0; cur = null; continue; }
     const m = line.match(/^(\d+)\.\s+(.*)$/);
-    if (m) { cur = { n: +m[1], raw: line, body: m[2] }; items.push(cur); continue; }
-    if (/^#/.test(line)) { cur = null; continue; }
+    if (m) { cur = { n: +m[1], raw: line, body: m[2], day: secDay }; items.push(cur); continue; }
+    if (/^#/.test(line)) { cur = null; const d = line.match(/(\d{4}-\d{2}-\d{2})/); if (d) secDay = d[1]; continue; }
     if (cur && line.trim()) { cur.body += "\n" + line; cur.raw += "\n" + line; }
   }
   const unq = (x) => s(x).trim().replace(/^["“]|["”]$/g, "").trim();
   const out = items.map((it) => {
     if (it.json) {
       const o = it.o;
-      return { n: +o.n, json: true, raw: it.raw, o, status: s(o.status || "waiting"), plat: s(o.platform), where: s(o.community), title: s(o.post_title), author: s(o.post_author), summary: s(o.summary), kind: [s(o.kind), s(o.person)].filter(Boolean).join(" · "), link: s(o.link), original: s(o.original), context: s(o.context), draft: s(o.draft), risk: [o.ai_risk ? "AI-risk: " + o.ai_risk : "", o.detector ? "AI detector: " + o.detector : ""].filter(Boolean).join(" · ") };
+      return { n: +o.n, day: it.day, key: it.day + "#" + o.n, json: true, raw: it.raw, o, status: s(o.status || "waiting"), plat: s(o.platform), where: s(o.community), title: s(o.post_title), author: s(o.post_author), summary: s(o.summary), kind: [s(o.kind), s(o.person)].filter(Boolean).join(" · "), link: s(o.link), original: s(o.original), context: s(o.context), draft: s(o.draft), risk: [o.ai_risk ? "AI-risk: " + o.ai_risk : "", o.detector ? "AI detector: " + o.detector : ""].filter(Boolean).join(" · ") };
     }
     // Older one-line items: "N. status | community | title or kind | ... | link | "draft"".
     const parts = it.body.split(" | ").map((x) => x.trim());
@@ -409,13 +414,13 @@ export function parseDrafts(text) {
     const KIND = /^(reply|comment|top comment|DM|promo|post|like only|own post|note-first|write.it.yourself|likes)/i;
     const kindPart = plain.slice(1).find((x) => KIND.test(x)) || "";
     const title = plain.slice(1).find((x) => x !== kindPart && !KIND.test(x) && x.length < 120) || "";
-    return { n: it.n, json: false, raw: it.raw, status, plat, where: plat ? where.slice(plat.length).trim() || where : where, title, author: "", summary: "", kind: kindPart, link, original: om ? unq(om[1]) : "", context: cm ? cm[1].trim() : "", draft, risk: (it.body.match(/AI-risk[^|]*/) || [""])[0].trim() };
+    return { n: it.n, day: it.day, key: it.day + "#" + it.n, json: false, raw: it.raw, status, plat, where: plat ? where.slice(plat.length).trim() || where : where, title, author: "", summary: "", kind: kindPart, link, original: om ? unq(om[1]) : "", context: cm ? cm[1].trim() : "", draft, risk: (it.body.match(/AI-risk[^|]*/) || [""])[0].trim() };
   });
   // Once a run has saved items in the new format, the old one-line entries are history: show only the new ones.
   const list = out.some((x) => x.json) ? out.filter((x) => x.json) : out;
   const by = new Map();
-  for (const it of list) by.set(it.n, it); // the newest entry for a number wins
-  return [...by.values()].filter((x) => ACTIVE.test(x.status)).sort((a, b) => a.n - b.n);
+  for (const it of list) by.set(it.key, it); // the newest entry for a day+number wins
+  return [...by.values()].sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : a.n - b.n));
 }
 
 // Filter buttons on Today's List (Christopher, 7 Dec): All | Home | Outreach | Promotions.
@@ -447,21 +452,26 @@ export function bucketOf(it, keys) {
 function listPage(drafts, tz, keys = new Set(), rr = { today: false, left: RERUN_PER_MONTH }) {
   let today;
   try { today = new Date().toLocaleDateString("en-US", { timeZone: tz || "Europe/Rome", month: "short", day: "numeric", year: "numeric" }); } catch { today = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); }
-  const items = parseDrafts(drafts);
+  // Today's items first; items not addressed from the last 48 hours follow as "Past content", then drop off.
+  let dayNow; try { dayNow = new Date().toLocaleDateString("en-CA", { timeZone: tz || "Europe/Rome" }); } catch { dayNow = new Date().toISOString().slice(0, 10); }
+  const ageOf = (it) => { if (!it.day) return 0; const d = Math.round((Date.parse(dayNow) - Date.parse(it.day)) / 864e5); const f = it.o && Date.parse(it.o.found); return /T/.test(s(it.o && it.o.found)) && f && Date.now() - f > 48 * 36e5 ? 9 : d; };
+  const all = parseDrafts(drafts).map((it) => ({ ...it, age: ageOf(it) })).filter((it) => it.age <= 2);
+  const items = all.filter((it) => it.age <= 0).sort((a, b) => a.n - b.n).concat(all.filter((it) => it.age > 0).sort((a, b) => a.age - b.age || a.n - b.n));
   const lvl = (r) => /high/i.test(r) ? "high" : /medium/i.test(r) ? "medium" : "low";
-  const bucket = items.map((it) => bucketOf(it, keys));
+  const bucket = items.map((it) => (it.age > 0 ? "past" : bucketOf(it, keys)));
   const count = (b) => bucket.filter((x) => x === b).length;
-  const filters = items.length ? `<div class="ifilter" role="group" aria-label="Filter today's list">${[["all", "All", items.length], ["home", "Home", count("home")], ["outreach", "Outreach", count("outreach")], ["promo", "Promotions", count("promo")]].map(([k, l, n], j) => `<button type="button" class="${j ? "" : "on"}" data-f="${k}" aria-pressed="${j ? "false" : "true"}"${n || !j ? "" : " disabled"}>${l} <span>${n}</span></button>`).join("")}</div>` : "";
-  const cards = items.map((it, i) => `<div class="item${/^approved/i.test(it.status) ? " approved" : ""}" data-n="${it.n}" data-b="${bucket[i]}">
-<div class="ihead"><span class="num">${i + 1}</span>${it.plat ? `<span class="plat">${esc(it.plat[0].toUpperCase() + it.plat.slice(1))}</span>` : ""}<span class="where">${[esc(it.where), it.title ? `Post titled “${esc(it.title)}”` : "", it.author ? `by ${esc(it.author)}` : ""].filter(Boolean).join(" • ")}</span><span class="st">${esc(it.status.split(/\s/)[0])}</span>${it.link ? `<a href="${esc(it.link)}" target="_blank" rel="noopener" class="open">Open ↗</a>` : ""}</div>
+  const filters = items.length ? `<div class="ifilter" role="group" aria-label="Filter today's list">${[["all", "All", items.length], ["home", "Home", count("home")], ["outreach", "Outreach", count("outreach")], ["promo", "Promotions", count("promo")], ["past", "Past content", count("past")]].map(([k, l, n], j) => `<button type="button" class="${j ? "" : "on"}" data-f="${k}" aria-pressed="${j ? "false" : "true"}"${n || !j ? "" : " disabled"}>${l} <span>${n}</span></button>`).join("")}</div>` : "";
+  const cards = items.map((it, i) => `<div class="item${/^approved/i.test(it.status) ? " approved" : ""}${it.age > 0 ? " past" : ""}" data-n="${it.n}" data-k="${esc(it.key)}" data-b="${bucket[i]}">
+<div class="ihead"><span class="num">${i + 1}</span>${it.age > 0 ? `<span class="ago">${it.age === 1 ? "24" : "48"} hours ago</span>` : ""}${it.plat ? `<span class="plat">${esc(it.plat[0].toUpperCase() + it.plat.slice(1))}</span>` : ""}<span class="where">${[esc(it.where), it.title ? `Post titled “${esc(it.title)}”` : "", it.author ? `by ${esc(it.author)}` : ""].filter(Boolean).join(" • ")}</span><span class="st">${esc(it.status.split(/\s/)[0])}</span>${it.link ? `<a href="${esc(it.link)}" target="_blank" rel="noopener" class="open">Open ↗</a>` : ""}</div>
 ${it.kind ? `<p class="kind">${esc(it.kind)}</p>` : ""}
 ${it.original ? (() => { const w = it.original.split(/\s+/); const short = w.length > 40 ? w.slice(0, 40).join(" ") + "…" : it.original; return w.length > 40 ? `<div class="lbl">They wrote</div><div class="orig"><span class="o-short">${esc(short)}</span><span class="o-full" hidden>${esc(it.original)}</span></div><button type="button" class="more">Show the full text</button>` : `<div class="lbl">They wrote</div><div class="orig">${esc(short)}</div>`; })() : ""}
 ${it.context ? `<p class="ctx"><b>Context:</b> ${esc(it.context)}</p>` : ""}
 ${/like/i.test(it.kind + " " + it.where + " " + it.title) && !/likes? only/i.test(it.status) && !it.draft ? (it.original ? "" : `<p class="ctx">${esc(it.title || it.where)}</p>`) : `<div class="lbl">Draft</div><textarea class="draft" aria-label="Draft ${i + 1}" placeholder="No draft yet: write yours here">${esc(it.draft)}</textarea>`}
 <div class="ifoot">${it.risk ? `<span class="risk ${lvl(it.risk)}">${esc(it.risk)}</span>` : "<span></span>"}<div class="acts"><button type="button" class="btn3 rm" data-do="skip">Skip</button><button type="button" class="btn3 addc" data-do="approve">Approve</button></div></div>
 <p class="meta" data-f="msg" role="status"></p></div>`).join("");
-  return `<section class="lead"><div class="eye">Today ${esc(today)}</div><h1>Today's List</h1><p class="big">${items.length ? items.length + " items for you to look at. Edit, approve or skip each one. Nothing is ever posted without your Approve: a Skool reply goes out right away from your browser; for other sites, Approve copies your reply and gives you a link to the post to paste it." : "Nothing waiting right now. Your next list arrives after your next daily run."}</p>
-<div class="rerun"><button type="button" class="btn3" id="rerun"${rr.today || rr.left <= 0 ? " disabled" : ""}>Clear and re-run</button><span class="m" id="rerun-msg">${rr.today ? "Already re-run today. Next one tomorrow." : rr.left <= 0 ? "No re-runs left this month." : `Clears this list and runs a fresh sweep now. Once a day, ${rr.left} left this month.`}</span></div></section>
+  return `<section class="lead"><div class="rerun"><button type="button" class="btn3 rerunb" id="rerun"${rr.today || rr.left <= 0 ? ` disabled title="${rr.today ? "Already re-run today. Next one tomorrow." : "No re-runs left this month."}"` : ""}>Clear and re-run</button><span class="m" id="rerun-msg" role="status"></span></div>
+<dialog id="rerun-dlg" class="dlg"><h2>Clear and re-run?</h2><p>This clears today's list and starts a fresh run now in a new Claude chat. Anything you already approved still gets posted.</p><p class="m">You can do this once a day. <b>${rr.left}</b> left this month.</p><div class="dbtns"><button type="button" class="btn3 rm" id="rerun-no">Cancel</button><button type="button" class="btn3 addc" id="rerun-yes">Yes, clear and re-run</button></div></dialog><div class="eye">Today ${esc(today)}</div><h1>Today's List</h1><p class="big">${items.length ? (items.length - count("past")) + " new today" + (count("past") ? ", " + count("past") + " still open from the last 48 hours" : "") + ". Edit, approve or skip each one. Nothing is ever posted without your Approve: a Skool reply goes out right away from your browser; for other sites, Approve copies your reply and gives you a link to the post to paste it." : "Nothing waiting right now. Your next list arrives after your next daily run."}</p>
+</section>
 <div class="lcols"><div class="lmain">${filters}${cards}</div>
 <aside class="chat" id="chat"><div class="chead"><h2>Ask Chime In</h2><button type="button" class="cclose" id="chat-close" aria-label="Close chat">×</button></div><p class="m">Ask about today's list, your settings or your notes. For example: "why is item 3 on the list?", "make item 5 warmer", "which groups did you read today?"</p><div class="log" id="chat-log"></div><div class="cin"><textarea id="chat-q" rows="5" placeholder="Type a question… (Enter sends, Shift+Enter for a new line)" aria-label="Ask Chime In"></textarea><div class="cbtns"><button type="button" class="clr" id="chat-clear">Clear chat</button><button type="button" class="btn2" id="chat-go">Send</button></div></div></aside></div>
 <button type="button" class="chatfab" id="chatfab" aria-controls="chat">💬 Ask Chime In</button>`;
@@ -555,7 +565,10 @@ main{flex:1;max-width:1040px;margin:0 auto;padding:28px 32px}
 .usage{margin:6px 0 14px;padding:16px 18px;border:1px solid #F0EBE3;border-radius:12px}.usage>b{display:block;margin-bottom:10px}.seg{display:inline-flex;border:1px solid #DDD5C9;border-radius:999px;overflow:hidden;margin:0 0 10px}.usage .m{margin:0}.seg label{margin:0;flex-direction:row}.seg input{position:absolute;opacity:0}.seg span{padding:8px 18px;cursor:pointer;font-weight:600}.seg input:checked+span{background:#B54A22;color:#fff}
 .lcols{display:flex;gap:20px;align-items:flex-start}.lmain{flex:1;min-width:0}
 .ifilter{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}.ifilter button{font:inherit;font-size:14px;font-weight:700;padding:7px 14px;border-radius:999px;border:1px solid #E4DED4;background:#fff;color:#1C1A17;cursor:pointer}.ifilter button span{font-weight:600;color:#6B645B;margin-left:4px}.ifilter button.on{background:#1C1A17;color:#fff;border-color:#1C1A17}.ifilter button.on span{color:#d8d2c8}.ifilter button:disabled{opacity:.45;cursor:default}.lmain .item[hidden]{display:none}
-.rerun{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:10px}.rerun .m{color:#6B645B;font-size:14px}.rerun button:disabled{opacity:.5;cursor:default}
+.item .ago{font-size:12px;font-weight:700;color:#6B645B;background:#F3EFE9;border-radius:999px;padding:2px 9px}.item.past{background:#FCFBF9}
+.lead{position:relative}.rerun{position:absolute;top:0;right:0;display:flex;flex-direction:column;align-items:flex-end;gap:6px;max-width:320px;text-align:right}.rerun .m{color:#6B645B;font-size:13px}.rerun .rerunb{background:#B54A22;color:#fff;border:1px solid #B54A22;font-weight:700}.rerun .rerunb:hover{background:#9A3412;border-color:#9A3412}.rerun button:disabled{opacity:.5;cursor:default}
+.dlg{border:0;border-radius:16px;padding:24px 26px;max-width:440px;box-shadow:0 20px 60px rgba(28,26,23,.25)}.dlg::backdrop{background:rgba(28,26,23,.45)}.dlg h2{margin:0 0 10px;font-size:22px}.dlg p{margin:0 0 10px;line-height:1.5}.dlg .m{color:#6B645B;font-size:14px}.dlg .dbtns{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}
+@media (max-width:820px){.rerun{position:static;align-items:flex-start;text-align:left;margin-bottom:12px}}
 .chat{position:fixed;top:0;right:0;bottom:0;width:380px;background:#fff;border-left:1px solid #E9E3DA;padding:18px 18px 16px;display:flex;flex-direction:column;z-index:30}.chat .log{flex:1;min-height:120px;overflow:auto;font-size:14px;margin:6px 0}
 .chat .cin textarea{width:100%;box-sizing:border-box;min-height:120px;resize:vertical;font:inherit;font-size:15px;line-height:1.5;padding:10px 12px;border:1px solid #DDD5C9;border-radius:10px}
 .chat .cbtns{display:flex;justify-content:space-between;align-items:center;margin-top:8px}.chat .clr{background:none;border:0;color:#6B645B;font:inherit;font-size:13px;text-decoration:underline;cursor:pointer;padding:0}
@@ -618,12 +631,13 @@ if(x)x.addEventListener('click',function(){c.classList.remove('open');});})();
 (function(){var b=document.getElementById('burger'),side=document.getElementById('side');if(!b||!side)return;
 b.addEventListener('click',function(){var o=side.classList.toggle('open');b.setAttribute('aria-expanded',o?'true':'false');});
 [].slice.call(side.querySelectorAll('a')).forEach(function(a){a.addEventListener('click',function(){side.classList.remove('open');b.setAttribute('aria-expanded','false');});});})();
-// Clear and re-run: asks once, then clears the list and opens a new Claude chat that runs the sweep.
-(function(){var b=document.getElementById('rerun'),msg=document.getElementById('rerun-msg');if(!b)return;var root=document.getElementById('acct');
-function go(confirm){b.disabled=true;fetch('/account/rerun',{method:'POST',headers:{'content-type':'application/json','x-ci-csrf':root.dataset.csrf},body:JSON.stringify({confirm:!!confirm})}).then(function(r){return r.json()}).then(function(d){
-if(d.ask){b.disabled=false;msg.innerHTML='';var t=document.createElement('span');t.textContent='Clear today\u2019s list and start a fresh run now? ('+d.left+' left this month) ';var y=document.createElement('button');y.type='button';y.className='btn3 addc';y.textContent='Yes, clear and re-run';y.onclick=function(){go(true)};var n=document.createElement('button');n.type='button';n.className='btn3 rm';n.textContent='Cancel';n.onclick=function(){msg.textContent='Nothing changed.';};msg.appendChild(t);msg.appendChild(y);msg.appendChild(document.createTextNode(' '));msg.appendChild(n);return;}
-msg.textContent=d.message||d.error||'';if(d.cleared){[].slice.call(document.querySelectorAll('.lmain .item')).forEach(function(c){c.remove()});if(d.start_url)location.href=d.start_url;}}).catch(function(){b.disabled=false;msg.textContent='Something went wrong. Try again.';});}
-b.addEventListener('click',function(){go(false)});})();
+// Clear and re-run: a modal asks first, then it clears the list and opens a new Claude chat that runs the sweep.
+(function(){var b=document.getElementById('rerun'),msg=document.getElementById('rerun-msg'),dlg=document.getElementById('rerun-dlg'),root=document.getElementById('acct');if(!b||!dlg)return;
+b.addEventListener('click',function(){msg.textContent='';if(dlg.showModal)dlg.showModal();else dlg.setAttribute('open','');});
+document.getElementById('rerun-no').addEventListener('click',function(){dlg.close();});
+document.getElementById('rerun-yes').addEventListener('click',function(){var y=this;y.disabled=true;y.textContent='Clearing…';
+fetch('/account/rerun',{method:'POST',headers:{'content-type':'application/json','x-ci-csrf':root.dataset.csrf},body:JSON.stringify({confirm:true})}).then(function(r){return r.json()}).then(function(d){dlg.close();y.disabled=false;y.textContent='Yes, clear and re-run';
+msg.textContent=d.message||d.error||'';if(d.cleared){b.disabled=true;[].slice.call(document.querySelectorAll('.lmain .item')).forEach(function(c){c.remove()});if(d.start_url)location.href=d.start_url;}}).catch(function(){dlg.close();y.disabled=false;y.textContent='Yes, clear and re-run';msg.textContent='Something went wrong. Try again.';});});})();
 // Log out (bottom of the left menu).
 (function(){var b=document.getElementById('logout');if(!b)return;b.addEventListener('click',function(){b.disabled=true;b.textContent='Logging out…';fetch('/account/logout',{method:'POST'}).then(function(){location.href='/setup';},function(){location.href='/setup';});});})();
 // Left menu: four pages, remembered in the address (#list, #channels, #settings, #targets).
@@ -640,13 +654,13 @@ document.addEventListener('click',function(e){var b=e.target.closest&&e.target.c
 // Today's List: approve / save edit / skip, with the AI-detector warning on an unedited approve.
 (function(){function H(){return {'content-type':'application/json','x-ci-csrf':root.dataset.csrf};}
 [].slice.call(document.querySelectorAll('.item')).forEach(function(card){var ta=card.querySelector('textarea.draft'),first=ta?ta.value:'',orig=first,out=card.querySelector('[data-f=msg]'),tm=null;
-function send(what,force){out.textContent=what==='approve'?'Posting…':what==='skip'?'Skipping…':'Saving…';var body={n:+card.dataset.n,do:what,edited:!!(ta&&ta.value!==first),force:!!force};if(ta)body.draft=ta.value;
+function send(what,force){out.textContent=what==='approve'?'Posting…':what==='skip'?'Skipping…':'Saving…';var body={n:+card.dataset.n,key:card.dataset.k,do:what,edited:!!(ta&&ta.value!==first),force:!!force};if(ta)body.draft=ta.value;
 fetch('/account/item',{method:'POST',headers:H(),body:JSON.stringify(body)}).then(function(r){return r.json()}).then(function(d){
 if(d.warn){out.innerHTML='';var t=document.createElement('span');t.textContent=d.message+' ';var b=document.createElement('button');b.className='btn3 addc';b.textContent='Post anyway';b.onclick=function(){approveSoon(true)};out.appendChild(t);out.appendChild(b);return;}
 out.textContent=d.message||d.error||'';if(d.ok){orig=ta?ta.value:orig;card.classList.toggle('approved',d.status==='approved');card.classList.toggle('skipped',d.status==='skipped');var st=card.querySelector('.st');if(st)st.textContent=d.status;if(d.posting)follow();if(d.copy){try{navigator.clipboard.writeText(d.copy.text)}catch(e){}out.textContent='Copied your reply. ';var a=document.createElement('a');a.href=d.copy.link;a.target='_blank';a.rel='noopener';a.className='btn3 addc';a.textContent='Open the post ↗';out.appendChild(a);out.appendChild(document.createTextNode(' and paste it there.'));}}}).catch(function(){out.textContent='Not saved. Check your connection.';});}
 // Approved Skool replies: wake the extension now, then show how the post is going.
 function follow(){if(document.documentElement.getAttribute('data-chimein-ext')!=='1')out.textContent='Approved. The Chime In extension isn’t in this browser, so it posts from the browser where it is, within a minute or two.';
-try{window.dispatchEvent(new Event('chimein-work'));}catch(e){}var k=0;(function tick(){fetch('/account/item',{method:'POST',headers:H(),body:JSON.stringify({n:+card.dataset.n,do:'status'})}).then(function(r){return r.json()}).then(function(d){if(d.message)out.textContent=d.message;var st=card.querySelector('.st');if(st&&d.status)st.textContent=d.status;if(d.status==='posted'){card.classList.add('posted');if(ta)ta.readOnly=true;card.querySelectorAll('[data-do]').forEach(function(b){b.disabled=true});}
+try{window.dispatchEvent(new Event('chimein-work'));}catch(e){}var k=0;(function tick(){fetch('/account/item',{method:'POST',headers:H(),body:JSON.stringify({n:+card.dataset.n,key:card.dataset.k,do:'status'})}).then(function(r){return r.json()}).then(function(d){if(d.message)out.textContent=d.message;var st=card.querySelector('.st');if(st&&d.status)st.textContent=d.status;if(d.status==='posted'){card.classList.add('posted');if(ta)ta.readOnly=true;card.querySelectorAll('[data-do]').forEach(function(b){b.disabled=true});}
 if(!d.done&&++k<60)setTimeout(tick,4000);}).catch(function(){if(++k<60)setTimeout(tick,4000);});})();}
 // Approve waits 5 seconds with a Cancel button before anything is sent.
 var wait=null;function cancelWait(){clearInterval(wait);wait=null;out.textContent='Cancelled. Nothing was posted.';}

@@ -130,7 +130,7 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   const it = (body) => worker.fetch(new Request(O + "/account/item", { method: "POST", headers: { ...ck, origin: O, "content-type": "application/json", "x-ci-csrf": csrf }, body: JSON.stringify(body) }), env).then((x) => x.json());
   let d = await it({ n: 1, do: "approve", force: true });
   ok("approve a Skool reply → posting now", d.ok && d.posting === true && /Posting on Skool now/.test(d.message), JSON.stringify(d));
-  const job = await DB.prepare("SELECT id, batch, job FROM ext_jobs WHERE member_id='m1' AND batch='post:1'").first();
+  const job = await DB.prepare("SELECT id, batch, job FROM ext_jobs WHERE member_id='m1' AND batch LIKE 'post:%#1'").first();
   const jj = job && JSON.parse(job.job);
   ok("posting job: skool_comment on the clean post link with the approved text", jj && jj.kind === "skool_comment" && jj.url === "https://www.skool.com/clubclaude/some-post" && jj.text === "Hi Ana, try the Projects tab first." && jj.approved_item === "1", job && job.job);
   d = await it({ n: 2, do: "approve", force: true }); ok("approve a new promo post → not posted for you", d.ok && !d.posting, JSON.stringify(d));
@@ -165,7 +165,7 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
 // Clear and re-run: asks first, then clears, then once a day only.
 {
   const page = await (await worker.fetch(new Request(O + "/account", { headers: ck }), env)).text();
-  ok("Clear and re-run button on Today's List", /id="rerun"/.test(page) && /Once a day, 8 left this month/.test(page));
+  ok("Clear and re-run button with a confirm modal", /id="rerun"/.test(page) && /<dialog id="rerun-dlg"/.test(page) && /<b>8<\/b> left this month/.test(page) && !/Clears this list and runs a fresh sweep now/.test(page));
   const rr = (body) => worker.fetch(new Request(O + "/account/rerun", { method: "POST", headers: { ...ck, origin: O, "content-type": "application/json", "x-ci-csrf": csrf }, body: JSON.stringify(body) }), env).then((x) => x.json());
   let d = await rr({}); ok("re-run asks before clearing", d.ask === true && d.left === 8, JSON.stringify(d));
   d = await rr({ confirm: true }); ok("re-run clears and opens a new Claude chat", d.cleared && /^claude:\/\/claude\.ai\/new\?q=Run%20my%20Chime%20In/.test(d.start_url) && d.left === 7, JSON.stringify(d));
@@ -181,4 +181,25 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   ok("log out clears the cookie", lo.status === 200 && /ci_setup=;.*Max-Age=0/.test(lo.headers.get("set-cookie") || ""));
   const after = await worker.fetch(new Request(O + "/account", { headers: ck }), env);
   ok("after log out the old cookie no longer signs in", after.status === 302);
+}
+
+// Past content: items still open from the last 48 hours go to the bottom with their age, then drop off.
+{
+  const day = (n) => new Date(Date.now() - n * 864e5).toLocaleDateString("en-CA", { timeZone: "Europe/Rome" });
+  const L = (o) => "ITEM " + JSON.stringify(o);
+  const notes = [
+    "## Sweep " + day(3), L({ n: 1, status: "waiting", platform: "skool", community: "Old", draft: "three days", link: "https://www.skool.com/a/b" }),
+    "## Sweep " + day(2), L({ n: 1, status: "waiting", platform: "skool", community: "TwoDays", draft: "two days", link: "https://www.skool.com/a/c" }),
+    "## Sweep " + day(1), L({ n: 1, status: "waiting", platform: "skool", community: "Yesterday", draft: "yesterday", link: "https://www.skool.com/a/d" }), L({ n: 2, status: "answered", platform: "skool", community: "Done", draft: "x" }),
+    "## Sweep " + day(0), L({ n: 1, status: "waiting", platform: "skool", community: "Today", draft: "today", link: "https://www.skool.com/a/e" }),
+  ].join("\n");
+  await DB.prepare("DELETE FROM member_notes WHERE member_id='m1' AND file='Drafts'").run();
+  await DB.prepare("INSERT INTO member_notes (member_id,file,content,updated) VALUES ('m1','Drafts',?,?)").bind(notes, new Date().toISOString()).run();
+  const tok2 = "ws_" + "b".repeat(32);
+  await DB.prepare("INSERT INTO web_sessions (hash,member_id,kind,expires,created) VALUES (?,?,?,?,?)").bind(await sha(tok2), "m1", "setup", Date.now() + 1e9, new Date().toISOString()).run();
+  const pg = await (await worker.fetch(new Request(O + "/account", { headers: { cookie: "ci_setup=" + tok2 } }), env)).text();
+  const order = [...pg.matchAll(/<span class="where">([A-Za-z]+)/g)].map((x) => x[1]);
+  ok("today first, then yesterday, then 2 days ago; 3 days and answered dropped", order.join(",") === "Today,Yesterday,TwoDays", order.join(","));
+  ok("past items say 24 / 48 hours ago and have a Past content filter", /24 hours ago/.test(pg) && /48 hours ago/.test(pg) && /data-f="past"[^>]*>Past content <span>2<\/span>/.test(pg));
+  ok("each card carries its day key", new RegExp('data-k="' + day(1) + '#1"').test(pg));
 }

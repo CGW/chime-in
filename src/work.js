@@ -32,8 +32,8 @@ export async function handleWork(env, request, m, b) {
       await db.prepare("UPDATE ext_jobs SET status=?, result=?, done_at=? WHERE id=? AND member_id=?").bind(ok ? "done" : "failed", JSON.stringify(r).slice(0, 1_800_000), now(), s(r.id), m.id).run();
       // A posting job: mark the item in today's list posted (or say why it wasn't).
       const row = await db.prepare("SELECT batch FROM ext_jobs WHERE id=? AND member_id=?").bind(s(r.id), m.id).first();
-      const pm = row && /^post:(\d+)$/.exec(s(row.batch));
-      if (pm) await markItem(env, m.id, parseInt(pm[1], 10), ok && r.posted ? "posted" : "failed", ok && r.posted ? (r.already ? "was already there" : "") : s(r.error || "not posted").slice(0, 200)).catch(() => {});
+      const pm = row && /^post:(.+)$/.exec(s(row.batch));
+      if (pm) await markItem(env, m.id, pm[1], ok && r.posted ? "posted" : "failed", ok && r.posted ? (r.already ? "was already there" : "") : s(r.error || "not posted").slice(0, 200)).catch(() => {});
     }
     return { ok: true, saved: results.length };
   }
@@ -60,14 +60,19 @@ export async function queueJobs(env, memberId, jobs, batch) {
 }
 
 // Today's list: set one item's status after the extension posted it (or couldn't).
-export async function markItem(env, memberId, n, status, note) {
+// key: "YYYY-MM-DD#n" (or a bare number, for jobs queued before keys existed).
+export async function markItem(env, memberId, key, status, note) {
   const row = await env.DB.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='Drafts'").bind(memberId).first();
   const text = s(row && row.content);
   const lines = text.split("\n");
+  const [kd, kn] = String(key).includes("#") ? String(key).split("#") : ["", String(key)];
+  // the day of each line: its own "found", else the last dated header above it
+  const days = []; let sec = "";
+  for (const l of lines) { if (/^#/.test(l)) { const d = l.match(/(\d{4}-\d{2}-\d{2})/); if (d) sec = d[1]; } days.push(sec); }
   for (let i = lines.length - 1; i >= 0; i--) {
     if (!lines[i].startsWith("ITEM ")) continue;
     let o; try { o = JSON.parse(lines[i].slice(5)); } catch { continue; }
-    if (+o.n !== n) continue;
+    if (String(o.n) !== kn || (kd && (s(o.found).slice(0, 10) || days[i]) !== kd)) continue;
     o.status = status; o.posted_at = status === "posted" ? now() : o.posted_at; o.post_note = note || "";
     lines[i] = "ITEM " + JSON.stringify(o);
     await env.DB.prepare("UPDATE member_notes SET content=?, updated=? WHERE member_id=? AND file='Drafts'").bind(lines.join("\n"), now(), memberId).run();
