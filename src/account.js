@@ -422,7 +422,7 @@ ${/like/i.test(it.kind + " " + it.where + " " + it.title) && !/likes? only/i.tes
 <p class="meta" data-f="msg" role="status"></p></div>`).join("");
   return `<section class="lead"><div class="eye">Today ${esc(today)}</div><h1>Today's List</h1><p class="big">${items.length ? items.length + " items for you to look at. Approve, edit or skip each one. Approve a Skool reply and Chime In posts it right away from your browser. Everything else you approve goes out with your next daily run." : "Nothing waiting right now. Your next list arrives after your next daily run."}</p></section>
 <div class="lcols"><div class="lmain">${filters}${cards}</div>
-<aside class="chat" id="chat"><div class="chead"><h2>Ask Chime In</h2><button type="button" class="cclose" id="chat-close" aria-label="Close chat">×</button></div><p class="m">Ask about today's list, your settings or your notes. For example: "why is item 3 on the list?", "make item 5 warmer", "which groups did you read today?"</p><div class="log" id="chat-log"></div><div class="add"><input type="text" id="chat-q" placeholder="Type a question…" aria-label="Ask Chime In"><button type="button" class="btn2" id="chat-go">Send</button></div></aside></div>
+<aside class="chat" id="chat"><div class="chead"><h2>Ask Chime In</h2><button type="button" class="cclose" id="chat-close" aria-label="Close chat">×</button></div><p class="m">Ask about today's list, your settings or your notes. For example: "why is item 3 on the list?", "make item 5 warmer", "which groups did you read today?"</p><div class="log" id="chat-log"></div><div class="cin"><textarea id="chat-q" rows="5" placeholder="Type a question… (Enter sends, Shift+Enter for a new line)" aria-label="Ask Chime In"></textarea><div class="cbtns"><button type="button" class="clr" id="chat-clear">Clear chat</button><button type="button" class="btn2" id="chat-go">Send</button></div></div></aside></div>
 <button type="button" class="chatfab" id="chatfab" aria-controls="chat">💬 Ask Chime In</button>`;
 }
 
@@ -513,11 +513,14 @@ main{flex:1;max-width:1040px;margin:0 auto;padding:28px 32px}
 .usage{margin:6px 0 14px;padding:16px 18px;border:1px solid #F0EBE3;border-radius:12px}.usage>b{display:block;margin-bottom:10px}.seg{display:inline-flex;border:1px solid #DDD5C9;border-radius:999px;overflow:hidden;margin:0 0 10px}.usage .m{margin:0}.seg label{margin:0;flex-direction:row}.seg input{position:absolute;opacity:0}.seg span{padding:8px 18px;cursor:pointer;font-weight:600}.seg input:checked+span{background:#B54A22;color:#fff}
 .lcols{display:flex;gap:20px;align-items:flex-start}.lmain{flex:1;min-width:0}
 .ifilter{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}.ifilter button{font:inherit;font-size:14px;font-weight:700;padding:7px 14px;border-radius:999px;border:1px solid #E4DED4;background:#fff;color:#1C1A17;cursor:pointer}.ifilter button span{font-weight:600;color:#6B645B;margin-left:4px}.ifilter button.on{background:#1C1A17;color:#fff;border-color:#1C1A17}.ifilter button.on span{color:#d8d2c8}.ifilter button:disabled{opacity:.45;cursor:default}.lmain .item[hidden]{display:none}
-.chat{flex:0 0 340px;background:#fff;border:1px solid #E9E3DA;border-radius:14px;padding:14px 16px;position:sticky;top:20px;display:flex;flex-direction:column;max-height:calc(100vh - 40px)}.chat .log{flex:1;min-height:120px;overflow:auto;font-size:14px}
+.chat{position:fixed;top:0;right:0;bottom:0;width:380px;background:#fff;border-left:1px solid #E9E3DA;padding:18px 18px 16px;display:flex;flex-direction:column;z-index:30}.chat .log{flex:1;min-height:120px;overflow:auto;font-size:14px;margin:6px 0}
+.chat .cin textarea{width:100%;box-sizing:border-box;min-height:120px;resize:vertical;font:inherit;font-size:15px;line-height:1.5;padding:10px 12px;border:1px solid #DDD5C9;border-radius:10px}
+.chat .cbtns{display:flex;justify-content:space-between;align-items:center;margin-top:8px}.chat .clr{background:none;border:0;color:#6B645B;font:inherit;font-size:13px;text-decoration:underline;cursor:pointer;padding:0}
+@media (min-width:1001px){body:has(.page[data-page="list"]:not([hidden])){padding-right:380px}}
 main:has(.page[data-page="list"]:not([hidden])){max-width:1320px}
 .chead{display:flex;justify-content:space-between;align-items:center}.cclose,.chatfab{display:none}
 @media (max-width:1000px){.lcols{display:block}
-.chat{position:fixed;top:0;right:0;bottom:0;width:min(100%,420px);max-height:none;border-radius:0;z-index:50;transform:translateX(100%);transition:transform .25s ease;box-shadow:-8px 0 24px rgba(28,26,23,.15)}
+.chat{width:min(100%,420px);z-index:50;transform:translateX(100%);transition:transform .25s ease;box-shadow:-8px 0 24px rgba(28,26,23,.15)}
 .chat.open{transform:none}.cclose{display:block;background:none;border:0;font-size:28px;line-height:1;cursor:pointer;color:#45403A;padding:4px 8px}
 .chatfab{display:block;position:fixed;right:16px;bottom:20px;z-index:40;background:#B54A22;color:#fff;border:0;border-radius:999px;padding:13px 18px;font:600 15px Inter,sans-serif;box-shadow:0 6px 18px rgba(28,26,23,.25);cursor:pointer}
 body:has(.page[data-page="list"][hidden]) .chatfab{display:none}}.chat .u{margin:8px 0;font-weight:600}.chat .a{margin:4px 0 12px;white-space:pre-wrap;color:#45403A}
@@ -601,10 +604,16 @@ t.textContent='Posting in '+left+'… ';wait=setInterval(function(){left--;if(le
 card.querySelectorAll('[data-do]').forEach(function(b){b.addEventListener('click',function(){if(b.dataset.do==='approve')approveSoon();else send(b.dataset.do)})});
 // Edits save by themselves a moment after typing stops (and when leaving the box).
 if(ta){ta.addEventListener('input',function(){out.textContent='Editing…';clearTimeout(tm);tm=setTimeout(function(){if(ta.value!==orig)send('save');},1200);});ta.addEventListener('blur',function(){clearTimeout(tm);if(ta.value!==orig)send('save');});}});
-var q=document.getElementById('chat-q'),go=document.getElementById('chat-go'),log=document.getElementById('chat-log'),hist=[];
-function ask(){var t=(q.value||'').trim();if(!t)return;q.value='';var u=document.createElement('div');u.className='u';u.textContent=t;log.appendChild(u);var a=document.createElement('div');a.className='a';a.textContent='…';log.appendChild(a);log.scrollTop=log.scrollHeight;
-fetch('/account/chat',{method:'POST',headers:H(),body:JSON.stringify({q:t,history:hist})}).then(function(r){return r.json()}).then(function(d){a.textContent=d.answer||d.message||'No answer.';hist.push({who:'me',text:t},{who:'ci',text:a.textContent});log.scrollTop=log.scrollHeight;}).catch(function(){a.textContent='Something went wrong. Try again.';});}
-if(go){go.addEventListener('click',ask);q.addEventListener('keydown',function(e){if(e.key==='Enter')ask()});}})();
+var q=document.getElementById('chat-q'),go=document.getElementById('chat-go'),log=document.getElementById('chat-log'),hist=[],KEY='ci-chat-'+(root.dataset.email||'');
+// The chat stays after a refresh (kept in this browser only).
+function keep(){try{localStorage.setItem(KEY,JSON.stringify(hist.slice(-40)))}catch(e){}}
+function line(who,text){var d=document.createElement('div');d.className=who==='me'?'u':'a';d.textContent=text;log.appendChild(d);return d;}
+try{hist=JSON.parse(localStorage.getItem(KEY)||'[]')||[];}catch(e){hist=[];}
+hist.forEach(function(m){line(m.who,m.text)});log.scrollTop=log.scrollHeight;
+function ask(){var t=(q.value||'').trim();if(!t)return;q.value='';line('me',t);var a=line('ci','…');log.scrollTop=log.scrollHeight;
+fetch('/account/chat',{method:'POST',headers:H(),body:JSON.stringify({q:t,history:hist.slice(-12)})}).then(function(r){return r.json()}).then(function(d){a.textContent=d.answer||d.message||'No answer.';hist.push({who:'me',text:t},{who:'ci',text:a.textContent});keep();log.scrollTop=log.scrollHeight;}).catch(function(){a.textContent='Something went wrong. Try again.';});}
+var clr=document.getElementById('chat-clear');if(clr)clr.addEventListener('click',function(){hist=[];keep();log.innerHTML='';});
+if(go){go.addEventListener('click',ask);q.addEventListener('keydown',function(e){if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();ask();}});}})();
 function mark(){dirty=true;save.disabled=false;msg.textContent='Unsaved changes.';}
 root.addEventListener('input',mark);root.addEventListener('change',mark);
 function q(sel){return Array.prototype.slice.call(root.querySelectorAll(sel));}
