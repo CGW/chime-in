@@ -17,6 +17,7 @@ import { call, judge, system, REWRITE_AT } from "./compare.js";
 export const SWEEP_MIGRATIONS = [
   `CREATE TABLE IF NOT EXISTS sweep_runs (id TEXT PRIMARY KEY, member_id TEXT NOT NULL, started TEXT, finished TEXT, status TEXT DEFAULT 'running', total INTEGER DEFAULT 0, stats TEXT DEFAULT '{}')`,
   `CREATE INDEX IF NOT EXISTS sweep_runs_member ON sweep_runs(member_id, started)`,
+  `ALTER TABLE sweep_runs ADD COLUMN kind TEXT DEFAULT 'rerun'`,
 ];
 
 const s = (x) => (x == null ? "" : String(x));
@@ -56,15 +57,15 @@ export function sweepJobs(plan, st) {
   return jobs;
 }
 
-export async function startSweep(env, m, plan, st) {
+export async function startSweep(env, m, plan, st, kind = "rerun") {
   const db = env.DB;
   const id = rid();
   const jobs = sweepJobs(plan, st);
   const ids = await queueJobs(env, m.id, jobs, "sweep:" + id);
   const stats = { ch: {} };
   for (const c of plan.channels || []) stats.ch[c] = { read: 0, failed: 0, found: 0, kept: 0, dropped: {} };
-  await db.prepare("INSERT INTO sweep_runs (id, member_id, started, status, total, stats) VALUES (?,?,?,?,?,?)").bind(id, m.id, now(), "running", ids.length, JSON.stringify(stats)).run();
-  await appendDrafts(env, m.id, `\n## Sweep ${today(st)} (Chime In app run ${id}, started ${now().slice(11, 16)} UTC)`);
+  await db.prepare("INSERT INTO sweep_runs (id, member_id, started, status, total, stats, kind) VALUES (?,?,?,?,?,?,?)").bind(id, m.id, now(), "running", ids.length, JSON.stringify(stats), kind).run();
+  await appendDrafts(env, m.id, `\n## Sweep ${today(st)} (Chime In app ${kind === "daily" ? "daily run" : "re-run"}, run ${id}, started ${now().slice(11, 16)} UTC)`);
   return { id, jobs: ids.length };
 }
 
@@ -340,4 +341,33 @@ export function parseJson(t) {
   const a = s(t).indexOf("{"), b = s(t).lastIndexOf("}");
   if (a < 0 || b < a) return {};
   try { return JSON.parse(s(t).slice(a, b + 1)); } catch { return {}; }
+}
+
+// ---------- the daily app run (Cloudflare timer, every 15 minutes) ----------
+// Members with settings.app_run = true get their run started at their run time (run_days, timezone), once a day.
+// A run started with Clear and re-run doesn't replace the daily one.
+export async function dailySweeps(env, at = new Date()) {
+  const db = env.DB;
+  const { todayPlan } = await import("./beta.js");
+  const rows = (await db.prepare("SELECT ms.member_id AS id, ms.json AS json FROM member_settings ms JOIN members m ON m.id=ms.member_id WHERE m.active=1").all()).results || [];
+  const started = [];
+  for (const r of rows) {
+    let st; try { st = JSON.parse(r.json || "{}"); } catch { continue; }
+    if (!st.app_run || !/^\d\d:\d\d$/.test(s(st.run_time))) continue;
+    const tz = st.timezone || "Europe/Rome";
+    let parts; try { parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: tz, weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(at).map((p) => [p.type, p.value])); } catch { continue; }
+    const day = at.toLocaleDateString("en-CA", { timeZone: tz });
+    if (Array.isArray(st.run_days) && st.run_days.length && !st.run_days.includes(parts.weekday)) continue;
+    const nowMin = (+parts.hour % 24) * 60 + +parts.minute;
+    const [h, mi] = st.run_time.split(":").map(Number);
+    if (nowMin < h * 60 + mi) continue;
+    const last = await db.prepare("SELECT started FROM sweep_runs WHERE member_id=? AND kind='daily' ORDER BY started DESC LIMIT 1").bind(r.id).first();
+    if (last && new Date(last.started).toLocaleDateString("en-CA", { timeZone: tz }) === day) continue;
+    const m = { id: r.id };
+    const plan = await todayPlan(env, m, { action: "plan" }).catch(() => null);
+    if (!plan || plan.ready === false) continue;
+    const run = await startSweep(env, m, plan, st, "daily");
+    started.push({ member: r.id, run: run.id, jobs: run.jobs });
+  }
+  return started;
 }

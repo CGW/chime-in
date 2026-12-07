@@ -11,6 +11,7 @@ export const WORK_MIGRATIONS = [
   `CREATE INDEX IF NOT EXISTS member_reruns_member ON member_reruns(member_id, at)`,
   `CREATE TABLE IF NOT EXISTS sweep_runs (id TEXT PRIMARY KEY, member_id TEXT NOT NULL, started TEXT, finished TEXT, status TEXT DEFAULT 'running', total INTEGER DEFAULT 0, stats TEXT DEFAULT '{}')`,
   `CREATE INDEX IF NOT EXISTS sweep_runs_member ON sweep_runs(member_id, started)`,
+  `ALTER TABLE sweep_runs ADD COLUMN kind TEXT DEFAULT 'rerun'`,
 ];
 
 const s = (x) => (x == null ? "" : String(x));

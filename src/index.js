@@ -7,6 +7,7 @@ import { EXT_MIGRATIONS, EXT_ADMIN_TOOLS, handleExt, callExtAdmin, makeInstallLi
 import { BETA_MIGRATIONS, BETA_TOOLS, BETA_INSTRUCTIONS, isBeta, betaAllowed, callBeta, getSettings } from "./beta.js";
 import { COMPARE_TOOLS, COMPARE_MIGRATIONS, runCompare, comparePage } from "./compare.js";
 import { WORK_TOOLS, WORK_MIGRATIONS, callWorkAdmin } from "./work.js";
+import { dailySweeps } from "./sweep.js";
 
 // Set per request from env.BETA: the beta Worker (wrangler --env beta) serves the extension-based setup.
 let BETA_MODE = false;
@@ -881,6 +882,12 @@ export default {
     if (path === "/install" || path === "/privacy" || path === "/help" || path.startsWith("/help/") || path.startsWith("/ext/")) { const r = await handleExt(request, env, url, path); if (r) return path.startsWith("/ext/") ? withCors(r) : r; }
     if (path === "/" || path === "/buy") return env.BUY_URL ? Response.redirect(env.BUY_URL, 302) : new Response("Chime In by Dreamtech", { status: 200 });
     return new Response("Not found", { status: 404 });
+  },
+  // Every 15 minutes (wrangler.toml, beta): start the daily app run for members whose run time has come.
+  async scheduled(event, env, ctx) {
+    if (!isBeta(env)) return;
+    await ensureSchema(env.DB);
+    ctx.waitUntil(dailySweeps(env));
   },
 };
 

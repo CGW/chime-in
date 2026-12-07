@@ -200,7 +200,7 @@ async function accountPage(env, url, m) {
 <div class="app"><nav class="side" id="side"><div class="brand sbrand">${LOGO}<span>Chime In</span></div>
 <a href="#list" data-go="list" class="on">Today's List</a><a href="#channels" data-go="channels">Channels</a><a href="#settings" data-go="settings">Settings</a><a href="#targets" data-go="targets">Targets</a><div class="sfoot"><span class="who">Signed in as <b>${esc(m.email)}</b></span><button type="button" class="logout" id="logout">Log out</button></div></nav>
 <main id="acct" data-csrf="${esc(csrf)}" data-email="${esc(m.email)}" data-run="${esc((await runStatus(env, m)).status)}">
-<div class="page" data-page="list">${listPage(drafts, st.timezone, homeKeys(st, groups), await rerunUse(env, m, st.timezone))}</div>
+<div class="page" data-page="list">${listPage(drafts, st.timezone, homeKeys(st, groups), m.access === "owner" ? { today: false, left: 99 } : await rerunUse(env, m, st.timezone))}</div>
 <div class="page" data-page="channels" hidden>
 <section class="lead"><div class="eye">Your account</div><h1>Channels</h1>
 <p class="big">The sites Chime In works on, as the Chime In extension sees them in this browser.</p>
@@ -335,6 +335,8 @@ async function rerunUse(env, m, tz) {
 async function rerunAction(env, m, b) {
   const { settings: st } = await getSettings(env, m.id);
   const u = await rerunUse(env, m, st.timezone);
+  // Dreamtech owners test runs all day: no limits for them.
+  if (m.access === "owner") { u.today = false; u.left = Math.max(u.left, 99); }
   if (u.today) return { error: "limit", message: "You've already cleared and re-run today. You can do it again tomorrow; your scheduled run still happens as usual." };
   if (u.left <= 0) return { error: "limit", message: `You've used all ${RERUN_PER_MONTH} re-runs this month. Your scheduled daily run still happens as usual.` };
   if (!b.confirm) return { ok: true, ask: true, left: u.left };

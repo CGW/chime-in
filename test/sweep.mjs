@@ -62,3 +62,17 @@ ok("when the last result is in, one summary per channel", info.some((t) => /^Sko
 const r = await DB.prepare("SELECT status FROM sweep_runs WHERE id=?").bind(run.id).first();
 ok("run marked done", r.status === "done");
 ok("Haiku calls stay small", calls <= 12, String(calls));
+
+// The daily timer starts the app run at the member's run time, once a day, only when app_run is on.
+{
+  const { dailySweeps } = await import(SRC + "/sweep.js");
+  const at = new Date();
+  await DB.prepare("UPDATE member_settings SET json=? WHERE member_id='m1'").bind(JSON.stringify({ timezone: "Europe/Rome", run_time: "00:00", app_run: false, setup: "complete", channels: ["skool"] })).run();
+  ok("app_run off: no daily run", (await dailySweeps(env, at)).length === 0);
+  await DB.prepare("UPDATE member_settings SET json=? WHERE member_id='m1'").bind(JSON.stringify({ timezone: "Europe/Rome", run_time: "23:59", app_run: true, setup: "complete", channels: ["skool"] })).run();
+  ok("before the run time: nothing yet", (await dailySweeps(env, at)).length === 0);
+  await DB.prepare("UPDATE member_settings SET json=? WHERE member_id='m1'").bind(JSON.stringify({ timezone: "Europe/Rome", run_time: "00:00", app_run: true, setup: "complete", channels: ["skool"], home: { skool: ["tm"] } })).run();
+  const a = await dailySweeps(env, at);
+  ok("at the run time: the daily app run starts", a.length === 1, JSON.stringify(a));
+  ok("only once that day", (await dailySweeps(env, new Date())).length === 0);
+}

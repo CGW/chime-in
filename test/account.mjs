@@ -164,6 +164,7 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
 
 // Clear and re-run: asks first, then clears, then once a day only.
 {
+  await DB.prepare("UPDATE members SET access='admin_pass' WHERE id='m1'").run();
   const page = await (await worker.fetch(new Request(O + "/account", { headers: ck }), env)).text();
   ok("Clear and re-run button with a confirm modal", /id="rerun"/.test(page) && /<dialog id="rerun-dlg"/.test(page) && /<b>8<\/b> left this month/.test(page) && !/Clears this list and runs a fresh sweep now/.test(page));
   const rr = (body) => worker.fetch(new Request(O + "/account/rerun", { method: "POST", headers: { ...ck, origin: O, "content-type": "application/json", "x-ci-csrf": csrf }, body: JSON.stringify(body) }), env).then((x) => x.json());
@@ -175,6 +176,8 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   const dr = (await DB.prepare("SELECT content FROM member_notes WHERE member_id='m1' AND file='Drafts'").first()).content;
   ok("the list is empty after clearing", parseDrafts(dr).length === 0);
   d = await rr({ confirm: true }); ok("only once a day", d.error === "limit", JSON.stringify(d));
+  await DB.prepare("UPDATE members SET access='owner' WHERE id='m1'").run();
+  d = await rr({ confirm: true }); ok("owners aren't limited (testing)", d.cleared === true, JSON.stringify(d));
 }
 // Log out from the bottom of the left menu.
 {

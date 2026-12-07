@@ -234,7 +234,7 @@ ok("old plan default (30 on Max 5x) moves up to 80", plan.max_items === 80, Stri
 
 // 7f. Extension 0.6 job queue: queue, hand out, results, resend after 10 minutes.
 {
-  for (const q of WORK_MIGRATIONS) await DB.prepare(q).run();
+  for (const q of WORK_MIGRATIONS) { try { await DB.prepare(q).run(); } catch (e) { /* ALTERs already applied */ } }
   await callWorkAdmin(env, m, { action: "queue", batch: "t1", jobs: [{ kind: "fetch", url: "https://www.skool.com/skoolers" }, { kind: "page", url: "https://www.facebook.com/groups/x/", scrolls: 3 }, { url: "http://bad" }] });
   ok("two valid jobs queued, the non-https one dropped", (await workCount(env, m.id)) === 2);
   const got = await handleWork(env, { method: "GET" }, m, {});
