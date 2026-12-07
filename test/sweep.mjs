@@ -46,11 +46,11 @@ const page = (posts) => `<html><script id="__NEXT_DATA__" type="application/json
 let jobs = await take();
 for (const j of jobs) {
   if (j.url === "https://www.skool.com/tm") await give(j.id, { ok: true, status: 200, body: page([{ id: "p1", name: "welcome", createdAt: iso(20), userId: "ME", user: { firstName: "Chris", lastName: "W" }, metadata: { title: "Welcome", content: "Say hi", comments: 2, lastComment: Date.now() * 1e6 } }]) });
-  else if (j.url === "https://www.skool.com/club") await give(j.id, { ok: true, status: 200, body: page([{ id: "p2", name: "help-claude", createdAt: iso(5), userId: "U2", user: { firstName: "Ana", lastName: "B" }, metadata: { title: "Help with Claude", content: "How do I start?", comments: 0 } }, { id: "p3", name: "old", createdAt: iso(24 * 6), userId: "U3", user: { firstName: "Old" }, metadata: { title: "Old", content: "x", comments: 1 } }]) });
+  else if (j.url === "https://www.skool.com/club") await give(j.id, { ok: true, status: 200, body: page([{ id: "p2", name: "help-claude", createdAt: iso(5), userId: "U2", user: { firstName: "Ana", lastName: "B" }, metadata: { title: "Help with Claude", content: "How do I start?", comments: 0 } }, { id: "p3", name: "old", createdAt: iso(24 * 20), userId: "U3", user: { firstName: "Old" }, metadata: { title: "Old", content: "x", comments: 1 } }]) });
   else await give(j.id, { ok: true, status: 200, body: JSON.stringify({ url: j.url, text: "Mia Rossi · 2h · How do I use Claude for invoices? ".repeat(20), links: [["https://www.facebook.com/groups/fbg/posts/123/", "2h"]] }) });
 }
 jobs = await take();
-ok("fresh Skool threads get a comments read; the 6-day-old outside post doesn't", jobs.length === 2 && jobs.every((j) => /api2\.skool\.com\/posts\/p[12]\/comments/.test(j.url)), jobs.map((j) => j.url).join(" "));
+ok("fresh Skool threads get a comments read; the 20-day-old outside post doesn't (14-day limit)", jobs.length === 2 && jobs.every((j) => /api2\.skool\.com\/posts\/p[12]\/comments/.test(j.url)), jobs.map((j) => j.url).join(" "));
 for (const j of jobs) {
   if (/p1/.test(j.url)) await give(j.id, { ok: true, status: 200, body: JSON.stringify({ post_tree: { children: [
     { post: { id: "c1", user_id: "U9", user: { first_name: "Vanessa", last_name: "C" }, metadata: { content: "Thanks for having me!" }, created_at: iso(3) } },

@@ -45,10 +45,10 @@ export function sweepJobs(plan, st) {
     if (!chans.has(g.platform)) continue;
     const meta = { ch: g.platform, home: false, name: g.name || g.id, id: g.id, rules: g.rules || "unknown", promo_today: !!g.promo_today };
     if (g.platform === "skool") add({ kind: "fetch", url: "https://www.skool.com/" + g.id, meta: { ...meta, step: "skool_feed" } });
-    else if (g.platform === "facebook") add({ kind: "page", url: g.url, scrolls: 4, links: true, wait: 1500, meta: { ...meta, step: "text", what: "a Facebook group feed: posts from the last 48 hours" } });
+    else if (g.platform === "facebook") add({ kind: "page", url: g.url, scrolls: 4, links: true, wait: 1500, meta: { ...meta, step: "text", what: "a Facebook group feed: posts up to 14 days old" } });
     else if (g.platform === "instagram") add({ kind: "page", url: g.url || "https://www.instagram.com/" + String(g.id).replace(/^@/, "") + "/", links: true, wait: 2500, meta: { ...meta, step: "ig_profile" } });
     else if (g.platform === "substack" && !/^https:\/\/([a-z0-9-]+\.)?substack\.com\//i.test(s(g.url))) continue; // own-domain newsletters: not readable by the extension yet
-    else add({ kind: "page", url: g.url, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "recent posts from an account they follow: last 48 hours" } });
+    else add({ kind: "page", url: g.url, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "recent posts from an account they follow: up to 14 days old" } });
   }
   // DMs: people waiting on them. Skool through its own data (no window); the others from the inbox page.
   const dmOn = (p) => chans.has(p) && !(st && st.dms && st.dms[p] === false);
@@ -58,7 +58,7 @@ export function sweepJobs(plan, st) {
   const feed = { instagram: "https://www.instagram.com/", linkedin: "https://www.linkedin.com/feed/", substack: "https://substack.com/notes" };
   for (const f of plan.feeds || []) {
     if (!chans.has(f) || !feed[f]) continue;
-    add({ kind: "page", url: feed[f], visible: f === "linkedin", scrolls: plan.deep ? 12 : 5, wait: 1500, links: true, meta: { ch: f, home: false, name: LABEL[f] + " feed", step: "text", what: "their " + LABEL[f] + " feed: posts from the last 48 hours" } });
+    add({ kind: "page", url: feed[f], visible: f === "linkedin", scrolls: plan.deep ? 12 : 5, wait: 1500, links: true, meta: { ch: f, home: false, name: LABEL[f] + " feed", step: "text", what: "their " + LABEL[f] + " feed: posts up to 14 days old" } });
   }
   return jobs;
 }
@@ -125,7 +125,9 @@ async function skoolFeed(env, m, runId, meta, r, add) {
   const gid = pp.currentGroup && pp.currentGroup.id;
   const me = pp.self && pp.self.id;
   add.read = 1;
-  const maxAge = (meta.home ? 7 : 3) * DAY;
+  // 7 Dec (Christopher): something to answer can be up to 14 days old, on a post up to 30 days old
+  // (a 7-day-old comment on a 28-day-old post counts).
+  const POST_MAX = 30 * DAY, ITEM_MAX = 14 * DAY;
   const posts = (pp.postTrees || []).map((t) => t.post).filter(Boolean);
   const fresh = [];
   for (const p of posts) {
@@ -133,15 +135,16 @@ async function skoolFeed(env, m, runId, meta, r, add) {
     const age = Date.now() - Date.parse(p.createdAt);
     const last = md.lastComment ? Math.floor(md.lastComment / 1e6) : 0; // nanoseconds
     const active = Math.max(Date.parse(p.createdAt), last);
-    if (Date.now() - active > maxAge) { if (!meta.home) add.dropped["older than 3 days"] = (add.dropped["older than 3 days"] || 0) + 1; continue; }
-    if (!meta.home && age > maxAge) { add.dropped["older than 3 days"] = (add.dropped["older than 3 days"] || 0) + 1; continue; }
+    if (age > POST_MAX) { add.dropped["post older than 30 days"] = (add.dropped["post older than 30 days"] || 0) + 1; continue; }
+    if (Date.now() - active > ITEM_MAX) { add.dropped["nothing new in 14 days"] = (add.dropped["nothing new in 14 days"] || 0) + 1; continue; }
+    if (!meta.home && age > ITEM_MAX) { add.dropped["post older than 14 days"] = (add.dropped["post older than 14 days"] || 0) + 1; continue; }
     if (!meta.home && (md.comments || 0) >= 15) { add.dropped["15+ replies already"] = (add.dropped["15+ replies already"] || 0) + 1; continue; }
     if (!meta.home && p.userId === me) continue;
     fresh.push(p);
   }
   add.found = fresh.length;
   const pick = fresh.slice(0, meta.home ? 10 : 4);
-  if (!pick.length) { add.dropped[meta.home ? "nothing new in the last 7 days" : "no fresh posts"] = (add.dropped[meta.home ? "nothing new in the last 7 days" : "no fresh posts"] || 0) + 1; return; }
+  if (!pick.length) { add.dropped[meta.home ? "nothing new in 14 days" : "no fresh posts"] = (add.dropped[meta.home ? "nothing new in 14 days" : "no fresh posts"] || 0) + 1; return; }
   const jobs = pick.map((p) => ({
     kind: "fetch",
     url: `https://api2.skool.com/posts/${p.id}/comments?group-id=${gid}&limit=50&pinned=true`,
@@ -169,15 +172,15 @@ async function skoolThread(env, m, st, meta, r, add) {
   const threadText = `POST by ${P.author}: ${P.title}\n${P.content}\n\nCOMMENTS:\n` + flat.slice(0, 40).map((c) => `${"  ".repeat(c.depth)}- ${c.who}${c.uid === me ? " (THEM)" : ""}: ${c.text.slice(0, 500)}`).join("\n");
   const cands = [];
   if (meta.home) {
-    // Comments waiting on them: not theirs, last 7 days, no later reply of theirs under it or @mention of the person.
+    // Comments waiting on them: not theirs, last 14 days, no later reply of theirs under it or @mention of the person.
     for (const c of flat) {
-      if (c.uid === me || Date.now() - Date.parse(c.at) > 7 * DAY) continue;
+      if (c.uid === me || Date.now() - Date.parse(c.at) > 14 * DAY) continue;
       const first = c.who.split(" ")[0];
       const answered = mine.some((x) => Date.parse(x.at) > Date.parse(c.at) && (x.parent === c.id || (first && x.text.includes("@" + first)) || x.text.toLowerCase().startsWith(first.toLowerCase())));
       if (answered) { add.dropped["already answered"] = (add.dropped["already answered"] || 0) + 1; continue; }
       cands.push({ ...base, kind: "reply", person: c.who, original: c.text });
     }
-    if (P.author_id !== me && !mine.length && Date.now() - Date.parse(P.created) < 7 * DAY) cands.unshift({ ...base, kind: "top comment", person: P.author, original: P.content || P.title });
+    if (P.author_id !== me && !mine.length && Date.now() - Date.parse(P.created) < 14 * DAY) cands.unshift({ ...base, kind: "top comment", person: P.author, original: P.content || P.title });
     // Likes for their own communities: the post (if they haven't liked it) and others' comments from the last 7 days.
     add.likes = [];
     if (P.author_id !== me && !P.voted && Date.now() - Date.parse(P.created) < 7 * DAY) add.likes.push({ id: P.id, what: "post", who: P.author, text: s(P.title || P.content).slice(0, 80), link });
@@ -198,7 +201,7 @@ async function igProfile(env, m, runId, meta, r, add) {
   const posts = (pg.links || []).map((l) => l[0]).filter((u) => /instagram\.com\/(?:[^/]+\/)?(p|reel)\/[A-Za-z0-9_-]+/.test(u)).map((u) => u.replace(/\?.*$/, "")).filter((u) => (seen.has(u) ? false : seen.add(u)));
   const pick = posts.slice(0, meta.home ? 3 : 2);
   if (!pick.length) { add.dropped["no posts visible on the profile"] = 1; return; }
-  const jobs = pick.map((u) => ({ kind: "page", url: u, wait: 2500, scrolls: 1, links: true, meta: { ...meta, step: "text", what: meta.home ? "one of their own Instagram posts: comments waiting for their answer" : "one Instagram post from an account they follow: only if posted in the last 48 hours" } }));
+  const jobs = pick.map((u) => ({ kind: "page", url: u, wait: 2500, scrolls: 1, links: true, meta: { ...meta, step: "text", what: meta.home ? "one of their own Instagram posts: comments waiting for their answer" : "one Instagram post from an account they follow: only if posted in the last 14 days" } }));
   await queueJobs(env, m.id, jobs, "sweep:" + runId);
   await env.DB.prepare("UPDATE sweep_runs SET total=total+? WHERE id=?").bind(jobs.length, runId).run();
 }
@@ -243,11 +246,11 @@ async function fromText(env, m, st, meta, job, r, add) {
 }
 
 // ---------- DMs ----------
-// Skool conversations whose last message is theirs (last 7 days): read each one, then draft a reply.
+// Skool conversations whose last message is theirs (last 14 days): read each one, then draft a reply.
 async function skoolDms(env, m, runId, meta, r, add) {
   let j; try { j = JSON.parse(s(r.body)); } catch { add.failed = 1; add.dropped["couldn't read Skool messages"] = 1; return; }
   add.read = 1;
-  const waiting = (j.channels || []).filter((c) => c.last_message && c.user && s(c.last_message.metadata && c.last_message.metadata.src) === s(c.user.id) && Date.now() - Date.parse(c.last_message_at || c.updated_at) < 7 * DAY);
+  const waiting = (j.channels || []).filter((c) => c.last_message && c.user && s(c.last_message.metadata && c.last_message.metadata.src) === s(c.user.id) && Date.now() - Date.parse(c.last_message_at || c.updated_at) < 14 * DAY);
   add.found = waiting.length;
   if (!waiting.length) { add.dropped["no messages waiting on you"] = 1; return; }
   const jobs = waiting.slice(0, 6).map((c) => ({ kind: "fetch", url: `https://api2.skool.com/channels/${c.id}/messages?after=1`, meta: { ch: "skool", home: true, name: "Skool messages", step: "skool_dm_thread", channel_id: c.id, person: [c.user.first_name, c.user.last_name].filter(Boolean).join(" ") || s(c.user.name), person_id: c.user.id, last: s(c.last_message.metadata && c.last_message.metadata.content).slice(0, 2000), last_at: c.last_message_at } }));
@@ -273,7 +276,7 @@ async function dmInbox(env, m, st, meta, job, r, add) {
   if (text.length < 100) { add.failed = 1; add.dropped[/log ?in|sign ?in/i.test(text) ? "not signed in" : "inbox didn't load"] = 1; return []; }
   add.read = 1;
   const links = (pg.links || []).filter((l) => /\/direct\/t\/|\/messaging\/thread\/|\/messages\/t\/|\/messages\/e2ee\/t\//.test(s(l[0]))).slice(0, 60).map((l, i) => `[L${i}] ${s(l[0]).replace(/\?.*$/, "")} ${s(l[1]).replace(/\s+/g, " ").slice(0, 80)}`);
-  const out = await call(env, "haiku", `You read a ${LABEL[meta.ch]} messages inbox (page text). List the conversations where the OTHER person sent the last message (the preview does not start with "You:" or "You sent") in the last 7 days, skipping ads, spam, automated or group notifications. Answer with JSON only: {"waiting":[{"person":"<name>","preview":"<their last words as shown>","when":"<as shown>","link":"<L number of that conversation, else empty>"}]} (at most 6).`, `LINKS:\n${links.join("\n") || "(none)"}\n\nINBOX TEXT:\n"""${text}"""`);
+  const out = await call(env, "haiku", `You read a ${LABEL[meta.ch]} messages inbox (page text). List the conversations where the OTHER person sent the last message (the preview does not start with "You:" or "You sent") in the last 14 days, skipping ads, spam, automated or group notifications. Answer with JSON only: {"waiting":[{"person":"<name>","preview":"<their last words as shown>","when":"<as shown>","link":"<L number of that conversation, else empty>"}]} (at most 6).`, `LINKS:\n${links.join("\n") || "(none)"}\n\nINBOX TEXT:\n"""${text}"""`);
   const w = (parseJson(out.text).waiting || []).slice(0, 6);
   add.found = w.length;
   if (!w.length) { add.dropped["no messages waiting on you"] = 1; return []; }
@@ -304,7 +307,7 @@ function pickSystem(sot, st) {
   return `${system(sot)}
 
 You are also choosing what is worth answering. You get one page of a social site (as text) or one thread.
-Keep only real questions, struggles or discussions that fit their themes below, from the last 48 hours (own spaces: last 7 days). Ages on the page are often short ("5h", "3d", "2w", "7w", "1y"): anything shown in weeks ("w"), months or years is too old, and when you can't tell an item's age, leave it out. Keep only items that nobody has already answered well, and that they have NOT already answered themselves. Skip ads, promos, memes, news, giveaways, job posts and anything the community rules forbid. At most 3 items.
+Keep only real questions, struggles or discussions that fit their themes below. The thing they'd answer (a post or a comment) must be 14 days old or newer, and it must be on a post 30 days old or newer (a 7-day-old comment on a 28-day-old post counts). Ages on the page are often short ("5h", "3d", "2w", "4w", "2mo", "1y"): up to "2w" is fine for the item, up to "4w" for the post; months or years are too old; when you can't tell an item's age, leave it out. Keep only items that nobody has already answered well, and that they have NOT already answered themselves. Skip ads, promos, memes, news, giveaways, job posts and anything the community rules forbid. At most 3 items.
 ${themes}
 ${avoid}
 
