@@ -225,7 +225,7 @@ ok("old plan default (30 on Max 5x) moves up to 80", plan.max_items === 80, Stri
   const env2 = { ...env, ANTHROPIC_API_KEY: "test" };
   const r = await runCompare(env2, m, { label: "t", threads: [{ platform: "skool", community: "TM", author: "Ina", original: "Different email paths for hobbyists and pros." }] });
   globalThis.fetch = realFetch;
-  ok("compare drafts three ways, rewrites a flagged Haiku draft, and scores all three", r.threads === 1 && r.errors === 0 && calls === 6 && r.cost_usd.haiku > 0 && r.avg_ai_detector_score_1_to_10.sonnet === 3, JSON.stringify(r));
+  ok("compare drafts three ways, rewrites a flagged Haiku draft, and scores all three", r.threads === 1 && r.errors === 0 && calls === 7 && r.cost_usd.haiku > 0 && r.avg_ai_detector_score_1_to_10.sonnet === 3, JSON.stringify(r));
   const html = await comparePage(env2, r.url.split("/").pop());
   ok("compare page shows every draft with rules AI-risk and the detector score, blind until revealed", (html.match(/AI-risk \(rules\)/g) || []).length === 3 && (html.match(/AI detector: 3\/10/g) || []).length === 3 && /Show which is which/.test(html));
 }

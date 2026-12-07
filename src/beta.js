@@ -12,6 +12,7 @@ import BETA_PLAYBOOK from "./playbook-ext.md";
 import { versionInfo, aboutText, communityKey, checkDraft, rulesFor } from "./v4.js";
 import { makeInstallLink } from "./ext.js";
 import { buildJobs, jobInstructions, finishInstructions, JOB_LOOP } from "./jobs.js";
+import { judge, REWRITE_AT, WARN_AT } from "./compare.js";
 
 export const BETA_MIGRATIONS = [
   `CREATE TABLE IF NOT EXISTS member_settings (member_id TEXT PRIMARY KEY, json TEXT NOT NULL DEFAULT '{}', updated TEXT)`,
@@ -296,6 +297,16 @@ async function callBetaInner(env, origin, m, name, a) {
       let community = null;
       if (a.community_url) { try { const k = communityKey(a.platform, a.community_url); community = (await rulesFor(db, [k.key]))[k.key] || null; } catch {} }
       const out = checkDraft(a, community);
+      // Second AI-risk signal (7 Dec): a blind Haiku "moderator" score, 1-10. Costs a fraction of a cent.
+      if (env.ANTHROPIC_API_KEY && String(a.text || "").trim()) {
+        try {
+          const d = await judge(env, String(a.text), "");
+          out.detector = { score: d.score, why: d.why };
+          out.detector_line = `AI detector: ${d.score}/10 - ${d.why}`;
+          if (d.score >= REWRITE_AT) { out.rewrite = true; out.rewrite_why = "The detector scores it " + d.score + "/10. Rewrite it plainer, shorter and less tidy (Part 5), then check again."; }
+          if (d.score >= WARN_AT) out.warn_on_approval = true;
+        } catch (e) { out.detector = { score: null, why: "detector unavailable" }; }
+      }
       const rules = await rulesCheck(env, m, a);
       if (rules.verdict === "blocked") return { ...out, level: "high", do_not_post: true, rules };
       return { ...out, rules };

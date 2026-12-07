@@ -6,6 +6,9 @@ import { checkDraft } from "./v4.js";
 const API = "https://api.anthropic.com/v1/messages";
 const MODELS = { haiku: "claude-haiku-5-5", sonnet: "claude-sonnet-5-5" };
 // USD per million tokens (platform.claude.com pricing, 7 Dec 2026).
+// Decisions 7 Dec (Christopher): Haiku for everything; rewrite when the detector scores 6+; warn on approval at 4+.
+export const REWRITE_AT = 6;
+export const WARN_AT = 4;
 const PRICE = { haiku: { in: 0.10, out: 0.50 }, sonnet: { in: 2, out: 10 } };
 
 export const COMPARE_TOOLS = [{
@@ -21,7 +24,7 @@ export const COMPARE_MIGRATIONS = [
 const s = (x) => (x == null ? "" : String(x));
 const esc = (x) => s(x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-function system(sot) {
+export function system(sot) {
   const pick = (h) => { const i = sot.indexOf(h); if (i < 0) return ""; const j = sot.indexOf("\n## ", i + 3); return sot.slice(i, j < 0 ? undefined : j).slice(0, 4000); };
   const voice = pick("## §4 Voice") || pick("## 4. Voice");
   const biz = pick("## §1 Business") || pick("## 1. Business");
@@ -37,6 +40,7 @@ Rules (these matter more than anything else):
 - No stock phrases ("Great question", "Here's the thing", "game-changer", "Love this", "absolutely", "I hope this helps").
 - No neat ending: no summary line, and only ask a question if it is a real one they'd want to answer.
 - Never invent facts, prices, results or experiences. If a fact is needed and it isn't below, write [CHECK: what's missing].
+- **No invented experiences (most important).** Never write "I do…", "I tried…", "what worked for us…", "we found…", or any habit, method, result or story of theirs unless it is written in the notes below or in the Context line. If the reply needs their own experience and you don't have it, either answer without first-person experience or write [CHECK: how do you do this yourself?].
 - No links unless the context says links are allowed and the person asked.
 - Output only the reply text, nothing else.
 
@@ -56,7 +60,7 @@ What they wrote:
 """${s(t.original).slice(0, 3000)}"""`;
 }
 
-async function call(env, model, sys, msg) {
+export async function call(env, model, sys, msg) {
   const r = await fetch(API, {
     method: "POST",
     headers: { "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" },
@@ -73,7 +77,7 @@ async function call(env, model, sys, msg) {
 }
 
 // Second, independent AI-risk signal: a blind "detector" pass rates each draft 1-10 for how AI-written it reads.
-async function judge(env, text, original) {
+export async function judge(env, text, original) {
   const sys = "You are a strict moderator in an online community who removes AI-written comments. Rate how likely this reply was written by AI, from 1 (clearly a real person typing quickly) to 10 (obviously AI). Answer exactly in this form: <score>|<one short reason>.";
   const r = await call(env, "haiku", sys, `Post it replies to:\n"""${s(original).slice(0, 1200)}"""\n\nReply:\n"""${text}"""`);
   const m2 = r.text.match(/(\d+)\s*\|\s*(.*)/s);
@@ -94,9 +98,11 @@ export async function runCompare(env, m, a) {
     try {
       const [ha, so] = await Promise.all([call(env, "haiku", sys, msg), call(env, "sonnet", sys, msg)]);
       const chkA = checkDraft({ text: ha.text, kind: t.kind || "comment" });
+      const detA = await judge(env, ha.text, t.original).catch(() => ({ score: null, why: "", cost: 0 }));
       let b = { text: ha.text, cost: ha.cost, rewrote: false };
-      if (chkA.level !== "low") {
-        const fix = await call(env, "haiku", sys, msg + `\n\nYour first draft was:\n"""${ha.text}"""\nIt reads as AI-written because: ${chkA.reasons.join("; ")}. ${chkA.suggestions.join(" ")} Rewrite it plainer and shorter. Output only the new reply.`);
+      if (chkA.level !== "low" || (detA.score || 0) >= REWRITE_AT) {
+        const why = chkA.reasons.concat(detA.score >= REWRITE_AT ? [detA.why] : []).join("; ");
+        const fix = await call(env, "haiku", sys, msg + `\n\nYour first draft was:\n"""${ha.text}"""\nIt reads as AI-written because: ${why}. ${chkA.suggestions.join(" ")} Rewrite it plainer, shorter and less tidy, the way a busy person types. Output only the new reply.`);
         b = { text: fix.text, cost: ha.cost + fix.cost, rewrote: true };
       }
       res.A = { model: "Haiku", text: ha.text, cost: ha.cost, risk: chkA };
