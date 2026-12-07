@@ -42,6 +42,16 @@ async function allowed(url, channels) {
   return { ok: true, ch };
 }
 
+// A header value "{{cookie:NAME}}" is filled with that site's own cookie (for example LinkedIn's JSESSIONID or
+// Instagram's csrftoken), the same anti-forgery value the site's own pages send. It only ever goes back to that
+// same site, never to Chime In.
+async function fillCookie(v, origin) {
+  const m = v.match(/^\{\{cookie:([A-Za-z0-9_.-]+)\}\}$/);
+  if (!m) return v;
+  const c = await chrome.cookies.get({ url: origin, name: m[1] }).catch(() => null);
+  return c ? String(c.value).replace(/^"|"$/g, "") : "";
+}
+
 async function doFetch(job, ch) {
   const method = String(job.method || "GET").toUpperCase();
   const origin = new URL(job.url).origin;
@@ -50,7 +60,10 @@ async function doFetch(job, ch) {
     if (!job.approved_item) return { ok: false, error: "posting needs an approved item" };
   }
   const headers = {};
-  for (const [k, v] of Object.entries(job.headers || {})) if (/^(accept|content-type|x-[a-z0-9-]+)$/i.test(k)) headers[k] = String(v);
+  for (const [k, v] of Object.entries(job.headers || {})) {
+    if (!/^(accept|content-type|csrf-token|x-[a-z0-9-]+)$/i.test(k)) continue;
+    headers[k] = await fillCookie(String(v), origin);
+  }
   const r = await fetch(job.url, { method, headers, credentials: "include", body: method === "GET" ? undefined : typeof job.body === "string" ? job.body : JSON.stringify(job.body || {}) });
   let text = await r.text();
   const cut = text.length > (job.max || MAX_BYTES);
@@ -81,7 +94,8 @@ async function readPage(opts) {
 }
 
 async function doPage(job, ch) {
-  const visible = ch.id === "facebook"; // Facebook only loads posts in a visible window.
+  // Facebook (and LinkedIn's feed) only load posts in a visible window; the server can ask for one per job.
+  const visible = ch.id === "facebook" || !!job.visible;
   const res = await harvestInTab(job.url, readPage, Math.min(job.max_ms || 60000, 120000), visible, "ISOLATED", [{ scrolls: Math.min(job.scrolls || 0, 15), wait: job.wait || 0, html: !!job.html, links: !!job.links }]);
   const body = JSON.stringify(res || {});
   return { ok: true, status: 200, url: (res && res.url) || job.url, body: body.slice(0, MAX_BYTES), cut: body.length > MAX_BYTES, channel: ch.id };

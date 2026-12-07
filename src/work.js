@@ -42,7 +42,7 @@ export async function queueJobs(env, memberId, jobs, batch) {
   const stmts = [];
   for (const j of (jobs || []).slice(0, 100)) {
     const kind = j.kind === "page" ? "page" : "fetch";
-    const job = { kind, url: s(j.url), method: s(j.method || "GET").toUpperCase(), headers: j.headers || {}, body: j.body, scrolls: j.scrolls || 0, wait: j.wait || 0, html: !!j.html, links: !!j.links, max_ms: j.max_ms || 0, approved_item: s(j.approved_item) };
+    const job = { kind, url: s(j.url), method: s(j.method || "GET").toUpperCase(), headers: j.headers || {}, body: j.body, scrolls: j.scrolls || 0, wait: j.wait || 0, html: !!j.html, links: !!j.links, visible: !!j.visible, max_ms: j.max_ms || 0, approved_item: s(j.approved_item) };
     if (!/^https:\/\//.test(job.url)) continue;
     const id = rid();
     ids.push(id);
