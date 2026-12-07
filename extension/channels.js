@@ -122,11 +122,17 @@ async function skoolGroupsFromApi() {
       if (typeof meta === "string") { try { meta = JSON.parse(meta); } catch { meta = {}; } }
       meta = meta || {};
       if (!g || !g.name) continue;
+      let mem = meta.member;
+      if (typeof mem === "string") { try { mem = JSON.parse(mem); } catch { mem = {}; } }
+      const role = String((mem && mem.role) || "");
       out.push({
         id: String(g.name),
         name: String(meta.display_name || meta.displayName || g.name),
         url: "https://www.skool.com/" + g.name,
         members: Number(meta.total_members || meta.totalMembers || 0) || 0,
+        // Communities they run (owner or admin): their home spaces.
+        admin: /admin|owner/i.test(role) || undefined,
+        about: /admin|owner/i.test(role) ? String(meta.description || "").slice(0, 400) : undefined,
       });
     }
     if (!j.has_more || arr.length === 0) break;

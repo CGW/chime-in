@@ -60,8 +60,13 @@ export async function startFind(env, m) {
   // Their own spaces only, all quick reads: Skool (communities they own, profile, bio, links), their Instagram
   // profile (bio) and their Substack (about). No pop-up windows. Their LinkedIn and YouTube come from the links
   // on their Skool profile.
+  // The communities they run are already known from the extension's Skool check (Skool marks their role):
+  // no reading needed. Only if that isn't there yet (an older extension) is Skool read now.
+  data.descs = data.descs || {};
+  const runs = (await env.DB.prepare("SELECT channel, group_id, name, members, about FROM member_groups WHERE member_id=? AND admin=1").bind(m.id).all().catch(() => ({ results: [] }))).results || [];
+  for (const g of runs) { addAcct(data, { ...accountFor(g.channel, g.group_id, g.name), members: g.members || 0 }); if (g.about) data.descs[g.group_id] = g.about; }
   const jobs = [];
-  if (on("skool")) jobs.push({ kind: "fetch", fast: true, url: "https://www.skool.com/", meta: { step: "skool_self" } });
+  if (on("skool") && !runs.some((g) => g.channel === "skool")) jobs.push({ kind: "fetch", fast: true, url: "https://www.skool.com/", meta: { step: "skool_self" } });
   const ig = (data.accounts.find((a) => a.platform === "instagram") || {}).id;
   if (on("instagram") && ig) jobs.push({ kind: "page", fast: true, url: "https://www.instagram.com/" + ig.replace(/^@/, "") + "/", wait: 1500, meta: { step: "ig_me" } });
   const ss = (data.accounts.find((a) => a.platform === "substack") || {}).url;
@@ -196,6 +201,16 @@ async function finish(env, m, run, data) {
 }
 
 export async function findStatus(env, m) {
-  const st = await load(env, m.id);
+  let st = await load(env, m.id);
+  // A channel was switched on (or off) after this search started: search again, so nothing shows as off when
+  // it's on now.
+  if (st.run && st.data && st.data.channels_on) {
+    const { extStatus } = await import("./beta.js");
+    const ext = await extStatus(env, m).catch(() => null);
+    if (ext && ext.channels) {
+      const nowOn = Object.keys(ext.channels).filter((c) => ext.channels[c].enabled).sort().join();
+      if (nowOn && nowOn !== st.data.channels_on.slice().sort().join()) { await startFind(env, m); st = await load(env, m.id); }
+    }
+  }
   return { run: st.run || null, updated: st.updated, ...st.data };
 }

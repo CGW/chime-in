@@ -14,6 +14,9 @@ export const WORK_MIGRATIONS = [
   `CREATE INDEX IF NOT EXISTS sweep_runs_member ON sweep_runs(member_id, started)`,
   `ALTER TABLE sweep_runs ADD COLUMN kind TEXT DEFAULT 'rerun'`,
   `CREATE TABLE IF NOT EXISTS member_find (member_id TEXT PRIMARY KEY, run TEXT, json TEXT DEFAULT '{}', updated TEXT)`,
+  // Groups they run (Skool marks their role) and each group's description, from the extension's channel check.
+  `ALTER TABLE member_groups ADD COLUMN admin INTEGER DEFAULT 0`,
+  `ALTER TABLE member_groups ADD COLUMN about TEXT DEFAULT ''`,
 ];
 
 const s = (x) => (x == null ? "" : String(x));
