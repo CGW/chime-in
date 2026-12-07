@@ -193,7 +193,7 @@ async function accountPage(env, url, m) {
 <section><h2>Channels</h2>
 <p class="m">Your channels, as the Chime In extension sees them in this browser. A channel that's on is one Chime In uses. Flip a switch to turn it on (Chrome asks you to Allow the site the first time) or off. Recheck after signing in or switching accounts.</p>
 <div class="usage"><b>How much Chime In does each day</b><div class="seg">${Object.entries(USAGE).map(([k, u]) => `<label><input type="radio" name="usage" data-k="usage" value="${k}"${usageOf(st) === k ? " checked" : ""}><span>${u.label}</span></label>`).join("")}</div><p class="m" id="usage-say">${esc(USAGE[usageOf(st)].say)}</p></div>
-<div class="tbar"><button type="button" class="btn3 addc" id="ch-addall" hidden>Switch on all</button><button type="button" class="btn2" id="ch-all">Recheck all</button><button type="button" class="btn2" id="ch-groups">Re-read my groups</button><span class="m" id="ch-msg" role="status"></span></div>
+<div class="tbar"><button type="button" class="btn3 addc" id="ch-addall" hidden>Switch on all</button><button type="button" class="btn2" id="ch-all">Switch on and recheck all</button><span class="m" id="ch-msg" role="status"></span></div>
 <div class="tw"><table><thead><tr><th>Channel</th><th>Account</th><th>On</th><th></th><th>DMs</th></tr></thead><tbody id="ch-body">${chRows}</tbody></table></div>
 ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser || "")} · extension ${esc((ext.browsers[0] || {}).version || "")} · last seen ${esc(s((ext.browsers[0] || {}).last_seen).slice(0, 16).replace("T", " "))} UTC</p>` : `<p class="warn">No browser connected yet. <a href="/setup">Set up the extension</a>.</p>`}</section>
 
@@ -565,8 +565,14 @@ document.getElementById('ch-addall').addEventListener('click',function(){
   var list=(used.length?used:ids).join(',');if(!list)return;
   document.documentElement.setAttribute('data-chimein-open',list);window.dispatchEvent(new Event('chimein-open'));
   chMsg.textContent='In the Chime In tab that just opened: press Switch on all, then Allow. It closes by itself and this page updates.';watch(new Date().toISOString(),'Switching on your channels.');});
-document.getElementById('ch-all').addEventListener('click',function(){Array.prototype.forEach.call(chBody.rows,function(tr){if(tr.querySelector('[data-act=recheck]'))checking(tr);});ask({},'Rechecking every channel.');});
-document.getElementById('ch-groups').addEventListener('click',function(){ask({groups:true},'Re-reading your communities and groups (Facebook takes a minute or two and opens a small window).');});
+// "Switch on and recheck all" (Christopher, 7 Dec): channels that are off get switched on (Chrome asks Allow once
+// per site in the Chime In tab that opens), and every channel is rechecked.
+document.getElementById('ch-all').addEventListener('click',function(){
+  var off=Array.prototype.filter.call(chBody.rows,function(tr){return tr.querySelector('[data-act=add]');}).map(function(tr){return tr.dataset.ch;});
+  Array.prototype.forEach.call(chBody.rows,function(tr){if(tr.querySelector('[data-act=recheck]'))checking(tr);});
+  if(off.length&&document.documentElement.getAttribute('data-chimein-connected')==='1'){document.documentElement.setAttribute('data-chimein-open',off.join(','));window.dispatchEvent(new Event('chimein-open'));
+    chMsg.textContent='In the Chime In tab that just opened: press Switch on all, then Allow for each site. It closes by itself, then every channel is rechecked here.';watch(new Date().toISOString(),'Switching on your channels.');}
+  ask({},'Rechecking every channel.');});
 chBody.addEventListener('click',function(e){var b=e.target.closest('button[data-act]');if(!b)return;var tr=b.closest('tr'),p=tr.dataset.ch,name=tr.querySelector('b').textContent;
   if(b.dataset.act==='recheck'){checking(tr);ask({channels:[p]},'Rechecking '+name+'.');}
   else if(b.dataset.act==='remove'){if(!window.confirm('Remove '+name+' from Chime In? You can add it back any time.'))return;
