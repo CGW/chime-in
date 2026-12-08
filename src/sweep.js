@@ -134,9 +134,7 @@ async function skoolFeed(env, m, runId, meta, r, add) {
   const gid = pp.currentGroup && pp.currentGroup.id;
   const me = pp.self && pp.self.id;
   add.read = 1;
-  // 7 Dec (Christopher): something to answer can be up to 14 days old, on a post up to 30 days old
-  // (a 7-day-old comment on a 28-day-old post counts).
-  const POST_MAX = 30 * DAY, ITEM_MAX = 14 * DAY;
+  const POST_MAX = 14 * DAY, ITEM_MAX = 14 * DAY; // 8 Dec (Christopher): only ever posts 14 days old or newer
   const posts = (pp.postTrees || []).map((t) => t.post).filter(Boolean);
   const fresh = [];
   for (const p of posts) {
@@ -144,7 +142,7 @@ async function skoolFeed(env, m, runId, meta, r, add) {
     const age = Date.now() - Date.parse(p.createdAt);
     const last = md.lastComment ? Math.floor(md.lastComment / 1e6) : 0; // nanoseconds
     const active = Math.max(Date.parse(p.createdAt), last);
-    if (age > POST_MAX) { add.dropped["post older than 30 days"] = (add.dropped["post older than 30 days"] || 0) + 1; continue; }
+    if (age > POST_MAX) { add.dropped["post older than 14 days"] = (add.dropped["post older than 14 days"] || 0) + 1; continue; }
     if (Date.now() - active > ITEM_MAX) { add.dropped["nothing new in 14 days"] = (add.dropped["nothing new in 14 days"] || 0) + 1; continue; }
     if (!meta.home && age > ITEM_MAX) { add.dropped["post older than 14 days"] = (add.dropped["post older than 14 days"] || 0) + 1; continue; }
     if (!meta.home && (md.comments || 0) >= 15) { add.dropped["15+ replies already"] = (add.dropped["15+ replies already"] || 0) + 1; continue; }
@@ -321,7 +319,7 @@ function pickSystem(sot, st) {
   return `${system(sot)}
 
 You are also choosing what is worth answering. You get one page of a social site (as text) or one thread.
-Keep only real questions, struggles or discussions that fit their themes below. The thing they'd answer (a post or a comment) must be 14 days old or newer, and it must be on a post 30 days old or newer (a 7-day-old comment on a 28-day-old post counts). Ages on the page are often short ("5h", "3d", "2w", "4w", "2mo", "1y"): up to "2w" is fine for the item, up to "4w" for the post; months or years are too old; when you can't tell an item's age, leave it out. Keep only items that nobody has already answered well, and that they have NOT already answered themselves. Skip ads, promos, memes, news, giveaways, job posts and anything the community rules forbid. At most 3 items.
+Keep only real questions, struggles or discussions that fit their themes below. The thing they'd answer (a post or a comment) must be 14 days old or newer, and the post itself must also be 14 days old or newer (a new comment on an older post doesn't count). Ages on the page are often short ("5h", "3d", "2w", "3w", "2mo", "1y"): up to "2w" is fine for both; "3w", months or years are too old; when you can't tell an item's age, leave it out. Keep only items that nobody has already answered well, and that they have NOT already answered themselves. Skip ads, promos, memes, news, giveaways, job posts and anything the community rules forbid. At most 3 items.
 ${themes}
 ${avoid}
 ${theirRules ? "Their own rules for what to keep or skip (follow them strictly; drop anything they rule out):\n" + theirRules : ""}
