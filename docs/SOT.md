@@ -1,6 +1,6 @@
 # Chime In: Source of Truth (pointer)
 
-Last updated: 8 Dec 2026, 15:50 Rome (S740)
+Last updated: 8 Dec 2026, 18:35 Rome (S746)
 
 **The full, current SOT lives in the Claude project "Dreamtech / Tech Mastery For Entrepreneurs", doc `chime-in/SOT.md`.** This repo copy is a pointer so the two can't drift apart. The Chrome Web Store sheet (every field, reviewer account, assets) is the project doc `chime-in/CWS-listing.md`.
 
