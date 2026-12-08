@@ -97,6 +97,7 @@ export async function sweepResult(env, m, jobRow, r) {
   // A run they cleared (Clear and re-run) adds nothing more, even from pages still coming back.
   const runRow = await env.DB.prepare("SELECT status FROM sweep_runs WHERE id=?").bind(runId).first().catch(() => null);
   if (runRow && runRow.status === "cleared") return;
+  if (await overAllowance(env, m.id)) { await bump(env, runId, meta.ch || "", { read: 0, failed: 0, found: 0, kept: 0, dropped: { [`monthly limit reached (${MONTHLY_ITEMS} cards)`]: 1 } }).catch(() => {}); await maybeFinish(env, m, runId, await getSt(env, m.id)).catch(() => {}); return; }
   const st = await getSt(env, m.id);
   const add = { read: 0, failed: 0, found: 0, kept: 0, dropped: {} };
   const items = [];
@@ -347,6 +348,23 @@ async function checkDrafts(env, items) {
 }
 
 // ---------- saving ----------
+// Monthly allowance (Christopher, 8 Dec): 2,000 cards a member a month (owners aren't limited). When it's used
+// up, runs stop reading and drafting until the 1st.
+export const MONTHLY_ITEMS = 2000;
+const monthOf = () => new Date().toISOString().slice(0, 7);
+export async function usageThisMonth(env, memberId) {
+  const r = await env.DB.prepare("SELECT items FROM member_usage WHERE member_id=? AND month=?").bind(memberId, monthOf()).first().catch(() => null);
+  return (r && r.items) || 0;
+}
+async function isOwner(env, memberId) {
+  const r = await env.DB.prepare("SELECT access FROM members WHERE id=?").bind(memberId).first().catch(() => null);
+  return !!(r && r.access === "owner");
+}
+export async function overAllowance(env, memberId) {
+  if (await isOwner(env, memberId)) return false;
+  return (await usageThisMonth(env, memberId)) >= MONTHLY_ITEMS;
+}
+
 async function saveItems(env, memberId, st, items) {
   const text = await note(env, memberId, "Drafts");
   const day = today(st);
@@ -360,7 +378,10 @@ async function saveItems(env, memberId, st, items) {
   }
   // The member's daily size (Channels: Light 15, Medium 30, Heavy 50) and per-channel caps.
   const MAX = { light: 25, medium: 50, heavy: 75 }[st.usage] || +st.max_items || 50;
-  const CAPS = { light: { skool: 6, facebook: 4, linkedin: 3, instagram: 3, youtube: 3, substack: 3 }, medium: { skool: 12, facebook: 8, linkedin: 6, instagram: 6, youtube: 5, substack: 5 }, heavy: { skool: 20, facebook: 12, linkedin: 10, instagram: 10, youtube: 8, substack: 8 } }[st.usage] || st.caps || {};
+  const { USAGE } = await import("./account.js");
+  const CAPS = (USAGE[st.usage] && USAGE[st.usage].caps) || st.caps || {};
+  const owner = await isOwner(env, memberId);
+  let left = owner ? Infinity : Math.max(0, MONTHLY_ITEMS - (await usageThisMonth(env, memberId)));
   let total = 0; const per = {};
   for (const line of text.split("\n")) { if (!line.startsWith("ITEM ")) continue; try { const o = JSON.parse(line.slice(5)); if (o.status !== "info" && s(o.found).slice(0, 10) === day) { total++; per[o.platform] = (per[o.platform] || 0) + 1; } } catch {} }
   const lines = [];
@@ -368,13 +389,15 @@ async function saveItems(env, memberId, st, items) {
     const k = s(it.link) + "|" + s(it.person).toLowerCase();
     if (it.status !== "info" && seen.has(k)) continue;
     if (it.status !== "info") {
-      if (total >= MAX || (CAPS[it.platform] && (per[it.platform] || 0) >= CAPS[it.platform])) continue;
-      total++; per[it.platform] = (per[it.platform] || 0) + 1;
+      if (total >= MAX || left <= 0 || (CAPS[it.platform] && (per[it.platform] || 0) >= CAPS[it.platform])) continue;
+      total++; left--; per[it.platform] = (per[it.platform] || 0) + 1;
     }
     seen.add(k);
     lines.push("ITEM " + JSON.stringify({ n: ++max, found: now().slice(0, 16), ...it, status: it.status || "waiting" }));
   }
   if (lines.length) await appendDrafts(env, memberId, lines.join("\n"));
+  const cards = lines.filter((l) => !l.includes('"status":"info"')).length;
+  if (cards) await env.DB.prepare("INSERT INTO member_usage (member_id, month, items) VALUES (?,?,?) ON CONFLICT(member_id, month) DO UPDATE SET items=items+excluded.items").bind(memberId, monthOf(), cards).run().catch(() => {});
 }
 
 async function appendDrafts(env, memberId, add) {

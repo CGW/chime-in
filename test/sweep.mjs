@@ -142,3 +142,8 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const src = await (await import("node:fs/promises")).readFile(SRC + "/sweep.js", "utf8");
   ok("Skool comments are read with limit=25 (50 gets a 400 from Skool)", src.includes("&limit=25&pinned=true") && !src.includes("&limit=50&pinned=true"));
 }
+
+{
+  const sw = await import(SRC + "/sweep.js");
+  ok("monthly allowance is 2,000 cards", sw.MONTHLY_ITEMS === 2000 && typeof sw.usageThisMonth === "function");
+}
