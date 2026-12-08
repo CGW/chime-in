@@ -791,6 +791,18 @@ function riskHtml(it) {
   return `<div class="riskbox"><div class="pills">${pills}</div>${why ? `<details class="why"><summary>Why?</summary>${why}</details>` : ""}</div>`;
 }
 
+// When the thing being answered happened: the comment or reply for replies, the post for comments (8 Dec, Christopher).
+function whenText(o, tz) {
+  o = o || {};
+  const at = o.event_at || o.post_date;
+  if (!at || isNaN(Date.parse(at))) return "";
+  const what = /reply/i.test(o.kind || "") ? "commented" : /dm|message/i.test(o.kind || "") ? "sent" : "posted";
+  const hasTime = /T\d\d:\d\d/.test(String(at));
+  try {
+    const f = new Intl.DateTimeFormat("en-GB", { timeZone: tz || "Europe/Rome", weekday: "short", day: "numeric", month: "short", ...(hasTime ? { hour: "2-digit", minute: "2-digit" } : {}) });
+    return what + " " + f.format(new Date(at)).replace(",", "");
+  } catch { return what + " " + String(at).slice(0, 10); }
+}
 function listPage(drafts, tz, keys = new Set(), rr = { today: false, left: RERUN_PER_MONTH }) {
   let today;
   try { today = new Date().toLocaleDateString("en-US", { timeZone: tz || "Europe/Rome", month: "short", day: "numeric", year: "numeric" }); } catch { today = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); }
@@ -809,7 +821,7 @@ function listPage(drafts, tz, keys = new Set(), rr = { today: false, left: RERUN
   const filters = items.length ? `<div class="ifilter" role="group" aria-label="Filter today's list">${[["all", "All", items.length], ["home", "Home", count("home")], ["outreach", "Outreach", count("outreach")], ["promo", "Promotions", count("promo")], ["past", "Past content", count("past")]].map(([k, l, n], j) => `<button type="button" class="${j ? "" : "on"}" data-f="${k}" aria-pressed="${j ? "false" : "true"}"${n || !j ? "" : " disabled"}>${l} <span>${n}</span></button>`).join("")}${(() => { const pk = (it) => s(it.plat || (it.o && it.o.platform)).toLowerCase(); const ps = CH_DEFS.filter((d) => items.some((it) => pk(it) === d.id)); return ps.length > 1 ? `<span class="ipsep" aria-hidden="true"></span>` + ps.map((d) => { const n = items.filter((it) => pk(it) === d.id).length; return `<button type="button" class="ich" data-p="${d.id}" aria-pressed="false" title="Only ${esc(d.label)}" aria-label="Only ${esc(d.label)} (${n})"><img src="${d.icon}" alt="" width="16" height="16" referrerpolicy="no-referrer"><span>${n}</span></button>`; }).join("") : ""; })()}</div>` : "";
   const cards = items.map((it, i) => `<div class="item${/^approved/i.test(it.status) ? " approved" : ""}${it.age > 0 ? " past" : ""}" data-n="${it.n}" data-k="${esc(it.key)}" data-b="${bucket[i]}" data-p="${esc(s(it.plat || (it.o && it.o.platform)).toLowerCase())}">
 <div class="ihead"><span class="num">${i + 1}</span>${it.age > 0 ? `<span class="ago">${it.age === 1 ? "24" : "48"} hours ago</span>` : ""}${it.plat ? `<span class="plat">${esc(it.plat[0].toUpperCase() + it.plat.slice(1))}</span>` : ""}<span class="where">${[esc(it.where), it.title ? `Post titled “${esc(it.title)}”` : "", it.author ? `by ${esc(it.author)}` : ""].filter(Boolean).join(" • ")}</span><span class="st">${esc(it.status.split(/\s/)[0])}</span>${it.link ? `<a href="${esc(it.link)}" target="_blank" rel="noopener" class="open">Open ↗</a>` : ""}</div>
-${it.kind ? `<p class="kind">${esc(it.kind)}</p>` : ""}
+${it.kind ? `<p class="kind">${esc(it.kind)}${whenText(it.o, tz) ? ` · <span class="when">${esc(whenText(it.o, tz))}</span>` : ""}</p>` : ""}
 ${it.original ? (() => { it.original = String(it.original).replace(/\[@([^\]]{1,80})\]\(obj:\/\/user\/[0-9a-f]{32}\)/g, "@$1"); const w = it.original.split(/\s+/); const short = w.length > 40 ? w.slice(0, 40).join(" ") + "…" : it.original; return w.length > 40 ? `<div class="lbl">They wrote</div><div class="orig"><span class="o-short">${esc(short)}</span><span class="o-full" hidden>${esc(it.original)}</span></div><button type="button" class="more">Show the full text</button>` : `<div class="lbl">They wrote</div><div class="orig">${esc(short)}</div>`; })() : ""}
 ${it.context ? `<p class="ctx"><b>Context:</b> ${esc(it.context)}</p>` : ""}
 ${/like/i.test(it.kind + " " + it.where + " " + it.title) && !/likes? only/i.test(it.status) && !it.draft ? (it.original ? "" : `<p class="ctx">${esc(it.title || it.where)}</p>`) : `<div class="lbl">Draft</div><textarea class="draft" aria-label="Draft ${i + 1}" placeholder="No draft yet: write yours here">${esc(it.draft)}</textarea>`}

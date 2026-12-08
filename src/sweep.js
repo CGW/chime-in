@@ -165,7 +165,7 @@ async function skoolFeed(env, m, runId, meta, r, add) {
     url: `https://api2.skool.com/posts/${p.id}/comments?group-id=${gid}&limit=25&pinned=true`,
     meta: {
       ch: "skool", step: "skool_comments", home: !!meta.home, name: meta.name, id: meta.id, rules: meta.rules, me, gid,
-      post: { id: p.id, slug: p.name, title: s(p.metadata && p.metadata.title), content: s(p.metadata && p.metadata.content).slice(0, 4000), author: p.user ? [p.user.firstName, p.user.lastName].filter(Boolean).join(" ") : "", author_id: p.userId, created: p.createdAt, comments: (p.metadata && p.metadata.comments) || 0, voted: s(p.metadata && p.metadata.myVote) === "up" },
+      post: { id: p.id, slug: p.name, title: s(p.metadata && p.metadata.title), content: s(p.metadata && p.metadata.content).slice(0, 4000), author: p.user ? [p.user.firstName, p.user.lastName].filter(Boolean).join(" ") : "", author_id: p.userId, author_admin: isAdmin(p), created: p.createdAt, comments: (p.metadata && p.metadata.comments) || 0, voted: s(p.metadata && p.metadata.myVote) === "up" },
     },
   }));
   await queueJobs(env, m.id, jobs, "sweep:" + runId);
@@ -176,6 +176,15 @@ async function skoolFeed(env, m, runId, meta, r, add) {
 const MENTION = /\[@([^\]]{1,80})\]\(obj:\/\/user\/([0-9a-f]{32})\)/g;
 export const plainMentions = (t) => s(t).replace(MENTION, "@$1");
 const mentionIds = (t) => [...s(t).matchAll(MENTION)].map((x) => x[2]);
+
+// Skool marks a community's admins and owner in a comment's user data (sp_data.role 2; 4 = member). In their own
+// community the member's team (e.g. a co-owner) counts as "us": what the team says isn't waiting on them, and a team
+// answer means the comment is answered (8 Dec, Christopher: cards for Tosca's comments).
+export function isAdmin(p) {
+  let sp = (p && p.user && p.user.metadata && p.user.metadata.sp_data) || (p && p.metadata && p.metadata.sp_data);
+  if (typeof sp === "string") { try { sp = JSON.parse(sp); } catch { sp = null; } }
+  return !!(sp && sp.role === 2) || (p && (p.role === "group-admin" || (p.user && p.user.role === "group-admin")));
+}
 
 // In their own community, which comments are waiting on THEM (8 Dec, Christopher: "ones where someone is
 // obviously just talking to someone else don't include the user"). A comment is theirs to answer when:
@@ -189,10 +198,12 @@ export function waitingOn(flat, P, me, nowMs = Date.now()) {
   const keep = [];
   const dropped = {};
   const drop = (k) => { dropped[k] = (dropped[k] || 0) + 1; };
-  const mine = flat.filter((c) => c.uid === me);
+  const us = (c) => c.uid === me || !!c.admin;
+  const mine = flat.filter(us);
   const byId = new Map(flat.map((c) => [c.id, c]));
   for (const c of flat) {
     if (c.uid === me || nowMs - Date.parse(c.at) > 14 * DAY) continue;
+    if (c.admin) { drop("your team's own comment"); continue; }
     const first = c.who.split(" ")[0];
     const answered = mine.some((x) => Date.parse(x.at) > Date.parse(c.at) && (x.parent === c.id || (first && x.text.includes("@" + first)) || (first && plainMentions(x.text).toLowerCase().startsWith(first.toLowerCase()))));
     if (answered) { drop("already answered"); continue; }
@@ -214,7 +225,7 @@ async function skoolThread(env, m, st, meta, r, add) {
   const me = meta.me;
   const flat = [];
   // top: the top-level comment a reply sits under (Skool nests one level), so an answer to it goes in the same place.
-  const walk = (nodes, depth, top) => { for (const n of nodes || []) { const p = n.post || {}; const t0 = depth ? top : p.id; flat.push({ id: p.id, who: p.user ? [p.user.first_name, p.user.last_name].filter(Boolean).join(" ") : "", uid: p.user_id, text: s(p.metadata && p.metadata.content), at: p.created_at, parent: p.parent_id, depth, top: t0 }); walk(n.children, depth + 1, t0); } };
+  const walk = (nodes, depth, top) => { for (const n of nodes || []) { const p = n.post || {}; const t0 = depth ? top : p.id; flat.push({ admin: isAdmin(p), id: p.id, who: p.user ? [p.user.first_name, p.user.last_name].filter(Boolean).join(" ") : "", uid: p.user_id, text: s(p.metadata && p.metadata.content), at: p.created_at, parent: p.parent_id, depth, top: t0 }); walk(n.children, depth + 1, t0); } };
   walk(j.post_tree && j.post_tree.children, 0, "");
   add.read = 1;
   const link = `https://www.skool.com/${meta.id}/${P.slug}`;
@@ -227,15 +238,15 @@ async function skoolThread(env, m, st, meta, r, add) {
     // Comments waiting on them (waitingOn): only what is said TO them, not every comment in their community.
     const w = waitingOn(flat, P, me);
     for (const [k, v] of Object.entries(w.dropped)) add.dropped[k] = (add.dropped[k] || 0) + v;
-    for (const c of w.keep) cands.push({ ...base, kind: "reply", person: c.who, original: plainMentions(c.text), parent_id: s(c.top || c.id), person_id: s(c.uid) });
-    if (P.author_id !== me && !mine.length && Date.now() - Date.parse(P.created) < 14 * DAY) cands.unshift({ ...base, kind: "top comment", person: P.author, original: plainMentions(P.content) || P.title, parent_id: s(P.id), person_id: s(P.author_id) });
+    for (const c of w.keep) cands.push({ ...base, kind: "reply", person: c.who, event_at: s(c.at), original: plainMentions(c.text), parent_id: s(c.top || c.id), person_id: s(c.uid) });
+    if (P.author_id !== me && !P.author_admin && !flat.some((c) => c.uid === me || c.admin) && Date.now() - Date.parse(P.created) < 14 * DAY) cands.unshift({ ...base, kind: "top comment", person: P.author, event_at: s(P.created), original: plainMentions(P.content) || P.title, parent_id: s(P.id), person_id: s(P.author_id) });
     // Likes for their own communities: the post (if they haven't liked it) and others' comments from the last 7 days.
     add.likes = [];
     if (P.author_id !== me && !P.voted && Date.now() - Date.parse(P.created) < 7 * DAY) add.likes.push({ id: P.id, what: "post", who: P.author, text: s(P.title || P.content).slice(0, 80), link });
     for (const c of flat) if (c.uid !== me && Date.now() - Date.parse(c.at) < 7 * DAY) add.likes.push({ id: c.id, what: "comment", who: c.who, text: c.text.slice(0, 80), link });
   } else {
     if (mine.length) { add.dropped["already answered"] = (add.dropped["already answered"] || 0) + 1; return []; }
-    cands.push({ ...base, kind: "comment", person: P.author, original: (P.title ? P.title + "\n" : "") + P.content, parent_id: s(P.id), person_id: s(P.author_id) });
+    cands.push({ ...base, kind: "comment", person: P.author, event_at: s(P.created), original: (P.title ? P.title + "\n" : "") + P.content, parent_id: s(P.id), person_id: s(P.author_id) });
   }
   if (!cands.length) return [];
   add.worth = Math.min(3, cands.length);
@@ -322,7 +333,7 @@ async function skoolDmThread(env, m, st, meta, r, add) {
   const out = await call(env, "haiku", system(sot) + "\n\nThis is a private direct message on Skool. Answer the last message as them, warm and short, like a person texting back. Never pitch unless they asked about an offer. If nothing needs saying back, answer with SKIP only.", `Conversation (oldest first):\n${convo.slice(-6000)}`);
   const draft = s(out.text).replace(/^["“]|["”]$/g, "").trim();
   if (!draft || /^SKIP\b/i.test(draft)) { add.dropped["nothing to answer"] = (add.dropped["nothing to answer"] || 0) + 1; return []; }
-  return await checkDrafts(env, [{ platform: "skool", community: "Skool messages", kind: "DM", person: meta.person, link: dmLink, channel_id: meta.channel_id, post_date: s(meta.last_at).slice(0, 10), original: meta.last || (msgs.length ? s(msgs[msgs.length - 1].metadata && msgs[msgs.length - 1].metadata.content) : ""), context: msgs.length > 1 ? `Conversation of ${msgs.length} messages; they wrote last.` : "They wrote last.", draft, tag: "[adds: an answer to someone waiting on you]", bucket: "home", rule: "home", ai_risk: "low" }]);
+  return await checkDrafts(env, [{ platform: "skool", community: "Skool messages", kind: "DM", person: meta.person, link: dmLink, channel_id: meta.channel_id, post_date: s(meta.last_at).slice(0, 10), event_at: s(meta.last_at), original: meta.last || (msgs.length ? s(msgs[msgs.length - 1].metadata && msgs[msgs.length - 1].metadata.content) : ""), context: msgs.length > 1 ? `Conversation of ${msgs.length} messages; they wrote last.` : "They wrote last.", draft, tag: "[adds: an answer to someone waiting on you]", bucket: "home", rule: "home", ai_risk: "low" }]);
 }
 // Instagram, LinkedIn, Facebook inboxes: who is waiting on them (from the inbox list). Inbox previews are too
 // short to answer well, so these are "write it yourself" cards that open the conversation.

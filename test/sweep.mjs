@@ -444,3 +444,18 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   ok("a reply under their own comment is a card", r.keep.map((x) => x.id).join() === "h2");
   ok("cards show @Name, not Skool's mention code", plainMentions(`[@Vanessa Choi](obj://user/${VAN}) Thank you`) === "@Vanessa Choi Thank you");
 }
+
+// 8 Dec: the member's team (community admins, Skool sp_data role 2) counts as "us" in their own community.
+{
+  const { waitingOn, isAdmin } = await import(SRC + "/sweep.js");
+  const ME = "a".repeat(32), TOSCA = "b".repeat(32), SHA = "e".repeat(32);
+  const t = (h) => new Date(Date.now() - h * 36e5).toISOString();
+  ok("Skool admin marker read from sp_data", isAdmin({ user: { metadata: { sp_data: '{"role":2}' } } }) && !isAdmin({ user: { metadata: { sp_data: '{"role":4}' } } }));
+  const flat = [
+    { id: "s1", uid: SHA, who: "Sha'mya Jones", text: "How do I start?", at: t(5), depth: 0, top: "s1" },
+    { id: "s2", uid: TOSCA, admin: true, who: "Tosca Fasso", text: "Post it in the community!", at: t(4), depth: 1, top: "s1", parent: "s1" },
+    { id: "s3", uid: TOSCA, admin: true, who: "Tosca Fasso", text: "Welcome all", at: t(3), depth: 0, top: "s3" },
+  ];
+  const r = waitingOn(flat, { author_id: ME }, ME);
+  ok("on their own post: a question the team already answered and the team's own comment are not cards", r.keep.length === 0, JSON.stringify(r.dropped));
+}
