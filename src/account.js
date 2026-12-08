@@ -151,6 +151,7 @@ async function accountSave(request, env, url, m) {
   if (b.timezone !== undefined) { try { new Intl.DateTimeFormat("en-US", { timeZone: s(b.timezone) }); inp.timezone = s(b.timezone); } catch { errors.push("Unknown time zone: " + s(b.timezone).slice(0, 40)); } }
   if (b.max_items !== undefined && !b.usage) { const n = Math.round(Number(b.max_items)); if (n >= 1 && n <= 200) inp.max_items = n; else errors.push("Items a day must be between 1 and 200."); }
   if (b.push !== undefined) inp.push = !!b.push;
+  if (b.skool_cloud !== undefined) { inp.skool_cloud = !!b.skool_cloud; inp.skool_cloud_state = ""; } // retry the Skoolgrades connection on change
   if (b.drafting !== undefined && DRAFTING[b.drafting]) inp.drafting = b.drafting;
   if (b.discovery !== undefined && DISCOVERY[b.discovery]) inp.discovery = b.discovery;
   if (b.promotion !== undefined) inp.promotion = s(b.promotion).slice(0, 200);
@@ -293,6 +294,8 @@ async function accountPage(env, url, m) {
 
 <div class="tbar"><button type="button" class="btn3 addc" id="ch-addall" hidden>Switch on all</button><button type="button" class="btn2" id="ch-all">Switch on and recheck all</button><span class="m" id="ch-msg" role="status"></span></div>
 <div class="tw"><table><thead><tr><th>Channel</th><th>Account</th><th>On</th><th></th><th>DMs</th></tr></thead><tbody id="ch-body">${chRows}</tbody></table></div>
+<div class="cloudsk"><label class="sw"><input type="checkbox" data-k="skool_cloud"${st.skool_cloud === true || (st.skool_cloud === undefined && m.access === "owner") ? " checked" : ""}> <b>Skool runs in the cloud</b></label>
+<p class="m">${st.skool_cloud_state === "ok" ? "✓ Working: Skool is read and your approved Skool replies, likes and messages are sent through your Skoolgrades connection, so Chrome doesn't need to be open for Skool." : st.skool_cloud_state === "none" ? "No working Skool connection found in Skoolgrades for " + esc(m.email) + ", so Skool runs in Chrome for now. Connect Skool in Skoolgrades (same email), and it switches over by itself." : "Uses your Skoolgrades connection to Skool (same email), so Skool works without Chrome. Facebook, Instagram and LinkedIn still need Chrome open at run time."}</p></div>
 ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser || "")} · extension ${esc((ext.browsers[0] || {}).version || "")} · last seen ${esc(s((ext.browsers[0] || {}).last_seen).slice(0, 16).replace("T", " "))} UTC</p>` : `<p class="warn">No browser connected yet. <a href="/setup">Set up the extension</a>.</p>`}</section>
 
 </div>
@@ -558,6 +561,7 @@ async function runStatus(env, m) {
     const cur = await env.DB.prepare("SELECT job, status FROM ext_jobs WHERE member_id=? AND batch=? AND status IN ('sent','pending') ORDER BY CASE status WHEN 'sent' THEN 0 ELSE 1 END, created LIMIT 1").bind(m.id, "sweep:" + r.id).first().catch(() => null);
     let j = {}; try { j = JSON.parse((cur && cur.job) || "{}"); } catch (e) {}
     if (!cur) doing = items ? "Writing your reply drafts and checking each one sounds like you…" : "Choosing which conversations are worth your time and drafting replies…";
+    else if (j.via === "cloud") doing = describeJob(j); // Skool through Skoolgrades: no Chrome needed (src/cloud.js)
     else if (!done && cur.status === "pending") {
       // Nothing picked up yet: is the computer with the extension awake? (it checks in every minute)
       const dev = await env.DB.prepare("SELECT last_seen FROM devices WHERE member_id=? ORDER BY last_seen DESC LIMIT 1").bind(m.id).first().catch(() => null);
@@ -945,7 +949,7 @@ input.num{width:72px}textarea{resize:vertical}input[type=checkbox]{width:17px;he
 .x{border:none;background:none;color:#9A3412;font-size:18px;cursor:pointer;padding:0 6px}.add{display:flex;flex-wrap:wrap;gap:6px}.add select{flex:1 1 100%}.add input{flex:1}
 .tbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0}.tbar select,.tbar input[type=search]{width:auto;min-width:180px}.tbar label{margin:0}
 .tt{max-height:560px;overflow:auto;border:1px solid #F0EBE3;border-radius:12px}.tt table{margin:0}.tt thead th{position:sticky;top:0;background:#fff;z-index:1}
-.tt td{font-size:13.5px}.tt td.r{color:#45403A;max-width:300px}.tag{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 8px;border-radius:999px;background:#F3F0EB;color:#6B645B;margin-left:6px}.tag.home{background:#FDF0E7;color:#9A3412}.btn3.rw{padding:4px 10px;font-size:13px;margin-left:6px}.risk:hover{filter:brightness(.95);text-decoration:underline}.ad-n{font-weight:600}.ad-e{color:#6B645B;font-size:13px;word-break:break-all}.ad-b{display:flex;flex-direction:column;gap:6px;align-items:stretch}.tag.auto{background:#ECF6EE;color:#166534}
+.tt td{font-size:13.5px}.tt td.r{color:#45403A;max-width:300px}.tag{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 8px;border-radius:999px;background:#F3F0EB;color:#6B645B;margin-left:6px}.tag.home{background:#FDF0E7;color:#9A3412}.cloudsk{margin-top:16px;padding:14px 16px;border-radius:12px;background:#F4F8F4}.btn3.rw{padding:4px 10px;font-size:13px;margin-left:6px}.risk:hover{filter:brightness(.95);text-decoration:underline}.ad-n{font-weight:600}.ad-e{color:#6B645B;font-size:13px;word-break:break-all}.ad-b{display:flex;flex-direction:column;gap:6px;align-items:stretch}.tag.auto{background:#ECF6EE;color:#166534}
 .tadd{margin-top:10px;max-width:640px}.tadd select{flex:0 0 140px}
 .btn3{background:#fff;border:1px solid #DDD5C9;border-radius:8px;padding:5px 10px;font:600 12.5px Inter,sans-serif;cursor:pointer;margin-right:4px}.btn3.rm{color:#9A3412}.btn3.addc{background:#B54A22;color:#fff;border-color:#B54A22}.btn3:disabled{opacity:.5}.clsteps{display:flex;flex-direction:column;gap:14px;padding-left:22px;max-width:640px;line-height:1.55}.clsteps .btn3{margin-top:8px;display:inline-block;padding:9px 16px;font-size:14px}.btn3.addc:disabled{background:#D6D0C7;border-color:#D6D0C7;color:#fff;opacity:1;cursor:default}
 .acts{white-space:nowrap}.swc{width:76px}.swc iframe{width:72px;height:44px;border:0;display:block;background:transparent}.addnote{white-space:normal;max-width:240px;margin-top:6px;color:#9A3412}.chn{white-space:nowrap}.chn img{vertical-align:middle;margin-right:10px;border-radius:5px}.mk{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;margin-right:10px;border-radius:5px;background:#F3F0EB;color:#6B645B;font-size:10px;font-weight:700;vertical-align:middle}

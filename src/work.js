@@ -48,23 +48,7 @@ async function handleWork2(env, request, m, b, dev) {
   const db = env.DB;
   if (request.method === "POST") {
     const results = Array.isArray(b.results) ? b.results.slice(0, 25) : [];
-    for (const r of results) {
-      if (!r || !s(r.id)) continue;
-      const ok = r.ok !== false && !r.error;
-      // A posting job: mark the item in today's list posted (or say why it wasn't).
-      const row = await db.prepare("SELECT batch, job FROM ext_jobs WHERE id=? AND member_id=?").bind(s(r.id), m.id).first();
-      // Sweep pages are read right here, so only a short trace is stored (they can be over 1 MB).
-      const keep = row && /^(sweep|find):/.test(s(row.batch)) ? JSON.stringify({ ...r, body: s(r.body).slice(0, 2000) }) : JSON.stringify(r).slice(0, 1_800_000);
-      await db.prepare("UPDATE ext_jobs SET status=?, result=?, done_at=? WHERE id=? AND member_id=?").bind(ok ? "done" : "failed", keep, now(), s(r.id), m.id).run();
-      // A reading job of an app sweep: Chime In reads it, picks and drafts (src/sweep.js).
-      if (row && s(row.batch).startsWith("sweep:")) { try { await sweepResult(env, m, row, r); } catch (e) { console.warn("sweep", e && e.message); } continue; }
-      // Setup's "find my accounts" (src/findme.js).
-      if (row && s(row.batch).startsWith("find:")) { try { await findResult(env, m, row, r); } catch (e) { console.warn("find", e && e.message); } continue; }
-      const pm = row && /^post:(.+)$/.exec(s(row.batch));
-      // Likes and Skool DMs are plain calls (no "posted" flag): a 2xx answer means done.
-      const sent = ok && (r.posted || (row && JSON.parse(row.job || "{}").kind === "fetch" && r.status >= 200 && r.status < 300));
-      if (pm) await markItem(env, m.id, pm[1], sent ? "posted" : "failed", sent ? (r.already ? "was already there" : "") : s(r.error || (r.status ? "Skool answered " + r.status : "not posted")).slice(0, 200)).catch(() => {});
-    }
+    for (const r of results) await saveResult(env, m, r);
     return { ok: true, saved: results.length };
   }
   const stale = new Date(Date.now() - RESEND_MS).toISOString();
@@ -77,10 +61,31 @@ async function handleWork2(env, request, m, b, dev) {
   // gets jobs for the channels it has switched on, so a copy with a channel off never takes (and fails) them.
   let mine = null;
   if (dev && dev.id) { try { mine = new Set((await db.prepare("SELECT channel FROM device_channels WHERE device_id=? AND enabled=1").bind(dev.id).all()).results.map((x) => x.channel)); } catch { mine = null; } }
-  rows = rows.filter((r) => { let j = {}; try { j = JSON.parse(r.job); } catch {} const c = chOf(j.url); return !(j.min_version && versionLess(ver, j.min_version)) && !(paused.size && paused.has(c)) && !(mine && c && !mine.has(c)); });
+  rows = rows.filter((r) => { let j = {}; try { j = JSON.parse(r.job); } catch {} const c = chOf(j.url); return j.via !== "cloud" && !(j.min_version && versionLess(ver, j.min_version)) && !(paused.size && paused.has(c)) && !(mine && c && !mine.has(c)); });
   if (rows.length) await db.batch(rows.map((r) => db.prepare("UPDATE ext_jobs SET status='sent', sent_at=?, tries=tries+1 WHERE id=?").bind(now(), r.id)));
   return { jobs: rows.map((r) => ({ id: r.id, ...JSON.parse(r.job) })) };
 }
+
+
+// One result back (from the extension, or from Skoolgrades for cloud Skool jobs: src/cloud.js): store it, then read it.
+export async function saveResult(env, m, r) {
+  if (!r || !s(r.id)) return;
+  const db = env.DB;
+      const ok = r.ok !== false && !r.error;
+      // A posting job: mark the item in today's list posted (or say why it wasn't).
+      const row = await db.prepare("SELECT batch, job FROM ext_jobs WHERE id=? AND member_id=?").bind(s(r.id), m.id).first();
+      // Sweep pages are read right here, so only a short trace is stored (they can be over 1 MB).
+      const keep = row && /^(sweep|find):/.test(s(row.batch)) ? JSON.stringify({ ...r, body: s(r.body).slice(0, 2000) }) : JSON.stringify(r).slice(0, 1_800_000);
+      await db.prepare("UPDATE ext_jobs SET status=?, result=?, done_at=? WHERE id=? AND member_id=?").bind(ok ? "done" : "failed", keep, now(), s(r.id), m.id).run();
+      // A reading job of an app sweep: Chime In reads it, picks and drafts (src/sweep.js).
+      if (row && s(row.batch).startsWith("sweep:")) { try { await sweepResult(env, m, row, r); } catch (e) { console.warn("sweep", e && e.message); } return; }
+      // Setup's "find my accounts" (src/findme.js).
+      if (row && s(row.batch).startsWith("find:")) { try { await findResult(env, m, row, r); } catch (e) { console.warn("find", e && e.message); } return; }
+      const pm = row && /^post:(.+)$/.exec(s(row.batch));
+      // Likes and Skool DMs are plain calls (no "posted" flag): a 2xx answer means done.
+      const sent = ok && (r.posted || (row && JSON.parse(row.job || "{}").kind === "fetch" && r.status >= 200 && r.status < 300));
+      if (pm) await markItem(env, m.id, pm[1], sent ? "posted" : "failed", sent ? (r.already ? "was already there" : "") : s(r.error || (r.status ? "Skool answered " + r.status : "not posted")).slice(0, 200)).catch(() => {});
+    }
 
 // ---------- safety nets (0.7.0) ----------
 // Kill switch, no deploy needed: pause one channel's reading for every member at once, e.g.
@@ -107,10 +112,14 @@ export async function queueJobs(env, memberId, jobs, batch) {
   const paused = await pausedChannels(env);
   const ids = [];
   const stmts = [];
+  // Skool in the cloud (src/cloud.js): runs' and approved posts' Skool calls go through Skoolgrades, not the extension.
+  const { cloudable, skoolCloudOn } = await import("./cloud.js");
+  const cloud = /^(sweep|post):/.test(s(batch)) && (jobs || []).some((j) => cloudable({ kind: j.kind || "fetch", url: j.url })) && await skoolCloudOn(env, memberId).catch(() => false);
   for (const j of (jobs || []).slice(0, 200)) {
     const kind = j.kind === "page" ? "page" : j.kind === "skool_comment" ? "skool_comment" : j.kind === "comment" ? "comment" : "fetch";
     const job = { kind, wide: j.wide ? true : undefined, fast: j.fast ? true : undefined, text: kind === "skool_comment" || kind === "comment" ? s(j.text).slice(0, 5000) : undefined, url: s(j.url), method: s(j.method || "GET").toUpperCase(), headers: j.headers || {}, body: j.body, scrolls: j.scrolls || 0, wait: j.wait || 0, html: !!j.html, links: !!j.links, visible: !!j.visible, max_ms: j.max_ms || 0, approved_item: s(j.approved_item), meta: j.meta && typeof j.meta === "object" ? j.meta : undefined , pick: j.pick && typeof j.pick === "object" ? j.pick : undefined, editor: j.editor ? s(j.editor).slice(0, 200) : undefined, button: j.button ? s(j.button).slice(0, 40) : undefined, min_version: j.min_version ? s(j.min_version) : undefined , editors: Array.isArray(j.editors) ? j.editors.slice(0, 8).map(s) : undefined, open: Array.isArray(j.open) ? j.open.slice(0, 4).map(s) : undefined, submit: j.submit ? s(j.submit) : undefined, submit_text: Array.isArray(j.submit_text) ? j.submit_text.slice(0, 10).map(s) : undefined };
     if (!/^https:\/\//.test(job.url)) continue;
+    if (cloud && cloudable(job)) job.via = "cloud";
     // Kill switch: a channel paused for everyone (app_flags paused_channels) gets no new jobs.
     if (paused.size && paused.has(chOf(job.url))) continue;
     const id = rid();

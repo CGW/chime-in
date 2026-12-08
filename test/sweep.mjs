@@ -207,3 +207,34 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const { system } = await import(SRC + "/compare.js");
   ok("their rules reach the drafting prompt", /THEIR OWN RULES[\s\S]*crypto/.test(system(sot)));
 }
+
+// Skool in the cloud (8 Dec): Skool jobs go through Skoolgrades, never to the extension; no session → back to the extension.
+{
+  const cloud = await import(SRC + "/cloud.js");
+  const work = await import(SRC + "/work.js");
+  const env2 = { ...env, CHIMEIN_PARTNER_KEY: "k_test" };
+  const st = JSON.parse((await DB.prepare("SELECT json FROM member_settings WHERE member_id='m1'").first()).json);
+  await DB.prepare("UPDATE member_settings SET json=? WHERE member_id='m1'").bind(JSON.stringify({ ...st, skool_cloud: true, skool_cloud_state: "" })).run();
+  await DB.prepare("DELETE FROM ext_jobs WHERE member_id='m1'").run();
+  const ids = await work.queueJobs(env2, "m1", [
+    { kind: "fetch", url: "https://api2.skool.com/posts/" + "a".repeat(32) + "/vote", method: "PUT", body: JSON.stringify({ old: "", new: "up" }) },
+    { kind: "fetch", url: "https://www.facebook.com/groups/123/" },
+  ], "post:2030-01-02#1");
+  const jobs = (await DB.prepare("SELECT id, job FROM ext_jobs WHERE member_id='m1'").all()).results.map((r) => ({ id: r.id, j: JSON.parse(r.job) }));
+  ok("Skool calls are marked for the cloud, Facebook isn't", jobs.find((x) => /skool/.test(x.j.url)).j.via === "cloud" && !jobs.find((x) => /facebook/.test(x.j.url)).j.via);
+  const m = await DB.prepare("SELECT * FROM members WHERE id='m1'").first();
+  const handed = await work.handleWork(env2, { method: "GET", headers: { get: () => "0.7.1" } }, m, {}, null);
+  ok("the extension never gets cloud jobs", handed.jobs.length === 1 && /facebook/.test(handed.jobs[0].url), JSON.stringify(handed.jobs.map((x) => x.url)));
+  const saved = globalThis.fetch;
+  let sent = null;
+  globalThis.fetch = async (url, init) => { sent = { url: String(url), auth: init.headers.authorization, body: JSON.parse(init.body) }; return new Response(JSON.stringify({ ok: true, results: [{ ok: true, status: 200, body: "{}" }] }), { status: 200 }); };
+  const n = await cloud.cloudTick(env2, 5000, "m1");
+  const row = await DB.prepare("SELECT status FROM ext_jobs WHERE id=?").bind(jobs.find((x) => /skool/.test(x.j.url)).id).first();
+  ok("cloudTick sends it to Skoolgrades with the key and the member's email, and stores the result", n === 1 && sent.url === cloud.PARTNER_URL && sent.auth === "Bearer k_test" && sent.body.email === m.email && sent.body.ops[0].method === "PUT" && sent.body.ops[0].body.new === "up" && row.status === "done", JSON.stringify(sent));
+  await work.queueJobs(env2, "m1", [{ kind: "fetch", url: "https://api2.skool.com/self/chat-channels?offset=0&limit=30&last=true&unread-only=false" }], "sweep:r_cloudtest");
+  globalThis.fetch = async () => new Response(JSON.stringify({ ok: false, reason: "no_session" }), { status: 200 });
+  await cloud.cloudTick(env2, 5000, "m1");
+  globalThis.fetch = saved;
+  const back = await DB.prepare("SELECT status, job FROM ext_jobs WHERE member_id='m1' AND batch='sweep:r_cloudtest'").first();
+  ok("no Skoolgrades session: the job goes back to the extension, and cloud pauses for that member", back.status === "pending" && !JSON.parse(back.job).via && !(await cloud.skoolCloudOn(env2, "m1")), back.job);
+}

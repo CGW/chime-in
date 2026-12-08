@@ -70,7 +70,9 @@ export async function startSweep(env, m, plan, st, kind = "rerun") {
   const { extStatus } = await import("./beta.js");
   const ext = await extStatus(env, m).catch(() => ({ connected: false, channels: {} }));
   const wanted = plan.channels || [];
-  const on = wanted.filter((c) => ext.channels && ext.channels[c] && ext.channels[c].enabled);
+  // Skool in the cloud (src/cloud.js) doesn't need the extension's Skool switch.
+  const skoolCloud = wanted.includes("skool") && await (await import("./cloud.js")).skoolCloudOn(env, m.id).catch(() => false);
+  const on = wanted.filter((c) => (c === "skool" && skoolCloud) || (ext.channels && ext.channels[c] && ext.channels[c].enabled));
   const off = wanted.filter((c) => !on.includes(c));
   const jobs = sweepJobs({ ...plan, channels: on }, st);
   const ids = await queueJobs(env, m.id, jobs, "sweep:" + id);

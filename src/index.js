@@ -906,9 +906,11 @@ export default {
     return new Response("Not found", { status: 404 });
   },
   // Every 15 minutes (wrangler.toml, beta): start the daily app run for members whose run time has come.
+  // Every minute: Skool jobs that run in the cloud through Skoolgrades (src/cloud.js).
   async scheduled(event, env, ctx) {
     if (!isBeta(env)) return;
     await ensureSchema(env.DB);
+    if (event && event.cron === "* * * * *") { ctx.waitUntil(import("./cloud.js").then((c) => c.cloudTick(env, 50_000)).catch((e) => console.warn("cloudTick", e && e.message))); return; }
     ctx.waitUntil(dailySweeps(env));
   },
 };
