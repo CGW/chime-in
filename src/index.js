@@ -367,6 +367,8 @@ export async function sendWelcomeEmail(env, origin, to) {
 
 const esc = (x) => s(x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const CODE_TTL = 10 * 60 * 1000;
+// Emailed sign-in codes: 30 minutes (8 Dec: a member timed out while fetching the code from her inbox).
+const EMAIL_CODE_TTL = 30 * 60 * 1000;
 const TOKEN_TTL = 90 * 24 * 3600 * 1000;
 
 function page(title, inner, status = 200, extraHeaders = {}, script = "") {
@@ -523,8 +525,8 @@ async function sendCodeEmail(env, to, code) {
       from: env.MAIL_FROM || "Chime In <onboarding@resend.dev>",
       to: [to],
       subject: "Your Chime In code: " + code,
-      text: `Your Chime In sign-in code is ${code}\n\nIt works for 10 minutes. If you didn't ask for it, you can ignore this email.\n\nChime In by Dreamtech`,
-      html: `<p>Your Chime In sign-in code is</p><p style="font-size:28px;font-weight:700;letter-spacing:4px">${code}</p><p>It works for 10 minutes. If you didn't ask for it, you can ignore this email.</p><p style="color:#888">Chime In by Dreamtech</p>`,
+      text: `Your Chime In sign-in code is ${code}\n\nIt works for 30 minutes. If you didn't ask for it, you can ignore this email.\n\nChime In by Dreamtech`,
+      html: `<p>Your Chime In sign-in code is</p><p style="font-size:28px;font-weight:700;letter-spacing:4px">${code}</p><p>It works for 30 minutes. If you didn't ask for it, you can ignore this email.</p><p style="color:#888">Chime In by Dreamtech</p>`,
     }),
   });
   if (!r.ok) throw new Error("Email failed (" + r.status + ")");
@@ -534,7 +536,7 @@ async function sendCodeEmail(env, to, code) {
 async function oauthEmail(request, env) {
   const f = await request.formData();
   const p = await getPending(env, f.get("pid"));
-  if (!p) return page("Chime In", "<h1>This sign-in timed out</h1><p>Go back and start again.</p>", 400);
+  if (!p) return timedOut(request, env);
   const web = !!p.params.web;
   const email = s(f.get("email")).trim().toLowerCase();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return page("Sign in to Chime In", emailForm(p.id, "That doesn't look like an email address.", email, web), 400);
@@ -547,7 +549,7 @@ async function oauthEmail(request, env) {
   if (p.sends >= 5) return page("Chime In", "<h1>Too many codes</h1><p>Go back and start again.</p>", 429);
   const code = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
   await env.DB.prepare("UPDATE oauth_pending SET email=?, code_hash=?, attempts=0, sends=sends+1, expires=? WHERE id=?")
-    .bind(email, await sha256hex(p.id + ":" + code), Date.now() + CODE_TTL, p.id).run();
+    .bind(email, await sha256hex(p.id + ":" + code), Date.now() + EMAIL_CODE_TTL, p.id).run();
   let devNote = "";
   if (env.DEV_SHOW_CODE === "1") devNote = `<p class="m">Dev mode code: <b>${code}</b></p>`;
   else {
@@ -612,11 +614,18 @@ async function connectedEmail(env, memberId) {
   });
 }
 
+// A sign-in that expired or was already used (code typed late, page sent twice, Back button): already signed in on
+// this browser → straight to setup; otherwise one button to start again with a fresh code.
+async function timedOut(request, env) {
+  if (await setupMember(request, env)) return Response.redirect(new URL(request.url).origin + "/setup", 303);
+  return page("Chime In", `<h1>Let's get you a fresh code</h1><p>That sign-in expired (codes work for 30 minutes) or was already used.</p><p><a href="/setup" style="display:inline-block;padding:12px 20px;border-radius:10px;background:#A8502F;color:#fff;text-decoration:none;font-weight:600">Start again</a></p><p class="m">Tip: keep this page open while you check your email in another tab or on your phone, then type the code here.</p>`, 400);
+}
+
 // Step 3: right code → one-time authorization code back to Claude (or, for the page, a browser session).
 async function oauthVerify(request, env) {
   const f = await request.formData();
   const p = await getPending(env, f.get("pid"));
-  if (!p || !p.code_hash) return page("Chime In", "<h1>This sign-in timed out</h1><p>Go back and start again.</p>", 400);
+  if (!p || !p.code_hash) return timedOut(request, env);
   const web = !!p.params.web;
   const code = s(f.get("code")).replace(/\D/g, "");
   if (p.attempts >= 5) return page("Chime In", "<h1>Too many tries</h1><p>Go back and start again.</p>", 429);
