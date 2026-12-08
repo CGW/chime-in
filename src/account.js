@@ -3,7 +3,7 @@
 // same stored settings Claude uses (member_settings), so a change here shows up in the next chat or run,
 // and a change made in chat shows up here. Signed in with the same browser sign-in as /setup.
 
-import { CI_CLIENT, MIN_EXT } from "./channelsui.js";
+import { CI_CLIENT, MIN_EXT, CH_DEFS } from "./channelsui.js";
 import { ICON_LINKS } from "./icon.js";
 import { getSettings, cleanSettings, extStatus, linkFor, PLAN_ITEMS, maxItemsFor, nextRunText } from "./beta.js";
 import { communityKey } from "./v4.js";
@@ -668,7 +668,8 @@ export function bucketOf(it, keys) {
 // "From today's run": one tidy row per channel (read / fresh / kept, why things were left out, what to do).
 const CH_LABEL = { skool: "Skool", facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn", youtube: "YouTube", substack: "Substack" };
 const CH_TILE = { skool: ["Sk", "#F59E0B"], facebook: ["f", "#1877F2"], instagram: ["IG", "linear-gradient(135deg,#F58529,#DD2A7B 55%,#8134AF)"], linkedin: ["in", "#0A66C2"], youtube: ["YT", "#FF0000"], substack: ["Ss", "#FF6719"] };
-const chTile = (ch) => { const c = CH_TILE[ch] || [s(ch).slice(0, 2), "#9A9186"]; return `<span class="rn-tile" style="background:${c[1]}" aria-hidden="true">${c[0]}</span>`; };
+// The site's own logo (same icons as the Channels page); the coloured letters only for an unknown channel.
+const chTile = (ch) => { const d = CH_DEFS.find((x) => x.id === ch); if (d) return `<span class="rn-tile rn-logo" aria-hidden="true"><img src="${d.icon}" alt="" width="20" height="20" referrerpolicy="no-referrer"></span>`; const c = CH_TILE[ch] || [s(ch).slice(0, 2), "#9A9186"]; return `<span class="rn-tile" style="background:${c[1]}" aria-hidden="true">${c[0]}</span>`; };
 function summaryOf(x) {
   const o = x.o || {};
   if (o.stats) return { ch: s(o.platform), st: o.stats, dropped: o.dropped || {}, state: o.state, advice: s(o.advice) };
@@ -846,7 +847,7 @@ main{flex:1;max-width:1040px;margin:0 auto;padding:28px 32px}
 .lead{position:relative}.rerun{position:absolute;top:0;right:0;display:flex;flex-direction:column;align-items:flex-end;gap:6px;max-width:320px;text-align:right}.rerun .m{color:#6B645B;font-size:13px}.runnotes{background:#fff;border:1px solid #E9E3DA;border-radius:14px;padding:16px 18px;margin:0 0 18px;font-size:14px;color:#45403A}.runnotes summary{cursor:pointer;font:700 15px Inter,sans-serif;color:#1C1A17;list-style:none}.runnotes summary::-webkit-details-marker{display:none}.runnotes summary::before{content:"▸";display:inline-block;margin-right:8px;color:#B54A22;transition:transform .15s}.runnotes[open] summary::before{transform:rotate(90deg)}
 .rn-banner{margin:14px 0 4px;padding:14px 16px;border-radius:12px;background:#FDF0E7;border:1px solid #F5D3BF;color:#7C2D12;line-height:1.55}.rn-banner div{margin-top:10px}.rn-banner a.rerunb{display:inline-block;text-decoration:none}
 .rn-rows{margin-top:12px;display:flex;flex-direction:column}.rn-row{display:grid;grid-template-columns:150px 1fr auto;gap:6px 14px;align-items:center;padding:12px 0;border-top:1px solid #F1ECE4}.rn-row:first-child{border-top:0}
-.rn-ch{font-weight:700;color:#1C1A17;display:flex;align-items:center;gap:10px}.rn-tile{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:7px;color:#fff;font:800 12px Inter,sans-serif;letter-spacing:-.3px;flex:0 0 26px}.rn-inl{display:inline-flex;align-items:center;gap:6px;margin:2px 6px 2px 0;font-weight:700;vertical-align:middle}.rn-inl .rn-tile{width:20px;height:20px;flex-basis:20px;font-size:10px;border-radius:5px}.rn-dot{width:10px;height:10px;border-radius:50%;background:#bbb}.rn-dot.skool{background:#F59E0B}.rn-dot.facebook{background:#1877F2}.rn-dot.instagram{background:#E1306C}.rn-dot.linkedin{background:#0A66C2}.rn-dot.youtube{background:#FF0000}.rn-dot.substack{background:#FF6719}
+.rn-ch{font-weight:700;color:#1C1A17;display:flex;align-items:center;gap:10px}.rn-logo{background:#fff!important;box-shadow:inset 0 0 0 1px #E9E3DA}.rn-logo img{display:block;border-radius:4px}.rn-tile{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:7px;color:#fff;font:800 12px Inter,sans-serif;letter-spacing:-.3px;flex:0 0 26px}.rn-inl{display:inline-flex;align-items:center;gap:6px;margin:2px 6px 2px 0;font-weight:700;vertical-align:middle}.rn-inl .rn-tile{width:20px;height:20px;flex-basis:20px;font-size:10px;border-radius:5px}.rn-dot{width:10px;height:10px;border-radius:50%;background:#bbb}.rn-dot.skool{background:#F59E0B}.rn-dot.facebook{background:#1877F2}.rn-dot.instagram{background:#E1306C}.rn-dot.linkedin{background:#0A66C2}.rn-dot.youtube{background:#FF0000}.rn-dot.substack{background:#FF6719}
 .rn-stats{display:flex;gap:16px;color:#6B645B;font-size:13px}.rn-stats b{color:#1C1A17;font-size:15px;margin-right:3px}
 .rn-badge{font-size:12px;font-weight:700;border-radius:999px;padding:3px 10px;white-space:nowrap}.rn-badge.ok{background:#ECFDF3;color:#166534}.rn-badge.none{background:#F3EFE9;color:#6B645B}.rn-badge.warn{background:#FEF3C7;color:#92400E}
 .rn-chips{grid-column:2 / 4;display:flex;flex-wrap:wrap;gap:6px;align-items:center}.rn-why{font-size:12px;color:#8A8378;margin-right:2px}.rn-chip{font-size:12px;background:#FAF8F5;border:1px solid #EFE9E0;border-radius:999px;padding:2px 9px;color:#45403A}
