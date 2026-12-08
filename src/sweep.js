@@ -101,7 +101,7 @@ export async function sweepResult(env, m, jobRow, r) {
   const add = { read: 0, failed: 0, found: 0, kept: 0, dropped: {} };
   const items = [];
   try {
-    if (!r || r.ok === false || r.error) { add.failed = 1; add.dropped[s(r && r.error) || "couldn't read"] = 1; }
+    if (!r || r.ok === false || r.error) { add.failed = 1; const why = s(r && r.error) || (r && r.status ? `couldn't read (${LABEL[ch] || "site"} answered ${r.status})` : "couldn't read"); add.dropped[why] = 1; }
     else if (meta.step === "skool_feed") await skoolFeed(env, m, runId, meta, r, add);
     else if (meta.step === "skool_comments") items.push(...await skoolThread(env, m, st, meta, r, add));
     else if (meta.step === "ig_profile") await igProfile(env, m, runId, meta, r, add);
@@ -150,7 +150,7 @@ async function skoolFeed(env, m, runId, meta, r, add) {
   if (!pick.length) { add.dropped[meta.home ? "nothing new in 14 days" : "no fresh posts"] = (add.dropped[meta.home ? "nothing new in 14 days" : "no fresh posts"] || 0) + 1; return; }
   const jobs = pick.map((p) => ({
     kind: "fetch",
-    url: `https://api2.skool.com/posts/${p.id}/comments?group-id=${gid}&limit=50&pinned=true`,
+    url: `https://api2.skool.com/posts/${p.id}/comments?group-id=${gid}&limit=25&pinned=true`,
     meta: {
       ch: "skool", step: "skool_comments", home: !!meta.home, name: meta.name, id: meta.id, rules: meta.rules, me,
       post: { id: p.id, slug: p.name, title: s(p.metadata && p.metadata.title), content: s(p.metadata && p.metadata.content).slice(0, 4000), author: p.user ? [p.user.firstName, p.user.lastName].filter(Boolean).join(" ") : "", author_id: p.userId, created: p.createdAt, comments: (p.metadata && p.metadata.comments) || 0, voted: s(p.metadata && p.metadata.myVote) === "up" },

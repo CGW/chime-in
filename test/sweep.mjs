@@ -137,3 +137,8 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const js2 = sweepJobs({ channels: ["skool"], home: [], check_today: [], feeds: [] }, { dms: { skool: false } });
   ok("DMs switched off for a channel aren't read", !js2.some((j) => j.meta.step === "skool_dms"));
 }
+
+{
+  const src = await (await import("node:fs/promises")).readFile(SRC + "/sweep.js", "utf8");
+  ok("Skool comments are read with limit=25 (50 gets a 400 from Skool)", src.includes("&limit=25&pinned=true") && !src.includes("&limit=50&pinned=true"));
+}

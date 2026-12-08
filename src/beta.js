@@ -712,6 +712,11 @@ export async function todayPlan(env, m, a) {
   const homeSet = new Set(homeE.map((h) => h.platform + "|" + h.id));
   const pool = [];
   for (const [p, ids] of Object.entries(st.watch || {})) if (active.includes(p)) for (const id of ids || []) if (!homeSet.has(p + "|" + id)) pool.push(entry(p, String(id)));
+  // 8 Dec: nobody has picked Skool groups to watch yet (e.g. a new account): listen in every Skool community
+  // they've joined (the old "Chime-In: Skool" task did the same). It's cheap (Skool's own data), rotated 25 a run.
+  if (active.includes("skool") && !((st.watch || {}).skool || []).length) {
+    for (const g of groups) if (g.channel === "skool" && !homeSet.has("skool|" + g.group_id)) pool.push(entry("skool", String(g.group_id)));
+  }
 
   // All the rules in one or two queries (it used to be one query per group, which is slow and can hit the per-request query limit).
   const rulesBy = new Map();
