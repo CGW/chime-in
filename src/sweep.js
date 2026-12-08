@@ -378,9 +378,10 @@ async function saveItems(env, memberId, st, items) {
     try { const o = JSON.parse(line.slice(5)); const d = s(o.found).slice(0, 10) || sec; if (d === day) max = Math.max(max, +o.n || 0); seen.add(s(o.link) + "|" + s(o.person).toLowerCase()); } catch {}
   }
   // The member's daily size (Channels: Light 15, Medium 30, Heavy 50) and per-channel caps.
-  const MAX = { light: 25, medium: 50, heavy: 75 }[st.usage] || +st.max_items || 50;
-  const { USAGE } = await import("./account.js");
-  const CAPS = (USAGE[st.usage] && USAGE[st.usage].caps) || st.caps || {};
+  const { USAGE, usageOf } = await import("./account.js");
+  const lvl = usageOf(st);
+  const MAX = { light: 25, medium: 50, heavy: 75 }[lvl] || 75;
+  const CAPS = (USAGE[lvl] && USAGE[lvl].caps) || {};
   const owner = await isOwner(env, memberId);
   let left = Infinity; // no card limit (8 Dec: credits, not cards, set the monthly limit)
   let total = 0; const per = {};

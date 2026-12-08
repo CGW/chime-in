@@ -7,7 +7,7 @@ import { installShell, htmlResponse, header, isPhone, phoneNotice } from "./ext.
 import { getSettings, cleanSettings, extStatus, todayPlan, nextRunText } from "./beta.js";
 import { startSweep } from "./sweep.js";
 import { startFind, startFindOnce, findStatus, accountFromUrl } from "./findme.js";
-import { PLATFORMS, LABEL, DEFAULT_CAPS, PLANS, csrfFor } from "./account.js";
+import { PLATFORMS, LABEL, DEFAULT_CAPS, PLANS, csrfFor, USAGE_CHOICE } from "./account.js";
 import { CH_DEFS, MIN_EXT, CI_CLIENT, channelsListJs, CHANNELS_CSS, FB_DIALOG } from "./channelsui.js";
 
 const s = (v) => (v === undefined || v === null ? "" : String(v));
@@ -106,7 +106,7 @@ ${steps(2)}
 <div class="row"><button class="btn" id="chl-go" type="button" disabled>Switch on at least one channel</button><span class="m">You can add more later on your settings page.</span></div>
 </section>
 <aside><h3 style="font-size:20px">What happens next</h3>
-<div class="st"><span class="n">3</span><div><p>Settings</p><p>How much each day, and when it runs.</p></div></div>
+<div class="st"><span class="n">3</span><div><p>Settings</p><p>When it runs.</p></div></div>
 <div class="st"><span class="n">4</span><div><p>Targeting</p><p>Your own communities and the themes you help with.</p></div></div>
 <div class="st"><span class="n">5</span><div><p>Wait or go now</p><p>Your first run happens at your run time, or start it right away.</p></div></div></aside>
 </main>${FB_DIALOG}${EXTRA_CSS}${CHANNELS_CSS}`;
@@ -138,7 +138,7 @@ ${steps(3)}
 <p class="big">When Chime In looks for conversations, and how much it may post. You can change all of this later on your settings page.</p>
 <p class="promise" role="note"><span class="i" aria-hidden="true">🔒</span><span>Chime In will NEVER post without your explicit approval.</span></p>
 ${error ? `<p class="err">${esc(error)}</p>` : ""}
-<div class="box"><h3>How much each day</h3>
+<div class="box"${USAGE_CHOICE ? "" : " hidden"}><h3>How much each day</h3>
 <p class="m">How many conversations Chime In finds for you each day. You can change this any time.</p>
 <div class="days">${[["light", "Light", "up to 25/day"], ["medium", "Medium", "up to 50/day"], ["heavy", "Heavy", "up to 75/day"]].map(([k, l, d]) => `<label class="chip"><input type="radio" name="usage" value="${k}"${(v.usage || st.usage || "medium") === k ? " checked" : ""}> <b>${l}</b>&nbsp;${d}</label>`).join("")}</div></div>
 <div class="box"><h3>When it runs</h3>
@@ -173,7 +173,7 @@ async function saveRun(request, env, url, m) {
   const f = await request.formData();
   if (s(f.get("csrf")) !== (await csrfFor(m._setupTok))) return Response.redirect(url.origin + "/setup/run", 303);
   const plan = PLANS[s(f.get("plan"))] ? s(f.get("plan")) : "Pro";
-  const usage = ["light", "medium", "heavy"].includes(s(f.get("usage"))) ? s(f.get("usage")) : "medium";
+  const usage = USAGE_CHOICE && ["light", "medium", "heavy"].includes(s(f.get("usage"))) ? s(f.get("usage")) : "heavy";
   const run_days = DAYS.filter((d) => f.getAll("day").includes(d));
   const run_time = s(f.get("run_time"));
   const timezone = s(f.get("timezone")).trim();

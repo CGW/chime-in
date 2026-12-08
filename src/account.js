@@ -31,7 +31,11 @@ export const USAGE = {
   medium: { label: "Medium", caps: { skool: 20, facebook: 12, linkedin: 10, instagram: 10, youtube: 8, substack: 8 }, max_items: 50, say: "Up to 50 items a day. A good daily rhythm for most people (about 20 minutes to review)." },
   heavy: { label: "Heavy", caps: { skool: 30, facebook: 18, linkedin: 15, instagram: 15, youtube: 12, substack: 12 }, max_items: 75, say: "Up to 75 items a day. The most reach, but more to review (30-40 minutes) and more activity on each site, which sites can notice." },
 };
+// 8 Dec (Christopher): the Light / Medium / Heavy choice is hidden and everyone runs on Heavy. Set
+// USAGE_CHOICE = true to show the choice again (saved choices are kept and then apply again).
+export const USAGE_CHOICE = false;
 export function usageOf(st) {
+  if (!USAGE_CHOICE) return "heavy";
   if (st.usage && USAGE[st.usage]) return st.usage;
   const sk = Number((st.caps || {}).skool) || 15;
   return sk <= 12 ? "light" : sk >= 26 ? "heavy" : "medium";
@@ -257,7 +261,7 @@ ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser |
 
 </div>
 <div class="page" data-page="settings" hidden><section class="lead"><div class="eye">Your account</div><h1>Settings</h1><p class="big">Changes apply from the next daily run.</p></section>
-<section><div class="usage"><b>How much Chime In does each day</b><div class="seg">${Object.entries(USAGE).map(([k, u]) => `<label><input type="radio" name="usage" data-k="usage" value="${k}"${usageOf(st) === k ? " checked" : ""}><span>${u.label}</span></label>`).join("")}</div><p class="m" id="usage-say">${esc(USAGE[usageOf(st)].say)}</p></div></section>
+<section${USAGE_CHOICE ? "" : " hidden"}><div class="usage"><b>How much Chime In does each day</b><div class="seg">${Object.entries(USAGE).map(([k, u]) => `<label><input type="radio" name="usage" data-k="usage" value="${k}"${usageOf(st) === k ? " checked" : ""}><span>${u.label}</span></label>`).join("")}</div><p class="m" id="usage-say">${esc(USAGE[usageOf(st)].say)}</p></div></section>
 <section><h2>Daily run</h2><div class="grid">
 <label>Claude plan<select data-k="plan">${Object.keys(PLANS).map((p) => `<option${(st.plan || "Pro") === p || (s(st.plan).toLowerCase().replace(/\s/g, "") === p.toLowerCase().replace(/\s/g, "")) ? " selected" : ""}>${p}</option>`).join("")}</select></label>
 <label>Start time<input type="time" data-k="run_time" value="${esc(st.run_time || "05:30")}"></label>
