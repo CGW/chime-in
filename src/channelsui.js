@@ -91,7 +91,13 @@ if(go)go.addEventListener('click',function(){if(!go.disabled)location.href=NEXT;
 CI.ready().then(function(x){var box=document.getElementById('chl-ext');
   if(!x.here){box.hidden=false;box.innerHTML='';box.appendChild(el('b',null,'No answer from the Chime In extension (version '+MIN+' or newer).'));box.appendChild(document.createTextNode(' If it’s installed, update it: open chrome://extensions, click the reload arrow on Chime In, then reload this page. If it isn’t installed yet, add it first.'));var a=el('a','btn','Add the extension');a.href='/setup';box.appendChild(el('br'));box.appendChild(a);list.hidden=true;return;}
   if(x.old||CI.less(x.version,MIN)){box.hidden=false;box.textContent='';box.appendChild(el('b',null,'Please update your Chime In extension (you have '+(x.version||'an older version')+', this page needs '+MIN+').'));box.appendChild(document.createTextNode(' Open chrome://extensions, click the reload arrow on Chime In (or update it from the Chrome Web Store), then reload this page.'));list.hidden=true;return;}
-  refresh().then(function(s){if(s&&s.connected===false){box.hidden=false;box.textContent='This browser isn’t connected to your Chime In account yet. ';var a=el('a',null,'Connect it');a.href='/setup';box.appendChild(a);}
+  // Not connected to their account (new install or a reset): connect it first, by itself, or switches wouldn't save.
+  function connectThenRefresh(){box.hidden=false;box.textContent='';box.appendChild(el('span','spin'));box.appendChild(document.createTextNode('Connecting the Chime In extension in this browser to your account…'));list.hidden=true;
+    var root=document.documentElement;root.removeAttribute('data-chimein-pairerr');
+    return fetch('/setup/pair',{method:'POST'}).then(function(r){return r.json()}).then(function(j){if(!j.token)throw 0;root.setAttribute('data-chimein-pair',j.token);window.dispatchEvent(new Event('chimein-pair'));
+      var k=0;return new Promise(function(res){(function t(){CI.call('state').then(function(s){var err=root.getAttribute('data-chimein-pairerr');if(s&&s.connected){box.hidden=true;list.hidden=false;state=s;render();res(s);}else if(err||++k>20){box.textContent=(err||'Couldn’t connect this browser.')+' Reload this page to try again.';res(s);}else setTimeout(t,700);});})();});
+    }).catch(function(){box.textContent='Couldn’t connect this browser. Reload this page to try again.';});}
+  refresh().then(function(s){if(s&&s.connected===false)return connectThenRefresh();
     var want=(location.hash.match(/^#ch=([a-z,]+)/)||[])[1];if(want){var r=document.getElementById('chr-'+want.split(',')[0]);if(r)r.scrollIntoView({block:'center'});}});});
 })();`;
 }

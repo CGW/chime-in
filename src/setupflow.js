@@ -55,6 +55,13 @@ export async function handleSetupFlow(request, env0, url, path, m) {
 async function handleSetupFlow2(request, env, url, path, m) {
   if (!m) return Response.redirect(url.origin + "/setup", 302);
   if (request.method === "GET" && path !== "/setup/status" && isPhone(request)) return phoneNotice(url.origin, m.email);
+  // The extension in this browser isn't connected to them (new install, or reset): a one-time code to connect it.
+  if (path === "/setup/pair" && request.method === "POST") {
+    if (request.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
+    const { makeInstallLink } = await import("./ext.js");
+    const link = await makeInstallLink(env, url.origin, m.id, false);
+    return new Response(JSON.stringify({ token: new URL(link).searchParams.get("t") }), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
+  }
   if (path === "/setup/channels") return channelsPage(env, url, m);
   if (path === "/setup/focus" && request.method === "POST") return saveFocus(request, env, url, m);
   if (path === "/setup/focus") return focusPage(env, url, m, "");
