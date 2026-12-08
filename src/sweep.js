@@ -317,12 +317,14 @@ function pickSystem(sot, st) {
   const pick = (h) => { const i = sot.indexOf(h); if (i < 0) return ""; const j = sot.indexOf("\n## ", i + 3); return sot.slice(i, j < 0 ? undefined : j).slice(0, 3000); };
   const themes = pick("## §2") || pick("## 2.");
   const avoid = pick("## §5") || pick("## 5.");
+  const theirRules = pick("## §6 Your rules");
   return `${system(sot)}
 
 You are also choosing what is worth answering. You get one page of a social site (as text) or one thread.
 Keep only real questions, struggles or discussions that fit their themes below. The thing they'd answer (a post or a comment) must be 14 days old or newer, and it must be on a post 30 days old or newer (a 7-day-old comment on a 28-day-old post counts). Ages on the page are often short ("5h", "3d", "2w", "4w", "2mo", "1y"): up to "2w" is fine for the item, up to "4w" for the post; months or years are too old; when you can't tell an item's age, leave it out. Keep only items that nobody has already answered well, and that they have NOT already answered themselves. Skip ads, promos, memes, news, giveaways, job posts and anything the community rules forbid. At most 3 items.
 ${themes}
 ${avoid}
+${theirRules ? "Their own rules for what to keep or skip (follow them strictly; drop anything they rule out):\n" + theirRules : ""}
 
 Answer with JSON only, no other text:
 {"posts_read": <how many posts you saw>, "dropped": {"<short reason>": <count>}, "items": [{"post_title": "<first words or title of the post>", "post_author": "<who posted it>", "person": "<who you answer>", "kind": "comment|reply|DM", "link": "<L number from the links list for this post, else empty>", "post_date": "<YYYY-MM-DD if shown>", "original": "<their exact words, in full>", "context": "<1-2 bare facts: age, how many replies, what others already said>", "draft": "<the reply, following every rule above>", "tag": "[adds: ...] or [support]", "ai_risk": "low|medium|high - reason"}]}`;

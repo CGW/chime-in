@@ -182,3 +182,28 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   await DB.prepare("UPDATE devices SET recheck='' WHERE id='d1'").run();
   ok("…and not twice the same day", !(await gf.dailyGroupRecheck(env, "m1", st, "2030-01-02", 8 * 60 + 20, 9 * 60)));
 }
+
+// "Ask Chime In" makes changes (8 Dec): rule, theme, setting, group untick — applied by the server, reported honestly.
+{
+  const { chatAction } = await import(SRC + "/chatdo.js");
+  const acct = await import(SRC + "/beta.js");
+  const saved = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ content: [{ type: "text", text: JSON.stringify({ answer: "Done, I've set that up.", actions: [
+    { do: "add_rule", text: "Never reply to posts about crypto." },
+    { do: "add_theme", text: "AI for coaches" },
+    { do: "set", key: "run_time", value: "07:00" },
+    { do: "set", key: "caps.facebook", value: 8 },
+    { do: "untick_group", platform: "skool", name: "Claude builders" },
+    { do: "set", key: "run_time", value: "lunchtime" },
+  ] }) }], usage: { input_tokens: 100, output_tokens: 20 } }), { status: 200 });
+  const askClaude = async (env, model, sys, msg) => { const r = await fetch("x"); const j = await r.json(); return { text: j.content[0].text }; };
+  const r = await chatAction(env, { id: "m1" }, { q: "never reply to crypto posts, run at 7, stop reading Claude builders" }, { getSettings: acct.getSettings, askClaude, itemAction: async () => ({ ok: true }), parseDrafts: () => [] });
+  globalThis.fetch = saved;
+  const sot = (await DB.prepare("SELECT content FROM member_notes WHERE member_id='m1' AND file='SOT'").first()).content;
+  const st = JSON.parse((await DB.prepare("SELECT json FROM member_settings WHERE member_id='m1'").first()).json);
+  ok("chat adds a rule to §6 Your rules and a theme to §2", /## §6 Your rules\n- Never reply to posts about crypto\./.test(sot) && /AI for coaches/.test(sot), sot.slice(-200));
+  ok("chat changes settings and unticks a group (stays off)", st.run_time === "07:00" && st.caps.facebook === 8 && !st.watch.skool.includes("claude-builders") && st.unwatch.skool.includes("claude-builders"));
+  ok("bad values are refused and reported, not claimed", r.done.some((x) => /Couldn't change run_time/.test(x)) && r.done.length === 6, r.done.join(" / "));
+  const { system } = await import(SRC + "/compare.js");
+  ok("their rules reach the drafting prompt", /THEIR OWN RULES[\s\S]*crypto/.test(system(sot)));
+}

@@ -592,27 +592,10 @@ export function describeJob(j) {
   return "Reading your channels…";
 }
 
-// "Ask Chime In": Haiku on Dreamtech's key, with this member's notes, list and settings. Answers only.
+// "Ask Chime In": answers and makes changes (rules, themes, offers, settings, groups, drafts): src/chatdo.js.
 async function chatAction(env, m, b) {
-  if (!env.ANTHROPIC_API_KEY) return { answer: "The chat isn't switched on yet." };
-  const q = s(b.q).trim().slice(0, 1000);
-  if (!q) return { answer: "" };
-  const notes = (await env.DB.prepare("SELECT file, content FROM member_notes WHERE member_id=?").bind(m.id).all()).results;
-  const note = (f, n) => s((notes.find((x) => x.file === f) || {}).content).slice(-n);
-  const { settings: st } = await getSettings(env, m.id);
-  const keep = ["plan", "channels", "run_days", "run_time", "timezone", "caps", "max_items", "drafting", "discovery", "promotion", "home", "watch"];
-  const sys = `You are Chime In's assistant inside the member's Chime In app. Chime In finds conversations worth joining in their communities and social media and drafts replies they approve. Answer their question in plain, friendly words, 1-4 short sentences, no jargon. Use only what's below; if you don't know, say so. If they ask you to rewrite a draft, give the new version in their voice (short, plain, no lists, no dashes, no invented experiences) and tell them to paste it into that item and click Save edit. If they want a setting changed, tell them which page and card it's on (Settings: Daily run, Replies, Your own spaces, Your notes; Channels; Targets).
-
-Settings: ${JSON.stringify(Object.fromEntries(keep.filter((k) => k in st).map((k) => [k, st[k]]))).slice(0, 4000)}
-
-Their notes (business, voice, offers, rules, log):
-${note("SOT", 9000)}
-
-Today's list (Drafts):
-${note("Drafts", 9000)}`;
-  const hist = (Array.isArray(b.history) ? b.history : []).slice(-6).map((h) => `${h.who === "me" ? "Them" : "You"}: ${s(h.text).slice(0, 800)}`).join("\n");
-  const r = await askClaude(env, "haiku", sys, (hist ? hist + "\n" : "") + "Them: " + q);
-  return { answer: r.text };
+  const { chatAction: run } = await import("./chatdo.js");
+  return run(env, m, b, { getSettings, askClaude, itemAction, parseDrafts });
 }
 
 // ---------- Today's List (parsed from the Drafts note) ----------
@@ -781,7 +764,7 @@ ${/like/i.test(it.kind + " " + it.where + " " + it.title) && !/likes? only/i.tes
 <dialog id="rerun-dlg" class="dlg"><h2>Clear and re-run?</h2><p>This clears today's list and starts a fresh run now. Your Chime In extension reads your channels in Chrome, and new cards appear here as they're ready.</p><p class="m">You can do this once a day.${rr.left >= 90 ? "" : ` <b>${rr.left}</b> left this month.`}</p><div class="dbtns"><button type="button" class="btn3 rm" id="rerun-no">Cancel</button><button type="button" class="btn3 addc" id="rerun-yes">Yes, clear and re-run</button></div></dialog><div class="eye">Today ${esc(today)}</div><h1>Today's List</h1>${items.length ? '<p class="big">' : ""}${items.length ? (items.length - count("past")) + " new today" + (count("past") ? ", " + count("past") + " still open from the last 48 hours" : "") + ". Edit, approve or skip each one. Nothing is ever posted without your Approve: a Skool reply goes out right away from your browser; for other sites, Approve copies your reply and gives you a link to the post to paste it."  : ""}${items.length ? "</p>" : empty}
 </section>
 <div class="lcols"><div class="lmain">${filters}${cards}${runNotes(notes, true)}</div>
-<aside class="chat" id="chat"><div class="chead"><h2>Ask Chime In</h2><button type="button" class="cclose" id="chat-close" aria-label="Close chat">×</button></div><p class="m">Ask about today's list, your settings or your notes. For example: "why is item 3 on the list?", "make item 5 warmer", "which groups did you read today?"</p><div class="log" id="chat-log"></div><div class="cin"><textarea id="chat-q" rows="5" placeholder="Type a question… (Enter sends, Shift+Enter for a new line)" aria-label="Ask Chime In"></textarea><div class="cbtns"><button type="button" class="clr" id="chat-clear">Clear chat</button><button type="button" class="btn2" id="chat-go">Send</button></div></div></aside></div>
+<aside class="chat" id="chat"><div class="chead"><h2>Ask Chime In</h2><button type="button" class="cclose" id="chat-close" aria-label="Close chat">×</button></div><p class="m">Ask anything, or tell it what to change. For example: "never reply to posts about crypto", "stop reading the Knitting group", "make item 5 warmer", "run at 7am on weekdays".</p><div class="log" id="chat-log"></div><div class="cin"><textarea id="chat-q" rows="5" placeholder="Type a question… (Enter sends, Shift+Enter for a new line)" aria-label="Ask Chime In"></textarea><div class="cbtns"><button type="button" class="clr" id="chat-clear">Clear chat</button><button type="button" class="btn2" id="chat-go">Send</button></div></div></aside></div>
 <button type="button" class="chatfab" id="chatfab" aria-controls="chat">💬 Ask Chime In</button>`;
 }
 
@@ -1051,7 +1034,7 @@ function line(who,text){var d=document.createElement('div');d.className=who==='m
 try{hist=JSON.parse(localStorage.getItem(KEY)||'[]')||[];}catch(e){hist=[];}
 hist.forEach(function(m){line(m.who,m.text)});log.scrollTop=log.scrollHeight;
 function ask(){var t=(q.value||'').trim();if(!t)return;q.value='';line('me',t);var a=line('ci','');busy(a,'Thinking…');log.scrollTop=log.scrollHeight;
-fetch('/account/chat',{method:'POST',headers:H(),body:JSON.stringify({q:t,history:hist.slice(-12)})}).then(function(r){return r.json()}).then(function(d){a.textContent=d.answer||d.message||'No answer.';hist.push({who:'me',text:t},{who:'ci',text:a.textContent});keep();log.scrollTop=log.scrollHeight;}).catch(function(){a.textContent='Something went wrong. Try again.';});}
+fetch('/account/chat',{method:'POST',headers:H(),body:JSON.stringify({q:t,history:hist.slice(-12)})}).then(function(r){return r.json()}).then(function(d){a.textContent=(d.answer||d.message||'No answer.')+(d.done&&d.done.length?'\\n\\n'+d.done.map(function(x){return '✓ '+x;}).join('\\n')+(d.changed?'\\n(Used from your next run.)':''):'');a.style.whiteSpace='pre-line';hist.push({who:'me',text:t},{who:'ci',text:a.textContent});keep();log.scrollTop=log.scrollHeight;}).catch(function(){a.textContent='Something went wrong. Try again.';});}
 var clr=document.getElementById('chat-clear');if(clr)clr.addEventListener('click',function(){hist=[];keep();log.innerHTML='';});
 if(go){go.addEventListener('click',ask);q.addEventListener('keydown',function(e){if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();ask();}});}})();
 function mark(){dirty=true;save.disabled=false;msg.textContent='Unsaved changes.';}

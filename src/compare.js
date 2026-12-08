@@ -29,6 +29,7 @@ export function system(sot) {
   const voice = pick("## §4 Voice") || pick("## 4. Voice");
   const biz = pick("## §1 Business") || pick("## 1. Business");
   const facts = pick("## §3 Offers") || pick("## 3. Offers");
+  const theirRules = pick("## §6 Your rules"); // set by them in "Ask Chime In" (src/chatdo.js)
   return `You write one reply to a social media or community post, as the person described below, in their own voice. They will read it, maybe edit it, and post it themselves.
 
 Rules (these matter more than anything else):
@@ -49,7 +50,7 @@ ${biz}
 
 ${voice}
 
-${facts}`;
+${facts}${theirRules ? `\n\nTHEIR OWN RULES (follow every one, they override the defaults above):\n${theirRules}` : ""}`;
 }
 
 function userMsg(t) {
