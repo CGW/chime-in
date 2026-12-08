@@ -503,6 +503,7 @@ async function listState(env, memberId, st) {
     if (!line.startsWith("ITEM ")) continue;
     try {
       const o = JSON.parse(line.slice(5));
+      if (o.status === "superseded") continue; // taken off the list (recheckCards): frees its place and its post
       if ((s(o.found).slice(0, 10) || sec) === day) max = Math.max(max, +o.n || 0);
       seen.add(keyOf(o));
       if (o.status !== "info" && !isDm(o) && s(o.found).slice(0, 10) === day) { total++; per[o.platform] = (per[o.platform] || 0) + 1; }
@@ -739,4 +740,50 @@ export async function expandSweep(env, m, plan, st) {
   const more = (plan.check_today || []).filter(notToday);
   const p2 = { ...plan, home: [], check_today: more, feeds: plan.feeds || [], deep: true };
   return { ...(await startSweep(env, m, p2, st, "expand")), places: more.length };
+}
+
+// ---------- recheck the cards already on a list (8 Dec, Christopher: fix existing cards in place, no re-run) ----------
+// Sonnet looks at each waiting Skool reply/comment card with what the card knows (post, who wrote it, the comment
+// being answered, the draft) and decides: keep, keep with a better draft, or take it off the list because it isn't
+// really for them (people talking to someone else, their team's own comments, a draft that talks about the person
+// instead of to them). Cards taken off get status "superseded" and a reason; nothing is posted.
+export async function recheckCards(env, memberId, { team = [] } = {}) {
+  const row = await env.DB.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='Drafts'").bind(memberId).first();
+  if (!row) return { checked: 0, removed: 0, redrafted: 0, kept: 0, posted: 0, approved: 0, waiting: 0 };
+  const sot = await note(env, memberId, "SOT");
+  const name = (sot.match(/^\s*-?\s*Name:\s*(.+)$/im) || [, ""])[1].trim();
+  const lines = s(row.content).split("\n");
+  const counts = { checked: 0, removed: 0, redrafted: 0, kept: 0, posted: 0, approved: 0, waiting: 0, examples: [] };
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].startsWith("ITEM ")) continue;
+    let o; try { o = JSON.parse(lines[i].slice(5)); } catch { continue; }
+    if (/^posted/i.test(o.status)) counts.posted++;
+    if (/^approved/i.test(o.status)) counts.approved++;
+    if (o.status !== "waiting") continue;
+    counts.waiting++;
+    if (o.platform !== "skool" || !/reply|comment/i.test(s(o.kind)) || o.rechecked) continue;
+    counts.checked++;
+    const sys = system(sot) + `
+
+You are checking a card on their list before they see it. Decide like they would.
+- "remove" when the comment isn't really waiting on them: someone talking to another person (a thank-you, welcome or answer meant for someone else, an @mention of someone else), a comment by their own team${team.length ? " (" + team.join(", ") + ")" : ""}, or a comment on someone else's post that is meant for that post's author.
+- "redraft" when it is for them but the draft is wrong: it talks about the person instead of to them, writes as if they were new or the one being welcomed, or asks how their own community works.
+- "keep" otherwise.
+Answer with JSON only: {"decision":"keep|redraft|remove","why":"<one short line>","draft":"<only for redraft: the new reply, to the person>"}`;
+    const msg = `They are: ${name || "the community owner"}\nCommunity: ${o.community}${o.bucket === "home" ? " (THEIR OWN)" : ""}\nPost: "${s(o.post_title)}" by ${s(o.post_author)}\nCard type: ${o.kind}, answering ${s(o.person)}\nWhat ${s(o.person)} wrote:\n"""${plainMentions(o.original).slice(0, 2000)}"""\n\nCurrent draft:\n"""${s(o.draft)}"""`;
+    let d = {};
+    try { d = parseJson((await call(env, "sonnet", sys, msg)).text); } catch { continue; }
+    o.rechecked = new Date().toISOString();
+    if (d.decision === "remove") { o.status = "superseded"; o.superseded_why = s(d.why).slice(0, 200); counts.removed++; if (counts.examples.length < 8) counts.examples.push(`removed: ${s(o.person)} — ${s(d.why).slice(0, 100)}`); }
+    else if (d.decision === "redraft" && s(d.draft).trim()) {
+      o.draft = s(d.draft).replace(/^["“]|["”]$/g, "").trim();
+      const [c] = await checkDrafts(env, [o]).catch(() => [o]);
+      Object.assign(o, c, { why: s(d.why).slice(0, 200) });
+      counts.redrafted++; if (counts.examples.length < 8) counts.examples.push(`redrafted: ${s(o.person)} — ${s(d.why).slice(0, 100)}`);
+    } else counts.kept++;
+    if (o.original) o.original = plainMentions(o.original);
+    lines[i] = "ITEM " + JSON.stringify(o);
+  }
+  await env.DB.prepare("UPDATE member_notes SET content=?, updated=? WHERE member_id=? AND file='Drafts'").bind(lines.join("\n"), new Date().toISOString(), memberId).run();
+  return counts;
 }

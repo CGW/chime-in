@@ -113,6 +113,14 @@ async function handleAccount2(request, env, url, path, m) {
     if (request.method === "POST") {
       if (!sameOrigin(request, url) || request.headers.get("x-ci-csrf") !== (await csrfFor(m._setupTok))) return json({ error: "bad_token", message: "This page is out of date. Reload it and try again." }, 403);
       const b = await request.json().catch(() => ({}));
+      // Recheck a member's waiting cards in place (Sonnet): cards not really for them come off the list, wrong drafts are rewritten.
+      if (path === "/account/admin/recheck") {
+        const ids = b.all ? ((await env.DB.prepare("SELECT id FROM members WHERE active=1").all()).results || []).map((r) => r.id) : [s(b.id)];
+        const { recheckCards } = await import("./sweep.js");
+        const out = [];
+        for (const id of ids.filter(Boolean)) out.push({ id, ...(await recheckCards(env, id, { team: (b.team || []).map(s).slice(0, 10) })) });
+        return json({ ok: true, results: out });
+      }
       const email = s(b.email).trim().toLowerCase();
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: "bad_email", message: "That doesn't look like an email address." }, 400);
       const { grant, sendWelcomeEmail } = await import("./index.js");
@@ -813,7 +821,7 @@ function listPage(drafts, tz, keys = new Set(), rr = { today: false, left: RERUN
   // Notes from today's run (what was read, why nothing was found, what's switched off): a small box, not cards.
   // Only the latest finished run's notes (none while a run is going; a cleared run's notes are gone).
   const notes = rr.running ? [] : every.filter((it) => /^info/i.test(it.status) && it.age <= 0 && (!it.o || !it.o.run || !rr.runId || it.o.run === rr.runId));
-  const all = every.filter((it) => !/^(info|set_aside)/i.test(it.status) && it.age <= 2); // set_aside: curated out at the end of a run (src/sweep.js curate)
+  const all = every.filter((it) => !/^(info|set_aside|superseded)/i.test(it.status) && it.age <= 2); // set_aside: curated out at the end of a run (src/sweep.js curate)
   const items = all.filter((it) => it.age <= 0).sort((a, b) => a.n - b.n).concat(all.filter((it) => it.age > 0).sort((a, b) => a.age - b.age || a.n - b.n));
   const lvl = (r) => /high/i.test(r) ? "high" : /medium/i.test(r) ? "medium" : "low";
   const bucket = items.map((it) => (it.age > 0 ? "past" : bucketOf(it, keys)));

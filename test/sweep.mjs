@@ -22,6 +22,7 @@ globalThis.fetch = async (url, init) => {
   const sys = JSON.stringify(b.system);
   let text = "Ana, try the Projects tab first. What are you building?";
   if (/strict moderator/.test(sys)) text = "3|reads like a person";
+  else if (/checking a card on their list/.test(sys)) text = /Welcome!!/.test(JSON.stringify(b.messages)) ? JSON.stringify({ decision: "remove", why: "a welcome meant for the post author" }) : JSON.stringify({ decision: "keep", why: "asked them" });
   else if (/You are also the judge/.test(sys)) { const n = (JSON.stringify(b.messages).match(/\\n\d+\. /g) || []).length; text = JSON.stringify({ replies: Array.from({ length: Math.min(3, n) }, (_, i) => ({ option: i + 1, why: "asked them directly", draft: "Ana, try the Projects tab first. What are you building?" })) }); }
   else if (/Answer with JSON only/.test(sys)) text = JSON.stringify({ posts_read: 7, dropped: { "promo": 4, "off-theme": 2 }, items: [{ post_title: "How do I use Claude for invoices?", post_author: "Mia Rossi", person: "Mia Rossi", kind: "comment", link: "L0", original: "How do I use Claude for invoices?", context: "2 comments", draft: "Mia, start with one invoice and ask it to pull the totals.", tag: "[adds: a method]", ai_risk: "low" }] });
   return new Response(JSON.stringify({ content: [{ type: "text", text }], usage: { input_tokens: 100, output_tokens: 20 } }), { status: 200, headers: { "content-type": "application/json" } });
@@ -459,4 +460,15 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   ];
   const r = waitingOn(flat, { author_id: ME }, ME);
   ok("on their own post: a question the team already answered and the team's own comment are not cards", r.keep.length === 0, JSON.stringify(r.dropped));
+}
+
+// 8 Dec: recheck the cards already on a list, in place.
+{
+  const { recheckCards } = await import(SRC + "/sweep.js");
+  await DB.prepare("INSERT INTO members (id,key,email,access,active,created) VALUES ('m9','k9','k@example.com','member',1,?)").bind(new Date().toISOString()).run();
+  const it = (n, person, original) => "ITEM " + JSON.stringify({ n, status: "waiting", platform: "skool", kind: "reply", community: "TM", bucket: "home", post_title: "Welcome", post_author: "Tosca F", person, original, draft: "Thanks!" });
+  await DB.prepare("INSERT INTO member_notes (member_id,file,content,updated) VALUES ('m9','Drafts',?,?)").bind(["# Drafts", it(1, "Kate D", "Welcome!!"), it(2, "Janay T", "ooo this looks fun")].join("\n"), new Date().toISOString()).run();
+  const r = await recheckCards(env, "m9");
+  const after = (await DB.prepare("SELECT content FROM member_notes WHERE member_id='m9' AND file='Drafts'").first()).content.split("\n").filter((l) => l.startsWith("ITEM ")).map((l) => JSON.parse(l.slice(5)));
+  ok("recheck: a welcome meant for someone else comes off the list; a real one stays", r.removed === 1 && r.kept === 1 && after[0].status === "superseded" && after[1].status === "waiting", JSON.stringify(r));
 }
