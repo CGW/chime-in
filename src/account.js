@@ -521,7 +521,11 @@ async function runStatus(env, m) {
       const seen = dev && Date.parse(dev.last_seen);
       const quiet = !seen || Date.now() - seen > 7 * 60 * 1000;
       const waited = Date.now() - Date.parse(r.started) > 90 * 1000;
-      doing = quiet && waited ? "Waiting for Chrome on your computer. The Chime In extension there does the reading, and that computer hasn't checked in for a while (asleep, or Chrome closed?). The run starts by itself as soon as it's back." : "Waking up the Chime In extension in Chrome on your computer…";
+      // A page for a channel no browser has switched on would wait forever: say so.
+      const chj = (await import("./work.js")).chOf(s(j.url));
+      const onAny = chj ? await env.DB.prepare("SELECT 1 AS x FROM device_channels dc JOIN devices d ON d.id=dc.device_id WHERE d.member_id=? AND dc.channel=? AND dc.enabled=1 LIMIT 1").bind(m.id, chj).first().catch(() => null) : true;
+      if (!onAny) doing = `Waiting: ${LABEL[chj] || chj} is switched off in your Chime In extension. Open Channels and switch it on (Switch on and recheck all), and the run carries on by itself.`;
+      else doing = quiet && waited ? "Waiting for Chrome on your computer. The Chime In extension there does the reading, and that computer hasn't checked in for a while (asleep, or Chrome closed?). The run starts by itself as soon as it's back." : "Waking up the Chime In extension in Chrome on your computer…";
     }
     else doing = describeJob(j);
   }
