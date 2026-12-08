@@ -377,6 +377,8 @@ export async function overAllowance(env, memberId) {
   return (await creditsUsed(env, memberId)) >= MONTHLY_CREDITS;
 }
 
+// A message waiting for a reply (any site): never counted toward the daily cards.
+const isDm = (o) => /^dm$/i.test(s(o.kind)) || /messages$/i.test(s(o.community));
 async function saveItems(env, memberId, st, items) {
   const text = await note(env, memberId, "Drafts");
   const day = today(st);
@@ -391,17 +393,17 @@ async function saveItems(env, memberId, st, items) {
   // The member's daily size (Channels: Light 15, Medium 30, Heavy 50) and per-channel caps.
   const { USAGE, usageOf } = await import("./account.js");
   const lvl = usageOf(st);
-  const MAX = { light: 25, medium: 50, heavy: 75 }[lvl] || 75;
+  const MAX = { light: 25, medium: 50, heavy: 35 }[lvl] || 35; // 8 Dec (Christopher): 35 cards a day at this level, plus DMs
   const CAPS = (USAGE[lvl] && USAGE[lvl].caps) || {};
   const owner = await isOwner(env, memberId);
   let left = Infinity; // no card limit (8 Dec: credits, not cards, set the monthly limit)
   let total = 0; const per = {};
-  for (const line of text.split("\n")) { if (!line.startsWith("ITEM ")) continue; try { const o = JSON.parse(line.slice(5)); if (o.status !== "info" && s(o.found).slice(0, 10) === day) { total++; per[o.platform] = (per[o.platform] || 0) + 1; } } catch {} }
+  for (const line of text.split("\n")) { if (!line.startsWith("ITEM ")) continue; try { const o = JSON.parse(line.slice(5)); if (o.status !== "info" && !isDm(o) && s(o.found).slice(0, 10) === day) { total++; per[o.platform] = (per[o.platform] || 0) + 1; } } catch {} }
   const lines = [];
   for (const it of items) {
     const k = s(it.link) + "|" + s(it.person).toLowerCase();
     if (it.status !== "info" && seen.has(k)) continue;
-    if (it.status !== "info") {
+    if (it.status !== "info" && !isDm(it)) { // DMs don't count toward the daily cards
       if (total >= MAX || left <= 0 || (CAPS[it.platform] && (per[it.platform] || 0) >= CAPS[it.platform])) continue;
       total++; left--; per[it.platform] = (per[it.platform] || 0) + 1;
     }

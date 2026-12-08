@@ -29,7 +29,7 @@ export const LABEL = { skool: "Skool", facebook: "Facebook", instagram: "Instagr
 export const USAGE = {
   light: { label: "Light", caps: { skool: 10, facebook: 6, linkedin: 5, instagram: 5, youtube: 4, substack: 4 }, max_items: 25, say: "Up to 25 items a day. Fewest replies, lowest chance a site notices a lot of activity, quickest to review (about 10 minutes)." },
   medium: { label: "Medium", caps: { skool: 20, facebook: 12, linkedin: 10, instagram: 10, youtube: 8, substack: 8 }, max_items: 50, say: "Up to 50 items a day. A good daily rhythm for most people (about 20 minutes to review)." },
-  heavy: { label: "Heavy", caps: { skool: 30, facebook: 18, linkedin: 15, instagram: 15, youtube: 12, substack: 12 }, max_items: 75, say: "Up to 75 items a day. The most reach, but more to review (30-40 minutes) and more activity on each site, which sites can notice." },
+  heavy: { label: "Heavy", caps: { skool: 30, facebook: 18, linkedin: 15, instagram: 15, youtube: 12, substack: 12 }, max_items: 35, say: "Up to 35 cards a day, plus messages waiting for a reply." },
 };
 // 8 Dec (Christopher): the Light / Medium / Heavy choice is hidden and everyone runs on Heavy. Set
 // USAGE_CHOICE = true to show the choice again (saved choices are kept and then apply again).
