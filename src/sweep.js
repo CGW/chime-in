@@ -396,7 +396,7 @@ async function draftAll(env, m, st, cands, threadText, meta, add) {
   const items = [];
   for (const c of cands) {
     const who = meta.post && meta.post.author_id === meta.me ? "You wrote this post." : `The post is by ${P(meta).author || "someone else"}, NOT by you: never write as if you were its author or the person being welcomed or thanked.`;
-    const r = await call(env, "haiku", sys, `Platform: skool · Community: ${c.community} · Reply type: ${c.kind} · Writing to: ${c.person}\n${who} In the thread, lines marked (THEM) are yours.\nRules: ${c.rule}\n\nWhat they wrote:\n"""${s(c.original).slice(0, 3000)}"""`);
+    const r = await call(env, "haiku", sys, `Platform: skool · Community: ${c.community} · Reply type: ${c.kind} · Writing to: ${c.person}\n${who}${meta.home ? " This is your own community: you run it with your team, so never ask how it works or where things go in it." : ""} In the thread, lines marked (THEM) are yours. Write TO the person named in "Writing to", never about them in the third person.\nRules: ${c.rule}\n\nWhat they wrote:\n"""${s(c.original).slice(0, 3000)}"""`);
     items.push({ ...c, draft: r.text.replace(/^["“]|["”]$/g, "").trim(), tag: c.kind === "top comment" ? "[adds: a comment on a post in your space]" : "[adds: an answer to someone waiting on you]", ai_risk: "low", context: `${meta.home ? "In your own community." : "Outside group."} ${P(meta).comments} comments on the post.` });
   }
   return await checkDrafts(env, items);
