@@ -595,7 +595,8 @@ export function describeJob(j) {
 // "Ask Chime In": answers and makes changes (rules, themes, offers, settings, groups, drafts): src/chatdo.js.
 async function chatAction(env, m, b) {
   const { chatAction: run } = await import("./chatdo.js");
-  return run(env, m, b, { getSettings, askClaude, itemAction, parseDrafts });
+  try { return await run(env, m, b, { getSettings, askClaude, itemAction, parseDrafts }); }
+  catch (e) { console.error("chat", e && e.stack); return { answer: "Something went wrong on our side (" + String(e && e.message).slice(0, 160) + "). Try again in a minute." }; }
 }
 
 // ---------- Today's List (parsed from the Drafts note) ----------

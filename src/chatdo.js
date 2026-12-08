@@ -42,7 +42,7 @@ export async function chatAction(env, m, b, deps) {
   const { settings: st } = await getSettings(env, m.id);
   const keep = ["channels", "run_days", "run_time", "timezone", "app_run", "caps", "max_items", "dms", "post_for_me", "home", "watch", "unwatch"];
   const groups = (await db.prepare("SELECT channel, group_id, name FROM member_groups WHERE member_id=? ORDER BY channel, fit DESC, members DESC LIMIT 400").bind(m.id).all().catch(() => ({ results: [] }))).results || [];
-  const watched = new Set(Object.entries(st.watch || {}).flatMap(([p, ids]) => (ids || []).map((id) => p + "|" + id)));
+  const watched = new Set(Object.entries(st.watch || {}).flatMap(([p, ids]) => (Array.isArray(ids) ? ids : []).map((id) => p + "|" + id)));
   const glist = groups.map((g) => `${g.channel}: ${s(g.name).slice(0, 70)}${watched.has(g.channel + "|" + g.group_id) ? " [ticked]" : ""}`).join("\n").slice(0, 9000);
   const items = parseDrafts(note("Drafts")).slice(0, 40).map((x) => `${x.n}. [${x.status}] ${x.plat} ${x.where} | ${s(x.title).slice(0, 80)} | draft: ${s(x.draft).slice(0, 220)}`).join("\n");
 
