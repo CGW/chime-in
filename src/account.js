@@ -268,8 +268,8 @@ ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser |
 <h3 style="margin-top:18px">Post for me</h3>
 <p class="m">When you approve a reply, Chime In posts it for you through the extension (Chrome, extension 0.7.1 or newer). Skool always. Switch these on to have Facebook and Instagram replies posted too; off, the reply is copied and the post opens for you to paste. Instagram and Facebook watch for automated activity: posting a few approved replies a day, spaced out, keeps the risk low but not zero.</p>
 <label class="sw"><input type="checkbox" data-k="post_for_me" value="facebook"${st.post_for_me && st.post_for_me.facebook ? " checked" : ""}> Facebook</label>
-<p class="m">Limits: up to 5 Instagram and 10 Facebook replies posted for you in any 24 hours. After that, you post the rest yourself (the reply is copied and the post opens).</p>
-<label class="sw"><input type="checkbox" data-k="post_for_me" value="instagram"${st.post_for_me && st.post_for_me.instagram ? " checked" : ""}> Instagram</label></section>
+<label class="sw"><input type="checkbox" data-k="post_for_me" value="instagram"${st.post_for_me && st.post_for_me.instagram ? " checked" : ""}> Instagram</label>
+<p class="m">Limits: up to 5 Instagram and 10 Facebook replies posted for you in any 24 hours. After that, you post the rest yourself (the reply is copied and the post opens).</p></section>
 
 <section><h2>Your own spaces</h2><p class="m">Communities, pages and accounts you run. Chime In checks these first every run.</p><div class="lists">${listBlock("home", "Home", HINTS)}</div></section>
 
