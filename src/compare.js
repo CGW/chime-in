@@ -72,6 +72,7 @@ export async function call(env, model, sys, msg) {
   const inTok = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) * 1.25 + (u.cache_read_input_tokens || 0) * (model === "sonnet" ? 0.05 : 0.1);
   const cost = (inTok * PRICE[model].in + (u.output_tokens || 0) * PRICE[model].out) / 1e6;
   const text = s((j.content || []).filter((c) => c.type === "text").map((c) => c.text || "").join("")).trim();
+  if (env && env.__meter) env.__meter.cost += cost;
   if (!text) throw new Error(`${model} returned no text (stop: ${s(j.stop_reason)})`);
   return { text, cost };
 }
@@ -167,4 +168,27 @@ export async function humanize(env, draft, original, why) {
     if (d.score < best.score) best = { text, score: d.score, why: d.why };
   }
   return best;
+}
+
+// ---------- credits (8 Dec) ----------
+// Every AI call reports its exact cost; it's added up per member per month as credits (1 credit = $0.001 of AI).
+// Members get MONTHLY_CREDITS a month (owners aren't limited); when they're used up, runs stop until the 1st.
+export const CREDIT_USD = 0.001;
+export const MONTHLY_CREDITS = 5000; // = $5 of AI a member a month
+export function meterEnv(env, memberId) {
+  if (env && env.__meter) return env;
+  const e = Object.create(env);
+  e.__meter = { memberId, cost: 0 };
+  return e;
+}
+export async function flushMeter(e) {
+  const mt = e && e.__meter;
+  if (!mt || !mt.cost) return;
+  const month = new Date().toISOString().slice(0, 7);
+  const add = mt.cost; mt.cost = 0;
+  await e.DB.prepare("INSERT INTO member_credits (member_id, month, cost) VALUES (?,?,?) ON CONFLICT(member_id, month) DO UPDATE SET cost=cost+excluded.cost").bind(mt.memberId, month, add).run().catch(() => {});
+}
+export async function creditsUsed(env, memberId) {
+  const r = await env.DB.prepare("SELECT cost FROM member_credits WHERE member_id=? AND month=?").bind(memberId, new Date().toISOString().slice(0, 7)).first().catch(() => null);
+  return Math.round(((r && r.cost) || 0) / CREDIT_USD);
 }

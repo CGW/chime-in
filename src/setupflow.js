@@ -46,7 +46,13 @@ ol.big{line-height:1.7;padding-left:22px;margin:0}
 // Same-site check. These pages send no referrer, so Chrome reports a form's origin as "null"; that's fine
 // because every write also needs the page's own token. A different site's origin is refused.
 const sameOrigin = (request, url) => { const o = request.headers.get("origin"); return !o || o === "null" || o === url.origin; };
-export async function handleSetupFlow(request, env, url, path, m) {
+export async function handleSetupFlow(request, env0, url, path, m) {
+  if (!m) return handleSetupFlow2(request, env0, url, path, m);
+  const { meterEnv, flushMeter } = await import("./compare.js");
+  const env = meterEnv(env0, m.id);
+  try { return await handleSetupFlow2(request, env, url, path, m); } finally { await flushMeter(env); }
+}
+async function handleSetupFlow2(request, env, url, path, m) {
   if (!m) return Response.redirect(url.origin + "/setup", 302);
   if (request.method === "GET" && path !== "/setup/status" && isPhone(request)) return phoneNotice(url.origin, m.email);
   if (path === "/setup/channels") return channelsPage(env, url, m);

@@ -10,6 +10,7 @@ export const WORK_MIGRATIONS = [
   // "Clear and re-run" on Today's List: one row per use (limit 1 a day, RERUN_PER_MONTH a month).
   `CREATE TABLE IF NOT EXISTS app_flags (key TEXT PRIMARY KEY, value TEXT)`,
   `CREATE TABLE IF NOT EXISTS member_usage (member_id TEXT, month TEXT, items INTEGER DEFAULT 0, PRIMARY KEY (member_id, month))`,
+  `CREATE TABLE IF NOT EXISTS member_credits (member_id TEXT, month TEXT, cost REAL DEFAULT 0, PRIMARY KEY (member_id, month))`,
   `CREATE TABLE IF NOT EXISTS member_reruns (member_id TEXT NOT NULL, at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS member_reruns_member ON member_reruns(member_id, at)`,
   `CREATE TABLE IF NOT EXISTS sweep_runs (id TEXT PRIMARY KEY, member_id TEXT NOT NULL, started TEXT, finished TEXT, status TEXT DEFAULT 'running', total INTEGER DEFAULT 0, stats TEXT DEFAULT '{}')`,
@@ -33,7 +34,12 @@ export async function workCount(env, memberId) {
 }
 
 // GET /ext/work: hand out up to 25 jobs. POST /ext/work {results}: store what came back.
-export async function handleWork(env, request, m, b, dev) {
+export async function handleWork(env0, request, m, b, dev) {
+  const { meterEnv, flushMeter } = await import("./compare.js");
+  const env = meterEnv(env0, m.id);
+  try { return await handleWork2(env, request, m, b, dev); } finally { await flushMeter(env); }
+}
+async function handleWork2(env, request, m, b, dev) {
   const db = env.DB;
   if (request.method === "POST") {
     const results = Array.isArray(b.results) ? b.results.slice(0, 25) : [];
