@@ -154,6 +154,18 @@ async function accountSave(request, env, url, m) {
   if (b.drafting !== undefined && DRAFTING[b.drafting]) inp.drafting = b.drafting;
   if (b.discovery !== undefined && DISCOVERY[b.discovery]) inp.discovery = b.discovery;
   if (b.promotion !== undefined) inp.promotion = s(b.promotion).slice(0, 200);
+  // Settings "Your offers" box = SOT §3 "Offers, facts and focus" (one place for offers: runs, promos and the chat use it).
+  if (typeof b.offers === "string") {
+    const { sectionOf, putSection } = await import("./chatdo.js");
+    const row = await env.DB.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='SOT'").bind(m.id).first();
+    const sot = s(row && row.content) || "# SOT\n";
+    const text = s(b.offers).slice(0, 6000).trim();
+    if (text !== sectionOf(sot, 3)) {
+      const next = putSection(sot, 3, "Offers, facts and focus", text || "- (none)");
+      if (row) await env.DB.prepare("UPDATE member_notes SET content=?, updated=? WHERE member_id=? AND file='SOT'").bind(next, new Date().toISOString(), m.id).run();
+      else await env.DB.prepare("INSERT INTO member_notes (member_id,file,content,updated) VALUES (?,?,?,?)").bind(m.id, "SOT", next, new Date().toISOString()).run();
+    }
+  }
   if (b.plan !== undefined && PLANS[b.plan]) { inp.plan = b.plan; inp.groups_per_run = PLANS[b.plan].groups_per_run; inp.threads_per_group = PLANS[b.plan].threads_per_group; }
   if (b.dms && typeof b.dms === "object") { inp.dms = {}; for (const p of PLATFORMS) if (p in b.dms) inp.dms[p] = !!b.dms[p]; }
   if (b.usage && USAGE[b.usage]) { inp.usage = b.usage; inp.caps = { ...USAGE[b.usage].caps }; inp.max_items = USAGE[b.usage].max_items; }
@@ -221,20 +233,7 @@ async function accountPage(env, url, m) {
   const drafts = s((notes.find((x) => x.file === "Drafts") || {}).content);
   const targets = await buildTargets(db, m, st, groups);
   const pickNow = await (await import("./groupfit.js")).needsPick(env, m, st).catch(() => false);
-  // Promotion box empty but their offers are in their notes (SOT §3): write a first version for them, once
-  // (8 Dec, Christopher: "Promotions are empty even though I had added promotions").
-  if (!s(st.promotion).trim() && !st.promotion_auto && env.ANTHROPIC_API_KEY) {
-    try {
-      const { sectionOf } = await import("./chatdo.js");
-      const sot = s((await db.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='SOT'").bind(m.id).first() || {}).content);
-      const offers = sectionOf(sot, 3).replace(/^- \(added in setup[^)]*\)\s*$/gm, "").trim();
-      if (offers) {
-        const r = await askClaude(env, "haiku", "From the person's offers below, write their promotion setting for a social-listening tool: what to promote and when, in one or two plain sentences, at most 190 characters, first person, no hype, no emoji, nothing invented. Mention the main offer by name (and price or link only if given). Answer with the sentence only.", offers.slice(0, 4000));
-        const line = s(r.text).replace(/^["“]|["”]$/g, "").trim().slice(0, 200);
-        if (line) { st.promotion = line; st.promotion_auto = true; await db.prepare("UPDATE member_settings SET json=?, updated=? WHERE member_id=?").bind(JSON.stringify(st), new Date().toISOString(), m.id).run(); }
-      }
-    } catch (e) { console.warn("promotion prefill", e && e.message); }
-  }
+  const offersText = (await import("./chatdo.js")).sectionOf(s((await db.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='SOT'").bind(m.id).first() || {}).content), 3);
   const nonce = rand(16);
   const csrf = await csrfFor(m._setupTok);
 
@@ -300,29 +299,22 @@ ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser |
 <div class="page" data-page="settings" hidden><section class="lead"><div class="eye">Your account</div><h1>Settings</h1><p class="big">Changes apply from the next daily run.</p></section>
 <section${USAGE_CHOICE ? "" : " hidden"}><div class="usage"><b>How much Chime In does each day</b><div class="seg">${Object.entries(USAGE).map(([k, u]) => `<label><input type="radio" name="usage" data-k="usage" value="${k}"${usageOf(st) === k ? " checked" : ""}><span>${u.label}</span></label>`).join("")}</div><p class="m" id="usage-say">${esc(USAGE[usageOf(st)].say)}</p></div></section>
 <section><h2>Daily run</h2><div class="grid">
-<label>Claude plan<select data-k="plan">${Object.keys(PLANS).map((p) => `<option${(st.plan || "Pro") === p || (s(st.plan).toLowerCase().replace(/\s/g, "") === p.toLowerCase().replace(/\s/g, "")) ? " selected" : ""}>${p}</option>`).join("")}</select></label>
 <label>Start time<input type="time" data-k="run_time" value="${esc(st.run_time || "05:30")}"></label>
 <label>Time zone<input type="text" data-k="timezone" value="${esc(st.timezone || "Europe/Rome")}"></label>
 </div>
 <div class="days">${DAYS.map((d) => `<label class="chip"><input type="checkbox" data-k="run_days" value="${d}"${!Array.isArray(st.run_days) || !st.run_days.length || st.run_days.map((x) => s(x).slice(0, 3).toLowerCase()).includes(d.toLowerCase()) ? " checked" : ""}> ${d}</label>`).join("")}</div>
-<label class="sw"><input type="checkbox" data-k="push"${st.push !== false ? " checked" : ""}> Send me a notification when the list is ready</label>
-<p class="m">The scheduled task in Claude keeps its own time. If you change the days or time here, also say "update my daily run time" in Claude.</p></section>
+</section>
 
-<section><h2>Replies</h2><div class="grid">
-<label>Drafting<select data-k="drafting">${Object.entries(DRAFTING).map(([v, t]) => `<option value="${v}"${(st.drafting || "draft") === v ? " selected" : ""}>${t}</option>`).join("")}</select></label>
-<label>New communities to join<select data-k="discovery">${Object.entries(DISCOVERY).map(([v, t]) => `<option value="${v}"${(st.discovery || "weekly") === v ? " selected" : ""}>${t}</option>`).join("")}</select></label>
-</div>
-<label>Promotion: what to promote, and when<textarea data-k="promotion" maxlength="200" rows="2">${esc(st.promotion || "")}</textarea></label>
-<p class="m">Promos only go out where a community's rules allow one that day. Skool's own communities are always write-it-yourself.</p>
-<h3 style="margin-top:18px">Post for me</h3>
+<section><h2>Your offers</h2><p class="m">What Chime In can mention: your offers, prices, links and facts. Promo posts and replies use only what's here (your notes, "Offers, facts and focus"). Promos only go out where a community's rules allow one that day.</p>
+<label>Offers, facts and focus<textarea data-k="offers" rows="8" maxlength="6000">${esc(offersText)}</textarea></label></section>
+<section><h2>Post for me</h2>
 <p class="m">When you approve a reply, Chime In posts it for you through the extension (Chrome, extension 0.7.1 or newer). Skool always. Facebook and Instagram replies are posted too; switch one off and its replies are copied and the post opens for you to paste. Instagram and Facebook watch for automated activity: posting a few approved replies a day, spaced out, keeps the risk low but not zero.</p>
 <label class="sw"><input type="checkbox" data-k="post_for_me" value="facebook"${pfm(st, "facebook") ? " checked" : ""}> Facebook</label>
 <label class="sw"><input type="checkbox" data-k="post_for_me" value="instagram"${pfm(st, "instagram") ? " checked" : ""}> Instagram</label>
 <p class="m">Limits: up to 5 Instagram and 10 Facebook replies posted for you in any 24 hours. After that, you post the rest yourself (the reply is copied and the post opens).</p></section>
 
-<section><h2>Your own spaces</h2><p class="m">Communities, pages and accounts you run. Chime In checks these first every run.</p><div class="lists">${listBlock("home", "Home", HINTS)}</div></section>
 
-<section><h2>Your notes</h2><p class="m">What Chime In knows about your business and voice (SOT), today's drafts, and what was posted (History). To change them, use the chat on Today's List.</p>${noteBlock}</section>
+<section><h2>Your notes</h2><p class="m">What Chime In knows about your business and voice (SOT), today's drafts, and what was posted (History). Your offers are edited above; for anything else, tell Ask Chime In (for example \"add a rule: never reply to crypto posts\").</p>${noteBlock}</section>
 </div>
 <div class="page" data-page="claude" hidden><section class="lead"><div class="eye">Optional</div><h1>Chime In in Claude</h1>
 <p class="big">You don't need Claude for Chime In: your daily run, Today's List and posting all happen here. If you use Claude, add Chime In there too, then ask Claude about your list, your groups or your notes in any chat.</p></section>
@@ -344,7 +336,8 @@ ${m.access === "owner" ? `<div class="page" data-page="admin" hidden><section cl
 <input type="search" id="t-q" placeholder="Search names" aria-label="Search targets"><label class="sw"><input type="checkbox" id="t-w"> Watching only</label>
 <span class="m" id="t-n"></span></div>
 <div class="tw tt"><table><thead><tr><th>Watch</th><th>Platform</th><th>Name</th><th>Members</th><th>Rules</th><th>Last checked</th></tr></thead><tbody id="t-body">${targets.map(targetRow).join("")}</tbody></table></div>
-<div class="add tadd"><select id="t-addp" aria-label="Platform to add to">${PLATFORMS.map((p) => `<option value="${p}">${LABEL[p]}</option>`).join("")}</select><input type="text" id="t-addid" placeholder="@handle, #hashtag, in/name, community slug or link" aria-label="Add a target"><button type="button" class="btn2" id="t-add">Add</button></div>
+</section>
+<section><h2>Add a community</h2><p class="m">Pick the site, then paste a link, a community slug, an @handle, a #hashtag or an in/name. Things you add are always read.</p><div class="add tadd"><select id="t-addp" aria-label="Platform to add to">${PLATFORMS.map((p) => `<option value="${p}">${LABEL[p]}</option>`).join("")}</select><input type="text" id="t-addid" placeholder="@handle, #hashtag, in/name, community slug or link" aria-label="Add a target"><button type="button" class="btn2" id="t-add">Add</button></div>
 </section>
 
 

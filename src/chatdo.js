@@ -23,7 +23,7 @@ export function sectionOf(sot, n) {
   const m = s(sot).match(r);
   return m ? m[1].trim() : "";
 }
-function putSection(sot, n, title, body) {
+export function putSection(sot, n, title, body) {
   const r = new RegExp("## §" + n + "[^\\n]*\\n[\\s\\S]*?(?=\\n## |$)");
   const block = `## §${n} ${title}\n${body.trim()}\n`;
   return r.test(sot) ? sot.replace(r, block) : s(sot).trimEnd() + "\n\n" + block;
