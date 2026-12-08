@@ -235,7 +235,7 @@ async function accountPage(env, url, m) {
 <a href="#list" data-go="list" class="on">Today's List</a><a href="#channels" data-go="channels">Channels</a><a href="#settings" data-go="settings">Settings</a><a href="#targets" data-go="targets">Targets</a><a href="#claude" data-go="claude">Claude</a>${m.access === "owner" ? `<a href="#admin" data-go="admin">Admin</a>` : ""}<div class="sfoot"><span class="who">Signed in as <b>${esc(m.email)}</b></span><button type="button" class="logout" id="logout">Log out</button></div></nav>
 <dialog id="fb-dlg" class="dlg"><h2>Heads up</h2><p>Scanning Facebook requires opening some windows in your browser. If you see small windows pop up for a moment, this is normal: Chime In is reading your groups, and they close by themselves.</p><div class="dbtns"><button type="button" class="btn3 addc" id="fb-ok">Got it</button></div></dialog>
 <main id="acct" data-csrf="${esc(csrf)}" data-email="${esc(m.email)}" data-run="${esc((await runStatus(env, m)).status)}">
-<div class="page" data-page="list">${listPage(drafts, st.timezone, homeKeys(st, groups), { ...(m.access === "owner" ? { today: false, left: 99 } : await rerunUse(env, m, st.timezone)), next: nextRunText(st), dailyToday: m.access !== "owner" && await dailyRanToday(env, m, st.timezone), running: (await runStatus(env, m)).status === "running" })}</div>
+<div class="page" data-page="list">${listPage(drafts, st.timezone, homeKeys(st, groups), { ...(m.access === "owner" ? { today: false, left: 99 } : await rerunUse(env, m, st.timezone)), next: nextRunText(st), dailyToday: m.access !== "owner" && await dailyRanToday(env, m, st.timezone), ...(await (async () => { const rs = await runStatus(env, m); return { running: rs.status === "running", runId: rs.id || "" }; })()) })}</div>
 <div class="page" data-page="channels" hidden>
 <section class="lead"><div class="eye">Your account</div><h1>Channels</h1>
 <p class="big">The sites Chime In works on, as the Chime In extension sees them in this browser.</p>
@@ -477,6 +477,12 @@ async function rerunAction(env, m, b) {
   const mark = `\n## Cleared by you ${t} (Clear and re-run): everything above is cleared. Don't carry it into the new list; approved items above still get posted.\n`;
   if (row) await db.prepare("UPDATE member_notes SET content=?, updated=? WHERE member_id=? AND file='Drafts'").bind(s(row.content) + mark, t, m.id).run();
   await db.prepare("DELETE FROM sweep_plans WHERE member_id=?").bind(m.id).run().catch(() => {});
+  // Stop any run still going: its waiting pages are dropped and late results are ignored (no old notes or cards).
+  const live = (await db.prepare("SELECT id FROM sweep_runs WHERE member_id=? AND status='running'").bind(m.id).all().catch(() => ({ results: [] }))).results;
+  for (const r of live) {
+    await db.prepare("UPDATE sweep_runs SET status='cleared', finished=? WHERE id=?").bind(t, r.id).run();
+    await db.prepare("DELETE FROM ext_jobs WHERE member_id=? AND batch=? AND status IN ('pending','sent')").bind(m.id, "sweep:" + r.id).run();
+  }
   await db.prepare("INSERT INTO member_reruns (member_id, at) VALUES (?,?)").bind(m.id, t).run();
   // The run happens in the app: the extension reads, Chime In picks and drafts. No Claude chat.
   const plan = await todayPlan(env, m, { action: "plan" });
@@ -497,6 +503,7 @@ async function dailyRanToday(env, m, tz) {
 async function runStatus(env, m) {
   const r = await env.DB.prepare("SELECT id, status, total, started FROM sweep_runs WHERE member_id=? ORDER BY started DESC LIMIT 1").bind(m.id).first().catch(() => null);
   if (!r) return { status: "none" };
+  const runIdOut = r.id;
   const d = await env.DB.prepare("SELECT COUNT(*) AS n FROM ext_jobs WHERE member_id=? AND batch=? AND status IN ('done','failed')").bind(m.id, "sweep:" + r.id).first();
   const row = await env.DB.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='Drafts'").bind(m.id).first();
   const tail = s(row && row.content).split("run " + r.id)[1] || "";
@@ -526,7 +533,7 @@ async function runStatus(env, m) {
     // Overestimate on purpose (Christopher, 7 Dec): better to finish early than late. +10 minutes.
     eta = Math.round(Math.max(0, (r.total || 0) - done) * per + 20 + 600);
   }
-  return { status: r.status, total: r.total, done, items, started: r.started, doing, eta };
+  return { id: runIdOut, status: r.status, total: r.total, done, items, started: r.started, doing, eta };
 }
 // One plain line for what the extension is reading right now.
 const CH_NAME = { skool: "Skool", facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn", youtube: "YouTube", substack: "Substack" };
@@ -546,8 +553,8 @@ export function describeJob(j) {
   }
   const w = s(mt.what);
   if (/LinkedIn/.test(w) && /notifications/.test(w)) return "Reading your LinkedIn notifications for comments and mentions on your posts…";
-  if (/feed: posts/.test(w) && /^their /.test(w)) return `Scrolling your ${ch} feed for posts from the last 48 hours…`;
-  if (/Facebook group/.test(w)) return `Reading the last 48 hours of posts in ${name || "a Facebook group"} (Facebook)…`;
+  if (/feed: posts/.test(w) && /^their /.test(w)) return `Scrolling your ${ch} feed for recent posts…`;
+  if (/Facebook group/.test(w)) return `Reading the recent posts in ${name || "a Facebook group"} (Facebook)…`;
   if (/Instagram post/.test(w)) return mt.home ? "Reading the comments on one of your Instagram posts…" : `Reading a recent Instagram post from ${name || "an account you follow"}…`;
   if (/YouTube video/.test(w)) return "Reading viewer comments on one of your YouTube videos…";
   if (/own page/.test(w)) return `Reading comments on your recent ${ch} posts…`;
@@ -719,7 +726,8 @@ function listPage(drafts, tz, keys = new Set(), rr = { today: false, left: RERUN
   const ageOf = (it) => { if (!it.day) return 0; const d = Math.round((Date.parse(dayNow) - Date.parse(it.day)) / 864e5); const f = it.o && Date.parse(it.o.found); return /T/.test(s(it.o && it.o.found)) && f && Date.now() - f > 48 * 36e5 ? 9 : d; };
   const every = parseDrafts(drafts).map((it) => ({ ...it, age: ageOf(it) }));
   // Notes from today's run (what was read, why nothing was found, what's switched off): a small box, not cards.
-  const notes = every.filter((it) => /^info/i.test(it.status) && it.age <= 0);
+  // Only the latest finished run's notes (none while a run is going; a cleared run's notes are gone).
+  const notes = rr.running ? [] : every.filter((it) => /^info/i.test(it.status) && it.age <= 0 && (!it.o || !it.o.run || !rr.runId || it.o.run === rr.runId));
   const all = every.filter((it) => !/^info/i.test(it.status) && it.age <= 2);
   const items = all.filter((it) => it.age <= 0).sort((a, b) => a.n - b.n).concat(all.filter((it) => it.age > 0).sort((a, b) => a.age - b.age || a.n - b.n));
   const lvl = (r) => /high/i.test(r) ? "high" : /medium/i.test(r) ? "medium" : "low";

@@ -94,6 +94,9 @@ export async function sweepResult(env, m, jobRow, r) {
   const job = JSON.parse(jobRow.job || "{}");
   const meta = job.meta || {};
   const ch = meta.ch || "";
+  // A run they cleared (Clear and re-run) adds nothing more, even from pages still coming back.
+  const runRow = await env.DB.prepare("SELECT status FROM sweep_runs WHERE id=?").bind(runId).first().catch(() => null);
+  if (runRow && runRow.status === "cleared") return;
   const st = await getSt(env, m.id);
   const add = { read: 0, failed: 0, found: 0, kept: 0, dropped: {} };
   const items = [];
@@ -418,7 +421,7 @@ async function maybeFinish(env, m, runId, st) {
     let t = `${LABEL[ch] || ch}: read ${c.read} page${c.read === 1 ? "" : "s"}, ${c.found} fresh, ${c.kept} kept` + (why ? ` (dropped: ${why})` : "") + (c.failed ? `. ${c.failed} couldn't be read` : "") + ".";
     if (!c.kept) t += " " + (c.read === 0 ? `Nothing was read on ${LABEL[ch] || ch}: check the channel is switched on and you're signed in there in Chrome (Channels page, Recheck).` : HOW_MORE[ch] || "");
     const off = c.read === 0 && Object.keys(c.dropped || {}).some((k) => /switched off/i.test(k));
-    lines.push({ status: "info", platform: ch, kind: "summary", stats: { read: c.read, found: c.found, kept: c.kept, failed: c.failed }, dropped: c.dropped || {}, state: off ? "off" : c.read === 0 ? "unread" : c.kept ? "ok" : "empty", advice: c.kept ? "" : c.read === 0 ? (off ? "" : "Check you're signed in to " + (LABEL[ch] || ch) + " in Chrome, then Recheck on the Channels page.") : (HOW_MORE[ch] || ""), original: t, draft: "" });
+    lines.push({ status: "info", run: runId, platform: ch, kind: "summary", stats: { read: c.read, found: c.found, kept: c.kept, failed: c.failed }, dropped: c.dropped || {}, state: off ? "off" : c.read === 0 ? "unread" : c.kept ? "ok" : "empty", advice: c.kept ? "" : c.read === 0 ? (off ? "" : "Check you're signed in to " + (LABEL[ch] || ch) + " in Chrome, then Recheck on the Channels page.") : (HOW_MORE[ch] || ""), original: t, draft: "" });
   }
   if (lines.length) await saveItems(env, m.id, st, lines);
   const kept = Object.values(stats.ch || {}).reduce((a, c) => a + (c.kept || 0), 0);
