@@ -508,7 +508,7 @@ async function rerunAction(env, m, b) {
   const db = env.DB;
   const t = new Date().toISOString();
   const row = await db.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='Drafts'").bind(m.id).first();
-  const mark = `\n## Cleared by you ${t} (Clear and re-run): everything above is cleared. Don't carry it into the new list; approved items above still get posted.\n`;
+  const mark = `\n## Cleared by you ${t} (Clear and re-run): cards above still waiting stay on the list; everything else above is cleared. Approved items above still get posted.\n`;
   if (row) await db.prepare("UPDATE member_notes SET content=?, updated=? WHERE member_id=? AND file='Drafts'").bind(s(row.content) + mark, t, m.id).run();
   await db.prepare("DELETE FROM sweep_plans WHERE member_id=?").bind(m.id).run().catch(() => {});
   // Stop any run still going: its waiting pages are dropped and late results are ignored (no old notes or cards).
@@ -624,7 +624,9 @@ export function parseAll(text) {
       try { const o = JSON.parse(line.slice(5)); if (o && o.n != null) items.push({ json: true, raw: line, o, day: s(o.found).slice(0, 10) || secDay }); } catch (e) { /* skip a broken line */ }
       continue;
     }
-    if (line.startsWith("## Cleared by you")) { items.length = 0; cur = null; continue; }
+    // Clear and re-run: cards still waiting for them stay (8 Dec, Christopher: unapproved cards should still show);
+    // approved, posted, skipped and run-note items above the mark are cleared.
+    if (line.startsWith("## Cleared by you")) { const keep = items.filter((it) => it.json && /^(waiting|new|)$/.test(s(it.o.status)) && it.o.kind !== "summary"); items.length = 0; items.push(...keep); cur = null; continue; }
     const m = line.match(/^(\d+)\.\s+(.*)$/);
     if (m) { cur = { n: +m[1], raw: line, body: m[2], day: secDay }; items.push(cur); continue; }
     if (/^#/.test(line)) { cur = null; const d = line.match(/(\d{4}-\d{2}-\d{2})/); if (d) secDay = d[1]; continue; }
