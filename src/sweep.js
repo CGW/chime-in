@@ -321,7 +321,7 @@ function pickSystem(sot, st) {
   return `${system(sot)}
 
 You are also choosing what is worth answering. You get one page of a social site (as text) or one thread.
-Keep only real questions, struggles or discussions that fit their themes below. The thing they'd answer (a post or a comment) must be 14 days old or newer, and the post itself must also be 14 days old or newer (a new comment on an older post doesn't count). Ages on the page are often short ("5h", "3d", "2w", "3w", "2mo", "1y"): up to "2w" is fine for both; "3w", months or years are too old; when you can't tell an item's age, leave it out. Keep only items that nobody has already answered well, and that they have NOT already answered themselves. Skip ads, promos, memes, news, giveaways, job posts and anything the community rules forbid. At most 3 items.
+Keep only real questions, struggles or discussions that fit their themes below. The thing they'd answer (a post or a comment) must be 14 days old or newer, and the post itself must also be 14 days old or newer (a new comment on an older post doesn't count). Ages on the page are often short ("5h", "3d", "2w", "3w", "2mo", "1y"): up to "2w" is fine for both; "3w", months or years are too old; when you can't tell an item's age, leave it out. Keep only items that nobody has already answered well, and that they have NOT already answered themselves. Skip ads, promos, memes, news, giveaways, job posts and anything the community rules forbid. Keep only clear opportunities (a real need they can meet, a person waiting, or a thread with engagement); small talk and thank-yous don't count. At most 2 items, and none is a fine answer.
 ${themes}
 ${avoid}
 ${theirRules ? "Their own rules for what to keep or skip (follow them strictly; drop anything they rule out):\n" + theirRules : ""}
@@ -462,6 +462,7 @@ async function maybeFinish(env, m, runId, st) {
     lines.push({ status: "info", run: runId, platform: ch, kind: "summary", stats: { read: c.read, found: c.found, kept: c.kept, failed: c.failed }, dropped: c.dropped || {}, state: off ? "off" : c.read === 0 ? "unread" : c.kept ? "ok" : "empty", advice: c.kept ? "" : c.read === 0 ? (off ? "" : "Check you're signed in to " + (LABEL[ch] || ch) + " in Chrome, then Recheck on the Channels page.") : (HOW_MORE[ch] || ""), original: t, draft: "" });
   }
   if (lines.length) await saveItems(env, m.id, st, lines);
+  try { await curate(env, m, st); } catch (e) { console.warn("curate", e && e.message); }
   const kept = Object.values(stats.ch || {}).reduce((a, c) => a + (c.kept || 0), 0);
   // A daily run with nothing new stays quiet; a run they started always gets its email.
   if (kept || run.kind !== "daily") await readyEmail(env, m, kept).catch(() => {});
@@ -491,6 +492,32 @@ const HOW_MORE = {
 };
 
 // ---------- helpers ----------
+// Fewer, better cards (8 Dec, Christopher: "more thoughtfully curated, fewer cards, big opportunities!").
+// When a run finishes, Haiku ranks today's waiting cards (not messages, likes or promos) and keeps the best KEEP_BEST;
+// the rest are set aside (status "set_aside", hidden from the list).
+export const KEEP_BEST = 20;
+async function curate(env, m, st) {
+  const db = env.DB;
+  const row = await db.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='Drafts'").bind(m.id).first();
+  const text = s(row && row.content);
+  const day = now().slice(0, 10);
+  const cand = [];
+  for (const line of text.split("\n")) {
+    if (!line.startsWith("ITEM ")) continue;
+    let o; try { o = JSON.parse(line.slice(5)); } catch { continue; }
+    if (s(o.found).slice(0, 10) !== day || s(o.status || "waiting") !== "waiting" || isDm(o) || /^(likes|promo post|summary|notice)$/i.test(s(o.kind))) continue;
+    cand.push({ line, o });
+  }
+  if (cand.length <= KEEP_BEST) return;
+  const sot = await note(env, m.id, "SOT");
+  const list = cand.map((c, i) => `${i + 1}. [${s(c.o.platform)} · ${s(c.o.community).slice(0, 50)}${c.o.bucket === "home" ? " · their own space" : ""}] ${s(c.o.post_title || c.o.kind).slice(0, 90)} | ${s(c.o.original).replace(/\s+/g, " ").slice(0, 220)}`).join("\n");
+  const out = await call(env, "haiku", system(sot) + `\n\nYou curate this person's daily list of conversations to join. Pick the ${KEEP_BEST} BIGGEST opportunities: a real question or struggle they can genuinely help with, from their ideal clients, with visible engagement or a person clearly waiting, where a reply builds trust or leads to their offer. In their own spaces, favour members who are waiting on them. Drop small talk, thank-yous, congratulations, low-stakes chatter and anything a one-line reply would cover. Answer with the numbers only, best first, comma-separated.`, list);
+  const keep = new Set((s(out.text).match(/\d+/g) || []).map(Number).filter((n) => n >= 1 && n <= cand.length).slice(0, KEEP_BEST));
+  if (keep.size < Math.min(5, KEEP_BEST)) return; // a bad answer: leave the list alone
+  let next = text;
+  cand.forEach((c, i) => { if (!keep.has(i + 1)) next = next.replace(c.line, "ITEM " + JSON.stringify({ ...c.o, status: "set_aside" })); });
+  if (next !== text) await db.prepare("UPDATE member_notes SET content=?, updated=? WHERE member_id=? AND file='Drafts'").bind(next, now(), m.id).run();
+}
 async function note(env, memberId, file) {
   const r = await env.DB.prepare("SELECT content FROM member_notes WHERE member_id=? AND file=?").bind(memberId, file).first();
   return s(r && r.content);

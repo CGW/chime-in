@@ -766,7 +766,7 @@ function listPage(drafts, tz, keys = new Set(), rr = { today: false, left: RERUN
   // Notes from today's run (what was read, why nothing was found, what's switched off): a small box, not cards.
   // Only the latest finished run's notes (none while a run is going; a cleared run's notes are gone).
   const notes = rr.running ? [] : every.filter((it) => /^info/i.test(it.status) && it.age <= 0 && (!it.o || !it.o.run || !rr.runId || it.o.run === rr.runId));
-  const all = every.filter((it) => !/^info/i.test(it.status) && it.age <= 2);
+  const all = every.filter((it) => !/^(info|set_aside)/i.test(it.status) && it.age <= 2); // set_aside: curated out at the end of a run (src/sweep.js curate)
   const items = all.filter((it) => it.age <= 0).sort((a, b) => a.n - b.n).concat(all.filter((it) => it.age > 0).sort((a, b) => a.age - b.age || a.n - b.n));
   const lvl = (r) => /high/i.test(r) ? "high" : /medium/i.test(r) ? "medium" : "low";
   const bucket = items.map((it) => (it.age > 0 ? "past" : bucketOf(it, keys)));
