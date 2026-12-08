@@ -20,7 +20,7 @@ const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const PLAN_NOTE = { "Pro": "up to 40 items a day", "Max 5x": "up to 80 a day", "Max 20x": "up to 120 a day", "Team": "as Pro", "Enterprise": "as Pro", "Free": "run by hand only" };
 
 // Done steps are links, so you can go back to any of them (1 and 2 reopen the extension's channel setup).
-const STEP_PATHS = ["/setup", "/setup/channels", "/setup/run", "/setup/focus", "/setup/launch"];
+const STEP_PATHS = ["/setup", "/setup/channels?setup=1", "/setup/run", "/setup/focus", "/setup/launch"];
 const steps = (on) => `<div class="steps">${["Extension", "Channels", "Settings", "Targeting", "Wait or go now"].map((t, i) => i + 1 < on ? `<a class="stepl" href="${STEP_PATHS[i]}"><span class="done">✓ ${i + 1}. ${t}</span></a>` : i + 1 === on ? `<span class="on">${i + 1}. ${t}</span>` : `<span>${i + 1}. ${t}</span>`).join("")}</div>`;
 
 const EXTRA_CSS = `<style>
@@ -73,6 +73,11 @@ export async function handleSetupFlow(request, env, url, path, m) {
 // 2. Channels (0.7.0): drawn here, not by the extension, so it changes with a deploy. The extension only
 // draws the switch that asks Chrome for site access.
 async function channelsPage(env, url, m) {
+  // After setup, "Channels" (toolbar popup, extension links) is the Channels page of the app.
+  if (url.searchParams.get("setup") !== "1") {
+    const { settings: st } = await getSettings(env, m.id).catch(() => ({ settings: {} }));
+    if (st.setup === "complete") return Response.redirect(url.origin + "/account#channels", 302);
+  }
   const nonce = rand(16);
   const body = `${header(m.email)}
 ${steps(2)}
