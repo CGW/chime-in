@@ -22,6 +22,7 @@ globalThis.fetch = async (url, init) => {
   const sys = JSON.stringify(b.system);
   let text = "Ana, try the Projects tab first. What are you building?";
   if (/strict moderator/.test(sys)) text = "3|reads like a person";
+  else if (/You are also the judge/.test(sys)) { const n = (JSON.stringify(b.messages).match(/\\n\d+\. /g) || []).length; text = JSON.stringify({ replies: Array.from({ length: Math.min(3, n) }, (_, i) => ({ option: i + 1, why: "asked them directly", draft: "Ana, try the Projects tab first. What are you building?" })) }); }
   else if (/Answer with JSON only/.test(sys)) text = JSON.stringify({ posts_read: 7, dropped: { "promo": 4, "off-theme": 2 }, items: [{ post_title: "How do I use Claude for invoices?", post_author: "Mia Rossi", person: "Mia Rossi", kind: "comment", link: "L0", original: "How do I use Claude for invoices?", context: "2 comments", draft: "Mia, start with one invoice and ask it to pull the totals.", tag: "[adds: a method]", ai_risk: "low" }] });
   return new Response(JSON.stringify({ content: [{ type: "text", text }], usage: { input_tokens: 100, output_tokens: 20 } }), { status: 200, headers: { "content-type": "application/json" } });
 };
@@ -259,7 +260,7 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
     let text = "Try the Projects tab first.";
     if (/strict moderator/.test(sys)) text = "3|reads like a person";
     else if (/You curate/.test(sys)) text = Array.from({ length: 20 }, (_, i) => i + 11).join(","); // keeps the newest 20 of the 30
-    else drafts++;
+    else { drafts++; if (/You are also the judge/.test(sys)) text = JSON.stringify({ replies: [{ option: 1, why: "asked them", draft: "Try the Projects tab first." }] }); }
     return new Response(JSON.stringify({ content: [{ type: "text", text }], usage: { input_tokens: 100, output_tokens: 20 } }), { status: 200 });
   };
   const env3 = { ...env, RESEND_API_KEY: "re_test" };

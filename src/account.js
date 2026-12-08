@@ -475,7 +475,7 @@ async function itemAction(env, m, b) {
       // doesn't need to be open. Cards made before then don't know where they go, and without the cloud nothing
       // changes: the extension types the reply into Skool's comment box.
       const { skoolCloudOn, replyJob } = await import("./cloud.js");
-      const cj = (await skoolCloudOn(env, m.id).catch(() => false)) ? replyJob(o, reply, url) : null;
+      const cj = replyJob(o, reply, url); // under the right comment, from the cloud or from their browser (skoolCloudOn decides in queueJobs)
       const [id] = await queueJobs(env, m.id, [cj || { kind: "skool_comment", url, text: reply, approved_item: String(o.n) }], "post:" + it.key);
       if (id) { o.post_job = id; posting = true; }
     }

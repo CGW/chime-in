@@ -218,7 +218,54 @@ export function waitingOn(flat, P, me, nowMs = Date.now()) {
   return { keep, dropped };
 }
 
-// One Skool thread: who's waiting for an answer, then Haiku drafts.
+// Every comment in their own community that nobody on their side has answered yet (last 14 days). Which of these
+// are really waiting on THEM is decided by Sonnet reading the whole thread (judgeThread), like the old daily task.
+export function openComments(flat, me, nowMs = Date.now()) {
+  const keep = [], dropped = {};
+  const drop = (k) => { dropped[k] = (dropped[k] || 0) + 1; };
+  const us = flat.filter((c) => c.uid === me || c.admin);
+  for (const c of flat) {
+    if (c.uid === me || nowMs - Date.parse(c.at) > 14 * DAY) continue;
+    if (c.admin) { drop("your team's own comment"); continue; }
+    const first = c.who.split(" ")[0];
+    const later = us.filter((x) => Date.parse(x.at) > Date.parse(c.at));
+    const answered = later.some((x) => x.parent === c.id || (c.depth && x.top === c.top) || mentionIds(x.text).includes(c.uid) || (first && plainMentions(x.text).toLowerCase().startsWith(("@" + first).toLowerCase())) || (first && plainMentions(x.text).toLowerCase().startsWith(first.toLowerCase())));
+    if (answered) { drop("already answered"); continue; }
+    keep.push(c);
+  }
+  return { keep, dropped };
+}
+
+// Judgment (8 Dec, Christopher: "bring Sonnet judgement back"): Sonnet reads the whole thread, decides which of the
+// options really deserve an answer from them (if any), where it goes, and writes it. Then the usual detector check.
+async function judgeThread(env, m, cands, threadText, meta, add) {
+  const sot = await note(env, m.id, "SOT");
+  const opts = cands.map((c, i) => `${i + 1}. ${c.kind === "reply" ? `Reply to ${c.person}'s comment [${s(c.cid).slice(0, 8)}]` : c.kind === "top comment" ? `A comment on the post itself (to ${c.person})` : `A comment on this post (to ${c.person})`}`).join("\n");
+  const sys = system(sot) + `
+
+You are also the judge. Decide like the member would, reading the whole thread before anything else:
+- Answer only what is really waiting on THEM. Skip people talking to someone else (a thank-you or welcome meant for another person, two members chatting, someone answering someone else's question).
+- Skip anything their team (marked THEIR TEAM) or they themselves (THEM) already handled, unless the person asked them something new since.
+- ${meta.home ? "This is their own community: they run it with their team. Never ask how it works or where things go in it, and never write as if you were new here or the person being welcomed." : "This is someone else's community: only comment if they can add something real and specific; skip ads, classifieds, announcements and promo posts."}
+- A reply goes to the person who wrote that comment, written TO them, never about them in the third person.
+- Fewer is better: usually 0 or 1 per thread, at most 3. Saying nothing is a good answer.
+
+Answer with JSON only: {"replies":[{"option":<number>,"why":"<one short line: why this needs them>","draft":"<the reply>"}],"skipped":"<one short line on what you skipped and why>"}`;
+  const msg = `Community: ${meta.name}${meta.home ? " (THEIR OWN)" : ""}\nRules: ${cands[0].rule}\nToday: ${now().slice(0, 16)} UTC\n\n${threadText.slice(0, 16000)}\n\nOPTIONS:\n${opts}`;
+  let parsed = {};
+  try { parsed = parseJson((await call(env, "sonnet", sys, msg)).text); } catch (e) { add.dropped["error: " + s(e && e.message).slice(0, 60)] = 1; return []; }
+  const items = [];
+  for (const x of (parsed.replies || []).slice(0, 3)) {
+    const c = cands[(+x.option || 0) - 1];
+    if (!c || !s(x.draft).trim() || items.some((i) => i === c)) continue;
+    items.push({ ...c, draft: s(x.draft).replace(/^["“]|["”]$/g, "").trim(), why: s(x.why).slice(0, 200), tag: c.kind === "reply" ? "[adds: an answer to someone waiting on you]" : "[adds: a comment on a post]", ai_risk: "low", context: `${meta.home ? "In your own community." : "Outside group."} ${P(meta).comments} comments on the post.${x.why ? " Why this one: " + s(x.why).slice(0, 200) : ""}` });
+  }
+  const skipped = cands.length - items.length;
+  if (skipped > 0) add.dropped["not for you (judged on the whole thread)"] = (add.dropped["not for you (judged on the whole thread)"] || 0) + skipped;
+  return await checkDrafts(env, items);
+}
+
+// One Skool thread: who's waiting for an answer, then Sonnet judges and drafts.
 async function skoolThread(env, m, st, meta, r, add) {
   let j; try { j = JSON.parse(s(r.body)); } catch { add.failed = 1; return []; }
   const P = meta.post || {};
@@ -232,13 +279,13 @@ async function skoolThread(env, m, st, meta, r, add) {
   const mine = flat.filter((c) => c.uid === me);
   // Where an approved reply goes on Skool (src/cloud.js replyJob): the group, the post, and what it sits under.
   const base = { platform: "skool", community: meta.name, post_title: P.title, post_author: P.author, link, post_date: s(P.created).slice(0, 10), bucket: meta.home ? "home" : "outreach", rule: meta.home ? "home" : (typeof meta.rules === "string" ? meta.rules : JSON.stringify(meta.rules || {})).slice(0, 300), gid: s(meta.gid), root_id: s(P.id) };
-  const threadText = `POST by ${P.author}${P.author_id === me ? " (THEM)" : " (someone else, NOT them)"}: ${P.title}\n${plainMentions(P.content)}\n\nCOMMENTS:\n` + flat.slice(0, 40).map((c) => `${"  ".repeat(c.depth)}- ${c.who}${c.uid === me ? " (THEM)" : ""}: ${plainMentions(c.text).slice(0, 500)}`).join("\n");
+  const threadText = `POST by ${P.author}${P.author_id === me ? " (THEM)" : P.author_admin ? " (THEIR TEAM, not them)" : " (someone else, NOT them)"}: ${P.title}\n${plainMentions(P.content)}\n\nCOMMENTS:\n` + flat.slice(0, 50).map((c) => `${"  ".repeat(c.depth)}- [${s(c.id).slice(0, 8)}] ${c.who}${c.uid === me ? " (THEM)" : c.admin ? " (THEIR TEAM)" : ""}${c.depth ? " (reply under the comment above)" : ""} · ${s(c.at).slice(0, 16)}: ${plainMentions(c.text).slice(0, 500)}`).join("\n");
   const cands = [];
   if (meta.home) {
     // Comments waiting on them (waitingOn): only what is said TO them, not every comment in their community.
-    const w = waitingOn(flat, P, me);
+    const w = openComments(flat, me);
     for (const [k, v] of Object.entries(w.dropped)) add.dropped[k] = (add.dropped[k] || 0) + v;
-    for (const c of w.keep) cands.push({ ...base, kind: "reply", person: c.who, event_at: s(c.at), original: plainMentions(c.text), parent_id: s(c.top || c.id), person_id: s(c.uid) });
+    for (const c of w.keep) cands.push({ ...base, kind: "reply", cid: s(c.id), person: c.who, event_at: s(c.at), original: plainMentions(c.text), parent_id: s(c.top || c.id), person_id: s(c.uid) });
     if (P.author_id !== me && !P.author_admin && !flat.some((c) => c.uid === me || c.admin) && Date.now() - Date.parse(P.created) < 14 * DAY) cands.unshift({ ...base, kind: "top comment", person: P.author, event_at: s(P.created), original: plainMentions(P.content) || P.title, parent_id: s(P.id), person_id: s(P.author_id) });
     // Likes for their own communities: the post (if they haven't liked it) and others' comments from the last 7 days.
     add.likes = [];
@@ -250,9 +297,9 @@ async function skoolThread(env, m, st, meta, r, add) {
   }
   if (!cands.length) return [];
   add.worth = Math.min(3, cands.length);
-  const todo = (await roomFor(env, m.id, st, cands, add)).slice(0, 3);
+  const todo = (await roomFor(env, m.id, st, cands, add)).slice(0, 12);
   if (!todo.length) return [];
-  return await draftAll(env, m, st, todo, threadText, meta, add);
+  return await judgeThread(env, m, todo, threadText, meta, add);
 }
 
 // Instagram profile: open its latest posts (the grid has no captions).
