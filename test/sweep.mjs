@@ -420,3 +420,27 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   await clear();
   globalThis.fetch = saved;
 }
+
+// 8 Dec (Christopher): comments plainly meant for someone else are not cards.
+{
+  const { waitingOn, plainMentions } = await import(SRC + "/sweep.js");
+  const ME = "a".repeat(32), TOSCA = "b".repeat(32), VAN = "c".repeat(32), KATE = "d".repeat(32);
+  const t = (h) => new Date(Date.now() - h * 36e5).toISOString();
+  const c = (id, uid, who, text, depth = 0, top = "") => ({ id, uid, who, text, at: t(3), depth, top: depth ? top : id, parent: depth ? top : "" });
+  // Tosca's post "Welcome, Summit Friends!": Kate's "Welcome!!" is for Tosca, not Christopher.
+  let r = waitingOn([c("k1", KATE, "Kate DuBois", "Welcome!!")], { author_id: TOSCA }, ME);
+  ok("comment on someone else's post (Kate's 'Welcome!!' on Tosca's post) is not a card", r.keep.length === 0 && r.dropped["talking to someone else"] === 1);
+  // Tosca's post: Tosca thanks Vanessa with an @mention.
+  r = waitingOn([c("v1", VAN, "Vanessa Choi", "Great session"), c("t1", TOSCA, "Tosca Fasso", `[@Vanessa Choi](obj://user/${VAN}) Thank you for hosting and doing such a fantastic job!`, 1, "v1")], { author_id: TOSCA }, ME);
+  ok("an @mention of someone else (Tosca thanking Vanessa) is not a card", r.keep.length === 0);
+  // His own post: a top-level comment is his to answer; a reply between two others under someone else's comment isn't.
+  r = waitingOn([c("q1", KATE, "Kate DuBois", "How do I start?"), c("q2", VAN, "Vanessa Choi", "Same question here", 1, "q1")], { author_id: ME }, ME);
+  ok("on their own post: top-level comment kept, others' side-exchange dropped", r.keep.map((x) => x.id).join() === "q1");
+  // Someone's post, but the comment @mentions him: his.
+  r = waitingOn([c("m1", KATE, "Kate DuBois", `[@Christopher Ward](obj://user/${ME}) what do you think?`)], { author_id: TOSCA }, ME);
+  ok("an @mention of them on someone else's post is a card", r.keep.length === 1);
+  // A reply under his own comment on someone else's post: his.
+  r = waitingOn([c("h1", ME, "Christopher Ward", "Try the builder"), c("h2", KATE, "Kate DuBois", "Thanks, will do!", 1, "h1")], { author_id: TOSCA }, ME);
+  ok("a reply under their own comment is a card", r.keep.map((x) => x.id).join() === "h2");
+  ok("cards show @Name, not Skool's mention code", plainMentions(`[@Vanessa Choi](obj://user/${VAN}) Thank you`) === "@Vanessa Choi Thank you");
+}

@@ -172,6 +172,41 @@ async function skoolFeed(env, m, runId, meta, r, add) {
   await env.DB.prepare("UPDATE sweep_runs SET total=total+? WHERE id=?").bind(jobs.length, runId).run();
 }
 
+// Skool writes an @mention as "[@First Last](obj://user/<id>)". Cards and drafts show "@First Last".
+const MENTION = /\[@([^\]]{1,80})\]\(obj:\/\/user\/([0-9a-f]{32})\)/g;
+export const plainMentions = (t) => s(t).replace(MENTION, "@$1");
+const mentionIds = (t) => [...s(t).matchAll(MENTION)].map((x) => x[2]);
+
+// In their own community, which comments are waiting on THEM (8 Dec, Christopher: "ones where someone is
+// obviously just talking to someone else don't include the user"). A comment is theirs to answer when:
+//   - it @mentions them, or
+//   - it sits on their own post (a top-level comment answers the post's author), or
+//   - it is a reply under their own comment.
+// Not theirs: a comment that @mentions only other people, a comment on someone else's post (it's for that
+// author: a welcome on Tosca's post is for Tosca), a reply inside someone else's exchange. Their own comments,
+// comments over 14 days old and comments they already answered are skipped as before.
+export function waitingOn(flat, P, me, nowMs = Date.now()) {
+  const keep = [];
+  const dropped = {};
+  const drop = (k) => { dropped[k] = (dropped[k] || 0) + 1; };
+  const mine = flat.filter((c) => c.uid === me);
+  const byId = new Map(flat.map((c) => [c.id, c]));
+  for (const c of flat) {
+    if (c.uid === me || nowMs - Date.parse(c.at) > 14 * DAY) continue;
+    const first = c.who.split(" ")[0];
+    const answered = mine.some((x) => Date.parse(x.at) > Date.parse(c.at) && (x.parent === c.id || (first && x.text.includes("@" + first)) || (first && plainMentions(x.text).toLowerCase().startsWith(first.toLowerCase()))));
+    if (answered) { drop("already answered"); continue; }
+    const ids = mentionIds(c.text);
+    if (ids.includes(me)) { keep.push(c); continue; }
+    if (ids.length) { drop("talking to someone else"); continue; }
+    const top = c.depth ? byId.get(c.top) : null;
+    const toThem = c.depth ? !!(top && top.uid === me) : P.author_id === me;
+    if (!toThem) { drop("talking to someone else"); continue; }
+    keep.push(c);
+  }
+  return { keep, dropped };
+}
+
 // One Skool thread: who's waiting for an answer, then Haiku drafts.
 async function skoolThread(env, m, st, meta, r, add) {
   let j; try { j = JSON.parse(s(r.body)); } catch { add.failed = 1; return []; }
@@ -186,18 +221,14 @@ async function skoolThread(env, m, st, meta, r, add) {
   const mine = flat.filter((c) => c.uid === me);
   // Where an approved reply goes on Skool (src/cloud.js replyJob): the group, the post, and what it sits under.
   const base = { platform: "skool", community: meta.name, post_title: P.title, post_author: P.author, link, post_date: s(P.created).slice(0, 10), bucket: meta.home ? "home" : "outreach", rule: meta.home ? "home" : (typeof meta.rules === "string" ? meta.rules : JSON.stringify(meta.rules || {})).slice(0, 300), gid: s(meta.gid), root_id: s(P.id) };
-  const threadText = `POST by ${P.author}: ${P.title}\n${P.content}\n\nCOMMENTS:\n` + flat.slice(0, 40).map((c) => `${"  ".repeat(c.depth)}- ${c.who}${c.uid === me ? " (THEM)" : ""}: ${c.text.slice(0, 500)}`).join("\n");
+  const threadText = `POST by ${P.author}${P.author_id === me ? " (THEM)" : " (someone else, NOT them)"}: ${P.title}\n${plainMentions(P.content)}\n\nCOMMENTS:\n` + flat.slice(0, 40).map((c) => `${"  ".repeat(c.depth)}- ${c.who}${c.uid === me ? " (THEM)" : ""}: ${plainMentions(c.text).slice(0, 500)}`).join("\n");
   const cands = [];
   if (meta.home) {
-    // Comments waiting on them: not theirs, last 14 days, no later reply of theirs under it or @mention of the person.
-    for (const c of flat) {
-      if (c.uid === me || Date.now() - Date.parse(c.at) > 14 * DAY) continue;
-      const first = c.who.split(" ")[0];
-      const answered = mine.some((x) => Date.parse(x.at) > Date.parse(c.at) && (x.parent === c.id || (first && x.text.includes("@" + first)) || x.text.toLowerCase().startsWith(first.toLowerCase())));
-      if (answered) { add.dropped["already answered"] = (add.dropped["already answered"] || 0) + 1; continue; }
-      cands.push({ ...base, kind: "reply", person: c.who, original: c.text, parent_id: s(c.top || c.id), person_id: s(c.uid) });
-    }
-    if (P.author_id !== me && !mine.length && Date.now() - Date.parse(P.created) < 14 * DAY) cands.unshift({ ...base, kind: "top comment", person: P.author, original: P.content || P.title, parent_id: s(P.id), person_id: s(P.author_id) });
+    // Comments waiting on them (waitingOn): only what is said TO them, not every comment in their community.
+    const w = waitingOn(flat, P, me);
+    for (const [k, v] of Object.entries(w.dropped)) add.dropped[k] = (add.dropped[k] || 0) + v;
+    for (const c of w.keep) cands.push({ ...base, kind: "reply", person: c.who, original: plainMentions(c.text), parent_id: s(c.top || c.id), person_id: s(c.uid) });
+    if (P.author_id !== me && !mine.length && Date.now() - Date.parse(P.created) < 14 * DAY) cands.unshift({ ...base, kind: "top comment", person: P.author, original: plainMentions(P.content) || P.title, parent_id: s(P.id), person_id: s(P.author_id) });
     // Likes for their own communities: the post (if they haven't liked it) and others' comments from the last 7 days.
     add.likes = [];
     if (P.author_id !== me && !P.voted && Date.now() - Date.parse(P.created) < 7 * DAY) add.likes.push({ id: P.id, what: "post", who: P.author, text: s(P.title || P.content).slice(0, 80), link });
@@ -353,7 +384,8 @@ async function draftAll(env, m, st, cands, threadText, meta, add) {
   const sys = system(sot) + `\n\nThe whole thread is below for context. Read it so you don't repeat what someone already said. If the best answer is only a thank-you, write a short specific one.\n\n${threadText.slice(0, 12000)}`;
   const items = [];
   for (const c of cands) {
-    const r = await call(env, "haiku", sys, `Platform: skool · Community: ${c.community} · Reply type: ${c.kind} · Writing to: ${c.person}\nRules: ${c.rule}\n\nWhat they wrote:\n"""${s(c.original).slice(0, 3000)}"""`);
+    const who = meta.post && meta.post.author_id === meta.me ? "You wrote this post." : `The post is by ${P(meta).author || "someone else"}, NOT by you: never write as if you were its author or the person being welcomed or thanked.`;
+    const r = await call(env, "haiku", sys, `Platform: skool · Community: ${c.community} · Reply type: ${c.kind} · Writing to: ${c.person}\n${who} In the thread, lines marked (THEM) are yours.\nRules: ${c.rule}\n\nWhat they wrote:\n"""${s(c.original).slice(0, 3000)}"""`);
     items.push({ ...c, draft: r.text.replace(/^["“]|["”]$/g, "").trim(), tag: c.kind === "top comment" ? "[adds: a comment on a post in your space]" : "[adds: an answer to someone waiting on you]", ai_risk: "low", context: `${meta.home ? "In your own community." : "Outside group."} ${P(meta).comments} comments on the post.` });
   }
   return await checkDrafts(env, items);
