@@ -127,7 +127,7 @@ ${steps(3)}
 ${error ? `<p class="err">${esc(error)}</p>` : ""}
 <div class="box"><h3>How much each day</h3>
 <p class="m">How many conversations Chime In finds for you each day. You can change this any time.</p>
-<div class="days">${[["light", "Light", "up to 15 a day"], ["medium", "Medium", "up to 30 a day"], ["heavy", "Heavy", "up to 50 a day"]].map(([k, l, d]) => `<label class="chip"><input type="radio" name="usage" value="${k}"${(v.usage || st.usage || "medium") === k ? " checked" : ""}> <b>${l}</b>&nbsp;${d}</label>`).join("")}</div></div>
+<div class="days">${[["light", "Light", "up to 25 a day"], ["medium", "Medium", "up to 50 a day"], ["heavy", "Heavy", "up to 75 a day"]].map(([k, l, d]) => `<label class="chip"><input type="radio" name="usage" value="${k}"${(v.usage || st.usage || "medium") === k ? " checked" : ""}> <b>${l}</b>&nbsp;${d}</label>`).join("")}</div></div>
 <div class="box"><h3>When it runs</h3>
 <div class="days">${DAYS.map((d) => `<label class="chip"><input type="checkbox" name="day" value="${d}"${days.map((x) => s(x).slice(0, 3).toLowerCase()).includes(d.toLowerCase()) ? " checked" : ""}> ${d}</label>`).join("")}</div>
 <div class="grid2"><label class="f">Start time<input type="time" name="run_time" value="${esc(time)}" required></label>
