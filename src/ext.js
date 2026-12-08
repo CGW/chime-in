@@ -189,9 +189,9 @@ ${addBtn}
 <aside><h3 style="font-size:20px">What happens next</h3>
 <div class="st"><span class="n">2</span><div><p>Add the extension</p><p>Click <b>Add extension</b>. This tab then connects it to your account by itself.</p></div></div>
 <div class="st"><span class="n">3</span><div><p>Choose your channels</p><p>Skool, Facebook, Instagram, LinkedIn, YouTube, Substack: one click each.</p></div></div>
-<div class="st"><span class="n">4</span><div><p>Your daily run</p><p>Your Claude plan, when Chime In runs, and how much it may post per site.</p></div></div>
-<div class="st"><span class="n">5</span><div><p>Add Chime In to Claude</p><p>One custom connector in Claude's settings. We show you exactly what to paste.</p></div></div>
-<div class="st"><span class="n">6</span><div><p>Start Chime In</p><p>Claude already knows your business, so it's a few quick confirmations and you're live.</p></div></div></aside>
+<div class="st"><span class="n">4</span><div><p>Settings</p><p>How much each day, and when it runs.</p></div></div>
+<div class="st"><span class="n">5</span><div><p>Targeting</p><p>Your own communities and the themes you help with, found for you.</p></div></div>
+<div class="st"><span class="n">6</span><div><p>Wait or go now</p><p>Your first list arrives at your run time, or start it right away.</p></div></div></aside>
 </main>`;
   return htmlResponse(installShell("Install Chime In", body, nonce), nonce);
 }
