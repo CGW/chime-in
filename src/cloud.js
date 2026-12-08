@@ -40,9 +40,13 @@ export const DOWN_MS = 10 * 60 * 1000;     // Skoolgrades not answering, or the 
 const NO_SESSION_MS = 6 * 3600e3;          // no connected Skool session in Skoolgrades: look again in 6 hours
 const STUCK_MS = 5 * 60 * 1000;            // a request that never came back: its jobs are looked at again after this
 const BUSY_MS = 2 * 60 * 1000;             // another tick is working for this member: don't start a second one beside it
-// A reply under someone's comment is posted under that comment with a real mention (true), or as a new comment at
-// the bottom of the post, the way the extension types it (false).
+// A reply to someone's comment is posted under that comment (true), or as a new comment at the bottom of the post,
+// the way the extension types it (false). Either way the text is exactly what was approved.
 export const THREAD_REPLIES = true;
+// Start a reply under someone's comment with a real Skool mention of them, as Skool's own reply box does. Off: it
+// adds words the member didn't see on the card ("You see the exact text first"), so switch it on only together
+// with showing the mention on the card.
+export const MENTION_REPLIES = false;
 let pause = () => sleep(PAUSE_MS[0] + Math.floor(Math.random() * (PAUSE_MS[1] - PAUSE_MS[0])));
 export function setPauseForTests(fn) { pause = fn; }
 
@@ -228,14 +232,14 @@ export async function cloudTick(env, budgetMs = 50_000, memberId = null, opts = 
 // Skool's reply box sends POST /posts?follow=false {post_type:"comment", group_id, root_id, parent_id, metadata}
 // (captured from Skool's own UI by Skoolgrades, S651, and what its server sends for "Reply to new members").
 // root_id is the post; parent_id is the post for a comment on it, or the top-level comment for a reply under one
-// (Skool nests one level). A reply under someone's comment starts with a real mention of them, as Skool's reply box
-// does: "[@First Last](obj://user/<id>) ". A typed "@Name" notifies nobody.
+// (Skool nests one level). Skool's reply box starts such a reply with a real mention of the person,
+// "[@First Last](obj://user/<id>) " (a typed "@Name" notifies nobody); see MENTION_REPLIES for why that is off.
 export function mentionOf(name, userId) {
   const clean = s(name).replace(/[\[\]()]/g, "").trim() || "Member";
   return `[@${clean}](obj://user/${userId})`;
 }
-// The text to post: under someone's comment, their name at the start of the reply ("Ana, …", "@Ana …") becomes the
-// mention; otherwise the mention goes in front. Nothing else about the approved text changes.
+// The text to post: the approved text, exactly. With a mention (o.threaded): their name at the start of the reply
+// ("Ana, …", "@Ana …") becomes the mention, otherwise the mention goes in front; nothing else changes.
 export function replyContent(text, o) {
   const t = s(text).replace(/\r/g, "").replace(/\n{3,}/g, "\n\n").trim();
   if (!(o && o.threaded && HEX.test(s(o.person_id)) && s(o.person).trim())) return t;
@@ -247,11 +251,12 @@ export function replyContent(text, o) {
 }
 // The job for an approved reply on a card that knows where it goes (cards made since 9 Dec carry the ids). Null
 // when the card doesn't have them: then the extension types it into Skool's comment box, as before.
-export function replyJob(o, reply, fallbackUrl) {
+export function replyJob(o, reply, fallbackUrl, opts = {}) {
   const gid = s(o.gid), root = s(o.root_id);
   if (!HEX.test(gid) || !HEX.test(root) || !s(reply).trim()) return null;
-  const under = THREAD_REPLIES && HEX.test(s(o.parent_id)) && s(o.parent_id) !== root; // a reply under someone's comment
-  const content = replyContent(reply, { threaded: under, person: o.person, person_id: o.person_id });
+  const thread = opts.thread != null ? opts.thread : THREAD_REPLIES, mention = opts.mention != null ? opts.mention : MENTION_REPLIES;
+  const under = thread && HEX.test(s(o.parent_id)) && s(o.parent_id) !== root; // a reply under someone's comment
+  const content = replyContent(reply, { threaded: under && mention, person: o.person, person_id: o.person_id });
   return {
     kind: "fetch", method: "POST", url: REPLY_URL, headers: { "content-type": "application/json" },
     body: { post_type: "comment", group_id: gid, root_id: root, parent_id: under ? s(o.parent_id) : root, metadata: { title: "", content: content + "\n", attachments: "", action: 0, video_ids: "" } },

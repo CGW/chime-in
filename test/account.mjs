@@ -352,7 +352,7 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   d = await it({ n: 1, do: "approve", force: true });
   const row = await DB.prepare("SELECT id, status, job FROM ext_jobs WHERE member_id='m8' AND batch LIKE 'post:%#1'").first();
   job = JSON.parse(row.job);
-  ok("an approved reply goes through Skoolgrades as Skool's own comment call", d.posting && job.via === "cloud" && job.kind === "fetch" && job.method === "POST" && job.url === cloud.REPLY_URL && job.body.group_id === H("1") && job.body.root_id === H("2") && job.body.parent_id === H("3") && job.body.metadata.content === "[@Ana Bell](obj://user/" + H("b") + "), try the Projects tab first.\n" && job.approved_item === "1", row.job);
+  ok("an approved reply goes through Skoolgrades as Skool's own comment call", d.posting && job.via === "cloud" && job.kind === "fetch" && job.method === "POST" && job.url === cloud.REPLY_URL && job.body.group_id === H("1") && job.body.root_id === H("2") && job.body.parent_id === H("3") && job.body.metadata.content === "Ana, try the Projects tab first.\n" && job.approved_item === "1", row.job);
   d = await it({ n: 1, do: "status" });
   ok("while it waits it says Skoolgrades, not Chrome", !d.done && /Sending through your Skoolgrades connection/.test(d.message), JSON.stringify(d));
   ok("the extension isn't given the cloud reply", !(await (await import(SRC + "/work.js")).handleWork(envK, new Request(O + "/ext/work"), { id: "m8" }, {})).jobs.some((j) => j.url === cloud.REPLY_URL));
