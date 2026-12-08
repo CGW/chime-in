@@ -185,7 +185,6 @@ async function installPage(request, env, url) {
 <p class="big">A small extension that reads your groups and, soon, finds posts worth replying to and sends the replies you approve. It works in your own browser, with your own logins. Nothing posts without your OK.</p>
 ${addBtn}
 <p class="ok" id="ci-wait" hidden>Extension found. Connecting…</p>
-<label class="share"><input type="checkbox" id="ci-share"${shareOn ? " checked" : ""}> <span>Share the community rules Chime In reads with other Chime In members, so everyone follows them. Never your posts, DMs or anything about you.</span></label>
 <p class="m">Works in Chrome, Edge, Brave and Arc on a computer.</p></section>
 <aside><h3 style="font-size:20px">What happens next</h3>
 <div class="st"><span class="n">2</span><div><p>Add the extension</p><p>Click <b>Add extension</b>. This tab then connects it to your account by itself.</p></div></div>
