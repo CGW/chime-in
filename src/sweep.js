@@ -85,7 +85,7 @@ export async function startSweep(env, m, plan, st, kind = "rerun") {
   const notes = [];
   if (!ext.connected) notes.push({ status: "info", platform: "", kind: "notice", action: "channels", original: "Your Chime In extension isn't connected in Chrome, so nothing could be read. Open the Channels page and connect this browser, then start the run again.", draft: "" });
   else if (off.length) notes.push({ status: "info", platform: "", kind: "notice", action: "channels", off, original: `Not read: ${off.map((c) => LABEL[c] || c).join(", ")}. ${off.length === 1 ? "It's" : "They're"} switched off in your Chime In extension in this browser. Go to Channels and click "Switch on and recheck all", then start the run again.`, draft: "" });
-  if (notes.length) await saveItems(env, m.id, st, notes);
+  if (notes.length) await saveItems(env, m.id, st, notes, id);
   if (!ids.length) await db.prepare("UPDATE sweep_runs SET status='done', finished=? WHERE id=?").bind(now(), id).run();
   return { id, jobs: ids.length, off };
 }
@@ -114,15 +114,21 @@ export async function sweepResult(env, m, jobRow, r) {
     else if (meta.step === "skool_dm_thread") items.push(...await skoolDmThread(env, m, st, meta, r, add));
     else if (meta.step === "dm_inbox") items.push(...await dmInbox(env, m, st, meta, job, r, add));
   } catch (e) { add.failed = 1; add.dropped["error: " + s(e && e.message).slice(0, 80)] = 1; }
-  if (items.length) await saveItems(env, m.id, st, items);
-  add.kept = items.filter((x) => x.status !== "info").length;
-  // Per place: when it was last read, how many reads and how many cards it gave (picked groups that give
-  // nothing in 3 reads make room for the next-best one: src/groupfit.js).
-  const isRead = add.read && meta.id && !meta.home && (meta.step === "skool_feed" || (meta.step === "text" && meta.ch !== "instagram" && !/feed/i.test(s(meta.name))) || meta.step === "ig_profile");
+  // "kept" = cards that really went on the list: the daily limit and duplicates are applied when saving.
+  const sv = items.length ? await saveItems(env, m.id, st, items, runId) : { saved: 0, full: 0, dup: 0 };
+  add.kept = sv.saved;
+  if (sv.full) add.dropped[FULL] = (add.dropped[FULL] || 0) + sv.full;
+  if (sv.dup) add.dropped[DUP] = (add.dropped[DUP] || 0) + sv.dup;
+  // Per place: when it was last read, how many reads and how much worth answering it gave (picked groups that give
+  // nothing in 3 reads make room for the next-best one: src/groupfit.js). A place counts what was worth answering
+  // there (add.worth), even when today's list had no room left for it; a page skipped because the list was
+  // already full (add.skipped) isn't held against the place and stays first in line for the next run.
+  const worth = add.worth != null ? add.worth : add.kept;
+  const isRead = !add.skipped && add.read && meta.id && !meta.home && (meta.step === "skool_feed" || (meta.step === "text" && meta.ch !== "instagram" && !/feed/i.test(s(meta.name))) || meta.step === "ig_profile");
   if (isRead)
-    await env.DB.prepare("INSERT INTO member_sweeps (member_id,platform,group_id,last_swept,reads,found) VALUES (?,?,?,?,1,?) ON CONFLICT(member_id,platform,group_id) DO UPDATE SET last_swept=excluded.last_swept, reads=COALESCE(member_sweeps.reads,0)+1, found=COALESCE(member_sweeps.found,0)+excluded.found").bind(m.id, ch, s(meta.id), now(), add.kept).run().catch(() => {});
-  else if (add.kept && meta.id && !meta.home)
-    await env.DB.prepare("UPDATE member_sweeps SET found=COALESCE(found,0)+? WHERE member_id=? AND platform=? AND group_id=?").bind(add.kept, m.id, ch, s(meta.id)).run().catch(() => {});
+    await env.DB.prepare("INSERT INTO member_sweeps (member_id,platform,group_id,last_swept,reads,found) VALUES (?,?,?,?,1,?) ON CONFLICT(member_id,platform,group_id) DO UPDATE SET last_swept=excluded.last_swept, reads=COALESCE(member_sweeps.reads,0)+1, found=COALESCE(member_sweeps.found,0)+excluded.found").bind(m.id, ch, s(meta.id), now(), worth).run().catch(() => {});
+  else if (worth && meta.id && !meta.home)
+    await env.DB.prepare("UPDATE member_sweeps SET found=COALESCE(found,0)+? WHERE member_id=? AND platform=? AND group_id=?").bind(worth, m.id, ch, s(meta.id)).run().catch(() => {});
   await bump(env, runId, ch, add);
   await maybeFinish(env, m, runId, st);
 }
@@ -158,7 +164,7 @@ async function skoolFeed(env, m, runId, meta, r, add) {
     kind: "fetch",
     url: `https://api2.skool.com/posts/${p.id}/comments?group-id=${gid}&limit=25&pinned=true`,
     meta: {
-      ch: "skool", step: "skool_comments", home: !!meta.home, name: meta.name, id: meta.id, rules: meta.rules, me,
+      ch: "skool", step: "skool_comments", home: !!meta.home, name: meta.name, id: meta.id, rules: meta.rules, me, gid,
       post: { id: p.id, slug: p.name, title: s(p.metadata && p.metadata.title), content: s(p.metadata && p.metadata.content).slice(0, 4000), author: p.user ? [p.user.firstName, p.user.lastName].filter(Boolean).join(" ") : "", author_id: p.userId, created: p.createdAt, comments: (p.metadata && p.metadata.comments) || 0, voted: s(p.metadata && p.metadata.myVote) === "up" },
     },
   }));
@@ -172,12 +178,14 @@ async function skoolThread(env, m, st, meta, r, add) {
   const P = meta.post || {};
   const me = meta.me;
   const flat = [];
-  const walk = (nodes, depth) => { for (const n of nodes || []) { const p = n.post || {}; flat.push({ id: p.id, who: p.user ? [p.user.first_name, p.user.last_name].filter(Boolean).join(" ") : "", uid: p.user_id, text: s(p.metadata && p.metadata.content), at: p.created_at, parent: p.parent_id, depth }); walk(n.children, depth + 1); } };
-  walk(j.post_tree && j.post_tree.children, 0);
+  // top: the top-level comment a reply sits under (Skool nests one level), so an answer to it goes in the same place.
+  const walk = (nodes, depth, top) => { for (const n of nodes || []) { const p = n.post || {}; const t0 = depth ? top : p.id; flat.push({ id: p.id, who: p.user ? [p.user.first_name, p.user.last_name].filter(Boolean).join(" ") : "", uid: p.user_id, text: s(p.metadata && p.metadata.content), at: p.created_at, parent: p.parent_id, depth, top: t0 }); walk(n.children, depth + 1, t0); } };
+  walk(j.post_tree && j.post_tree.children, 0, "");
   add.read = 1;
   const link = `https://www.skool.com/${meta.id}/${P.slug}`;
   const mine = flat.filter((c) => c.uid === me);
-  const base = { platform: "skool", community: meta.name, post_title: P.title, post_author: P.author, link, post_date: s(P.created).slice(0, 10), bucket: meta.home ? "home" : "outreach", rule: meta.home ? "home" : (typeof meta.rules === "string" ? meta.rules : JSON.stringify(meta.rules || {})).slice(0, 300) };
+  // Where an approved reply goes on Skool (src/cloud.js replyJob): the group, the post, and what it sits under.
+  const base = { platform: "skool", community: meta.name, post_title: P.title, post_author: P.author, link, post_date: s(P.created).slice(0, 10), bucket: meta.home ? "home" : "outreach", rule: meta.home ? "home" : (typeof meta.rules === "string" ? meta.rules : JSON.stringify(meta.rules || {})).slice(0, 300), gid: s(meta.gid), root_id: s(P.id) };
   const threadText = `POST by ${P.author}: ${P.title}\n${P.content}\n\nCOMMENTS:\n` + flat.slice(0, 40).map((c) => `${"  ".repeat(c.depth)}- ${c.who}${c.uid === me ? " (THEM)" : ""}: ${c.text.slice(0, 500)}`).join("\n");
   const cands = [];
   if (meta.home) {
@@ -187,19 +195,22 @@ async function skoolThread(env, m, st, meta, r, add) {
       const first = c.who.split(" ")[0];
       const answered = mine.some((x) => Date.parse(x.at) > Date.parse(c.at) && (x.parent === c.id || (first && x.text.includes("@" + first)) || x.text.toLowerCase().startsWith(first.toLowerCase())));
       if (answered) { add.dropped["already answered"] = (add.dropped["already answered"] || 0) + 1; continue; }
-      cands.push({ ...base, kind: "reply", person: c.who, original: c.text });
+      cands.push({ ...base, kind: "reply", person: c.who, original: c.text, parent_id: s(c.top || c.id), person_id: s(c.uid) });
     }
-    if (P.author_id !== me && !mine.length && Date.now() - Date.parse(P.created) < 14 * DAY) cands.unshift({ ...base, kind: "top comment", person: P.author, original: P.content || P.title });
+    if (P.author_id !== me && !mine.length && Date.now() - Date.parse(P.created) < 14 * DAY) cands.unshift({ ...base, kind: "top comment", person: P.author, original: P.content || P.title, parent_id: s(P.id), person_id: s(P.author_id) });
     // Likes for their own communities: the post (if they haven't liked it) and others' comments from the last 7 days.
     add.likes = [];
     if (P.author_id !== me && !P.voted && Date.now() - Date.parse(P.created) < 7 * DAY) add.likes.push({ id: P.id, what: "post", who: P.author, text: s(P.title || P.content).slice(0, 80), link });
     for (const c of flat) if (c.uid !== me && Date.now() - Date.parse(c.at) < 7 * DAY) add.likes.push({ id: c.id, what: "comment", who: c.who, text: c.text.slice(0, 80), link });
   } else {
     if (mine.length) { add.dropped["already answered"] = (add.dropped["already answered"] || 0) + 1; return []; }
-    cands.push({ ...base, kind: "comment", person: P.author, original: (P.title ? P.title + "\n" : "") + P.content });
+    cands.push({ ...base, kind: "comment", person: P.author, original: (P.title ? P.title + "\n" : "") + P.content, parent_id: s(P.id), person_id: s(P.author_id) });
   }
   if (!cands.length) return [];
-  return await draftAll(env, m, st, cands.slice(0, 3), threadText, meta, add);
+  add.worth = Math.min(3, cands.length);
+  const todo = (await roomFor(env, m.id, st, cands, add)).slice(0, 3);
+  if (!todo.length) return [];
+  return await draftAll(env, m, st, todo, threadText, meta, add);
 }
 
 // Instagram profile: open its latest posts (the grid has no captions).
@@ -234,6 +245,8 @@ async function fromText(env, m, st, meta, job, r, add) {
   const text = s(pg.text).slice(0, 24000);
   if (text.length < 200) { add.failed = 1; add.dropped[/log ?in|sign ?in/i.test(text) ? "not signed in" : "page didn't load"] = 1; return []; }
   add.read = 1;
+  // Nothing more fits on today's list for this site: don't pay to pick and draft from this page.
+  if (!fits(await listState(env, m.id, st), { platform: meta.ch })) { add.dropped[FULL] = (add.dropped[FULL] || 0) + 1; add.skipped = true; return []; }
   const host = (() => { try { return new URL(job.url).hostname.replace(/^www\./, ""); } catch { return ""; } })();
   const perma = /\/(posts|permalink|p|reel|feed\/update|watch|shorts|note|c-|p-)\b|\/groups\/[^/]+\/(posts|permalink)\//;
   const links = (pg.links || []).filter((l) => s(l[0]).includes(host.split(".").slice(-2).join(".")) && perma.test(s(l[0]))).slice(0, 120).map((l, i) => `[L${i}] ${l[0].replace(/\?.*$/, "")} ${s(l[1]).replace(/\s+/g, " ").slice(0, 60)}`);
@@ -251,7 +264,8 @@ async function fromText(env, m, st, meta, job, r, add) {
     const li = /^\[?L(\d+)\]?$/.exec(s(x.link).trim()); const link = onePost ? s(job.url) : li && links[+li[1]] ? links[+li[1]].split(" ")[1] : s(x.link);
     items.push({ platform: meta.ch, community: meta.name, post_title: s(x.post_title).slice(0, 140), post_author: s(x.post_author), kind: s(x.kind) || "comment", person: s(x.person), link: /^https:\/\//.test(link) ? link : job.url, post_date: s(x.post_date), original: s(x.original).slice(0, 3000), context: s(x.context).slice(0, 400), draft: s(x.draft), tag: s(x.tag), bucket: meta.home ? "home" : "outreach", rule: meta.home ? "home" : "outside", ai_risk: s(x.ai_risk) || "low" });
   }
-  return await checkDrafts(env, items);
+  add.worth = items.length;
+  return await checkDrafts(env, await roomFor(env, m.id, st, items, add));
 }
 
 // ---------- DMs ----------
@@ -271,11 +285,13 @@ async function skoolDmThread(env, m, st, meta, r, add) {
   const msgs = (j.messages || []).slice().sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).slice(-12);
   const convo = msgs.length ? msgs.map((x) => `${s(x.metadata && x.metadata.src) === s(meta.person_id) ? meta.person : "THEM (the member you write for)"}: ${s(x.metadata && x.metadata.content).slice(0, 600)}`).join("\n") : `${meta.person}: ${meta.last}`;
   add.read = 1;
+  const dmLink = "https://www.skool.com/chat?ch=" + meta.channel_id;
+  if (!(await roomFor(env, m.id, st, [{ platform: "skool", community: "Skool messages", kind: "DM", person: meta.person, link: dmLink }], add)).length) return [];
   const sot = await note(env, m.id, "SOT");
   const out = await call(env, "haiku", system(sot) + "\n\nThis is a private direct message on Skool. Answer the last message as them, warm and short, like a person texting back. Never pitch unless they asked about an offer. If nothing needs saying back, answer with SKIP only.", `Conversation (oldest first):\n${convo.slice(-6000)}`);
   const draft = s(out.text).replace(/^["“]|["”]$/g, "").trim();
   if (!draft || /^SKIP\b/i.test(draft)) { add.dropped["nothing to answer"] = (add.dropped["nothing to answer"] || 0) + 1; return []; }
-  return await checkDrafts(env, [{ platform: "skool", community: "Skool messages", kind: "DM", person: meta.person, link: "https://www.skool.com/chat?ch=" + meta.channel_id, channel_id: meta.channel_id, post_date: s(meta.last_at).slice(0, 10), original: meta.last || (msgs.length ? s(msgs[msgs.length - 1].metadata && msgs[msgs.length - 1].metadata.content) : ""), context: msgs.length > 1 ? `Conversation of ${msgs.length} messages; they wrote last.` : "They wrote last.", draft, tag: "[adds: an answer to someone waiting on you]", bucket: "home", rule: "home", ai_risk: "low" }]);
+  return await checkDrafts(env, [{ platform: "skool", community: "Skool messages", kind: "DM", person: meta.person, link: dmLink, channel_id: meta.channel_id, post_date: s(meta.last_at).slice(0, 10), original: meta.last || (msgs.length ? s(msgs[msgs.length - 1].metadata && msgs[msgs.length - 1].metadata.content) : ""), context: msgs.length > 1 ? `Conversation of ${msgs.length} messages; they wrote last.` : "They wrote last.", draft, tag: "[adds: an answer to someone waiting on you]", bucket: "home", rule: "home", ai_risk: "low" }]);
 }
 // Instagram, LinkedIn, Facebook inboxes: who is waiting on them (from the inbox list). Inbox previews are too
 // short to answer well, so these are "write it yourself" cards that open the conversation.
@@ -304,11 +320,13 @@ async function draftPromo(env, m, st, g) {
   const pick = (h) => { const i = sot.indexOf(h); if (i < 0) return ""; const j = sot.indexOf("\n## ", i + 3); return sot.slice(i, j < 0 ? undefined : j).slice(0, 3000); };
   const offers = pick("## §3") || pick("## 3.") || pick("## §1") || "";
   if (!offers && !sot) return null;
+  const promoLink = g.url || (g.platform === "skool" ? "https://www.skool.com/" + g.id : "");
+  if (!(await roomFor(env, m.id, st, [{ platform: g.platform, kind: "promo post", person: "", link: promoLink }], { dropped: {} })).length) return null;
   const out = await call(env, "haiku", system(sot) + `\n\nWrite ONE promotional post for this community, following its rules exactly (where, format, links allowed). Lead with something useful or a proof point, then say plainly what the offer is and who it's for, then one clear next step with the link from their notes. Only facts from their notes. Short, plain, no hype, no emojis unless the rules or their voice use them. Answer with JSON only: {"title":"<post title, if the community uses titles>","post":"<the post>"}`, `Community: ${g.name} (${g.platform})\nRules: ${g.rules}\nRule wording: ${g.quote}\n\nTheir offers, facts and focus:\n${offers || sot.slice(0, 3000)}`);
   const j = parseJson(out.text);
   const post = s(j.post).trim();
   if (!post) return null;
-  const [chk] = await checkDrafts(env, [{ platform: g.platform, community: g.name, kind: "promo post", post_title: s(j.title).slice(0, 140), person: "", link: g.url || (g.platform === "skool" ? "https://www.skool.com/" + g.id : ""), original: "Your promo for today: this community's rules allow one. " + (g.quote || ""), context: "You post it yourself: the post is copied and the community opens.", draft: (j.title ? s(j.title) + "\n\n" : "") + post, tag: "[promo]", bucket: "promo", rule: g.rules.slice(0, 300), ai_risk: "low" }]);
+  const [chk] = await checkDrafts(env, [{ platform: g.platform, community: g.name, kind: "promo post", post_title: s(j.title).slice(0, 140), person: "", link: promoLink, original: "Your promo for today: this community's rules allow one. " + (g.quote || ""), context: "You post it yourself: the post is copied and the community opens.", draft: (j.title ? s(j.title) + "\n\n" : "") + post, tag: "[promo]", bucket: "promo", rule: g.rules.slice(0, 300), ai_risk: "low" }]);
   return chk;
 }
 
@@ -379,40 +397,84 @@ export async function overAllowance(env, memberId) {
 
 // A message waiting for a reply (any site): never counted toward the daily cards.
 const isDm = (o) => /^dm$/i.test(s(o.kind)) || /messages$/i.test(s(o.community));
-async function saveItems(env, memberId, st, items) {
+const keyOf = (it) => s(it.link) + "|" + s(it.person).toLowerCase();
+const FULL = "today's list was already full";
+const DUP = "already on your list";
+// Today's list as saving sees it: what's already there (same link and person), the next number, and how many
+// cards count toward today's limit. One place for these rules, shared by saveItems and by the check made
+// BEFORE drafting (roomFor), so a draft is never written and then dropped.
+async function listState(env, memberId, st) {
   const text = await note(env, memberId, "Drafts");
   const day = today(st);
-  // next number for today, and skip anything already on today's or the last 48 hours' list (same link and person)
-  let max = 0, sec = "";
-  const seen = new Set();
+  let max = 0, sec = "", total = 0;
+  const seen = new Set(), per = {};
   for (const line of text.split("\n")) {
     if (/^#/.test(line)) { const d = line.match(/(\d{4}-\d{2}-\d{2})/); if (d) sec = d[1]; continue; }
     if (!line.startsWith("ITEM ")) continue;
-    try { const o = JSON.parse(line.slice(5)); const d = s(o.found).slice(0, 10) || sec; if (d === day) max = Math.max(max, +o.n || 0); seen.add(s(o.link) + "|" + s(o.person).toLowerCase()); } catch {}
+    try {
+      const o = JSON.parse(line.slice(5));
+      if ((s(o.found).slice(0, 10) || sec) === day) max = Math.max(max, +o.n || 0);
+      seen.add(keyOf(o));
+      if (o.status !== "info" && !isDm(o) && s(o.found).slice(0, 10) === day) { total++; per[o.platform] = (per[o.platform] || 0) + 1; }
+    } catch {}
   }
-  // The member's daily size (Channels: Light 15, Medium 30, Heavy 50) and per-channel caps.
+  // The member's daily size and per-channel caps.
   const { USAGE, usageOf } = await import("./account.js");
   const lvl = usageOf(st);
   const MAX = { light: 25, medium: 50, heavy: 35 }[lvl] || 35; // 8 Dec (Christopher): 35 cards a day at this level, plus DMs
   const CAPS = (USAGE[lvl] && USAGE[lvl].caps) || {};
-  const owner = await isOwner(env, memberId);
-  let left = Infinity; // no card limit (8 Dec: credits, not cards, set the monthly limit)
-  let total = 0; const per = {};
-  for (const line of text.split("\n")) { if (!line.startsWith("ITEM ")) continue; try { const o = JSON.parse(line.slice(5)); if (o.status !== "info" && !isDm(o) && s(o.found).slice(0, 10) === day) { total++; per[o.platform] = (per[o.platform] || 0) + 1; } } catch {} }
+  return { seen, max, total, per, MAX, CAPS };
+}
+// Would this card still fit on today's list? DMs don't count toward the daily cards.
+const fits = (L, it) => isDm(it) || !(L.total >= L.MAX || (L.CAPS[it.platform] && (L.per[it.platform] || 0) >= L.CAPS[it.platform]));
+
+// Before any AI call: keep only what could still go on today's list, and say why the rest was left out.
+// (8 Dec: one run wrote 123 drafts for a list with room for 30; the other 93 were paid for and thrown away.)
+async function roomFor(env, memberId, st, cands, add) {
+  if (!cands.length) return cands;
+  const L = await listState(env, memberId, st);
+  const out = [];
+  for (const c of cands) {
+    if (L.seen.has(keyOf(c))) { add.dropped[DUP] = (add.dropped[DUP] || 0) + 1; continue; }
+    if (!fits(L, c)) { add.dropped[FULL] = (add.dropped[FULL] || 0) + 1; continue; }
+    if (!isDm(c)) { L.total++; L.per[c.platform] = (L.per[c.platform] || 0) + 1; }
+    L.seen.add(keyOf(c));
+    out.push(c);
+  }
+  return out;
+}
+
+// Saves cards and notes to the Drafts note. Returns how many cards really went on the list (the daily limit and
+// duplicates are applied here), so counts shown to the member match what they see.
+async function saveItems(env, memberId, st, items, runId = "") {
+  const L = await listState(env, memberId, st);
+  let max = L.max;
   const lines = [];
+  const out = { saved: 0, full: 0, dup: 0 };
   for (const it of items) {
-    const k = s(it.link) + "|" + s(it.person).toLowerCase();
-    if (it.status !== "info" && seen.has(k)) continue;
-    if (it.status !== "info" && !isDm(it)) { // DMs don't count toward the daily cards
-      if (total >= MAX || left <= 0 || (CAPS[it.platform] && (per[it.platform] || 0) >= CAPS[it.platform])) continue;
-      total++; left--; per[it.platform] = (per[it.platform] || 0) + 1;
-    }
-    seen.add(k);
-    lines.push("ITEM " + JSON.stringify({ n: ++max, found: now().slice(0, 16), ...it, status: it.status || "waiting" }));
+    const card = it.status !== "info";
+    if (card && L.seen.has(keyOf(it))) { out.dup++; continue; }
+    if (card && !fits(L, it)) { out.full++; continue; }
+    if (card && !isDm(it)) { L.total++; L.per[it.platform] = (L.per[it.platform] || 0) + 1; }
+    L.seen.add(keyOf(it));
+    lines.push("ITEM " + JSON.stringify({ n: ++max, found: now().slice(0, 16), ...(runId ? { run: runId } : {}), ...it, status: it.status || "waiting" }));
+    if (card) out.saved++;
   }
   if (lines.length) await appendDrafts(env, memberId, lines.join("\n"));
-  const cards = lines.filter((l) => !l.includes('"status":"info"')).length;
-  if (cards) await env.DB.prepare("INSERT INTO member_usage (member_id, month, items) VALUES (?,?,?) ON CONFLICT(member_id, month) DO UPDATE SET items=items+excluded.items").bind(memberId, monthOf(), cards).run().catch(() => {});
+  if (out.saved) await env.DB.prepare("INSERT INTO member_usage (member_id, month, items) VALUES (?,?,?) ON CONFLICT(member_id, month) DO UPDATE SET items=items+excluded.items").bind(memberId, monthOf(), out.saved).run().catch(() => {});
+  return out;
+}
+
+// What the member actually sees from this run, counted the way Today's List shows it (after the daily limit,
+// duplicates and the end-of-run curation): cards from this run, per site, and everything on today's list.
+async function onList(env, memberId, runId, st) {
+  const { parseDrafts } = await import("./account.js");
+  const shown = parseDrafts(await note(env, memberId, "Drafts")).filter((it) => it.json && !/^(info|set_aside)/i.test(it.status));
+  const mine = shown.filter((it) => s(it.o.run) === runId);
+  const by = {};
+  for (const it of mine) { const p = s(it.o.platform).toLowerCase(); by[p] = (by[p] || 0) + 1; }
+  const dayNow = today(st);
+  return { total: mine.length, by, today: shown.filter((it) => !it.day || Math.round((Date.parse(dayNow) - Date.parse(it.day)) / 864e5) <= 0).length };
 }
 
 async function appendDrafts(env, memberId, add) {
@@ -452,30 +514,40 @@ async function maybeFinish(env, m, runId, st) {
   }
   // Promos where the rules allow one today.
   for (const g of stats.promos || []) { try { const pr = await draftPromo(env, m, st, g); if (pr) extra.push(pr); } catch (e) {} }
-  if (extra.length) { await saveItems(env, m.id, st, extra); const c = (stats.ch.skool = stats.ch.skool || { read: 0, failed: 0, found: 0, kept: 0, dropped: {} }); c.kept += extra.length; }
+  if (extra.length) { const sv = await saveItems(env, m.id, st, extra, runId); const c = (stats.ch.skool = stats.ch.skool || { read: 0, failed: 0, found: 0, kept: 0, dropped: {} }); c.kept += sv.saved; }
+  // Curate first, so every number below (run notes, email) is what's really on the list.
+  let aside = {};
+  try { aside = (await curate(env, m, st)) || {}; } catch (e) { console.warn("curate", e && e.message); }
+  // What the member sees from this run (8 Dec, Christopher: "the email says 123 cards but I only have 30":
+  // the old count was every draft the run wrote, before the daily limit, duplicates and curation).
+  const savedAll = Object.values(stats.ch || {}).reduce((a, c) => a + (c.kept || 0), 0);
+  const on = await onList(env, m.id, runId, st).catch(() => ({ total: savedAll, by: null, today: savedAll }));
   const lines = [];
   for (const [ch, c] of Object.entries(stats.ch || {})) {
-    const why = Object.entries(c.dropped || {}).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${v} ${k}`).join(", ");
-    let t = `${LABEL[ch] || ch}: read ${c.read} page${c.read === 1 ? "" : "s"}, ${c.found} fresh, ${c.kept} kept` + (why ? ` (dropped: ${why})` : "") + (c.failed ? `. ${c.failed} couldn't be read` : "") + ".";
-    if (!c.kept) t += " " + (c.read === 0 ? `Nothing was read on ${LABEL[ch] || ch}: check the channel is switched on and you're signed in there in Chrome (Channels page, Recheck).` : HOW_MORE[ch] || "");
-    const off = c.read === 0 && Object.keys(c.dropped || {}).some((k) => /switched off/i.test(k));
-    lines.push({ status: "info", run: runId, platform: ch, kind: "summary", stats: { read: c.read, found: c.found, kept: c.kept, failed: c.failed }, dropped: c.dropped || {}, state: off ? "off" : c.read === 0 ? "unread" : c.kept ? "ok" : "empty", advice: c.kept ? "" : c.read === 0 ? (off ? "" : "Check you're signed in to " + (LABEL[ch] || ch) + " in Chrome, then Recheck on the Channels page.") : (HOW_MORE[ch] || ""), original: t, draft: "" });
+    const shown = on.by ? (on.by[ch] || 0) : (c.kept || 0);
+    const dropped = { ...(c.dropped || {}) };
+    if (aside[ch]) dropped["set aside: smaller opportunities than the ones kept"] = aside[ch];
+    const why = Object.entries(dropped).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${v} ${k}`).join(", ");
+    let t = `${LABEL[ch] || ch}: read ${c.read} page${c.read === 1 ? "" : "s"}, ${c.found} fresh, ${shown} kept` + (why ? ` (dropped: ${why})` : "") + (c.failed ? `. ${c.failed} couldn't be read` : "") + ".";
+    const full = !shown && c.read > 0 && (dropped[FULL] || 0) > 0;
+    if (!shown) t += " " + (c.read === 0 ? `Nothing was read on ${LABEL[ch] || ch}: check the channel is switched on and you're signed in there in Chrome (Channels page, Recheck).` : full ? "Today's list was already full, so nothing was added from here." : HOW_MORE[ch] || "");
+    const off = c.read === 0 && Object.keys(dropped).some((k) => /switched off/i.test(k));
+    lines.push({ status: "info", run: runId, platform: ch, kind: "summary", stats: { read: c.read, found: c.found, kept: shown, failed: c.failed }, dropped, state: off ? "off" : c.read === 0 ? "unread" : shown ? "ok" : "empty", advice: shown ? "" : c.read === 0 ? (off ? "" : "Check you're signed in to " + (LABEL[ch] || ch) + " in Chrome, then Recheck on the Channels page.") : full ? "Today's list was already full, so nothing was added from here. Tomorrow's run starts a new list." : (HOW_MORE[ch] || ""), original: t, draft: "" });
   }
-  if (lines.length) await saveItems(env, m.id, st, lines);
-  try { await curate(env, m, st); } catch (e) { console.warn("curate", e && e.message); }
-  const kept = Object.values(stats.ch || {}).reduce((a, c) => a + (c.kept || 0), 0);
+  if (lines.length) await saveItems(env, m.id, st, lines, runId);
   // A daily run with nothing new stays quiet; a run they started always gets its email.
-  if (kept || run.kind !== "daily") await readyEmail(env, m, kept).catch(() => {});
+  if (on.total || run.kind !== "daily") await readyEmail(env, m, on.total, on.today).catch(() => {});
 }
 // "Your list is ready": so they can close the tab and come back.
-async function readyEmail(env, m, kept) {
+async function readyEmail(env, m, kept, onToday = 0) {
   if (!env.RESEND_API_KEY) return;
   let email = m.email;
   if (!email) { const r = await env.DB.prepare("SELECT email FROM members WHERE id=?").bind(m.id).first().catch(() => null); email = r && r.email; }
   if (!email) return;
   const url = (env.PUBLIC_ORIGIN || "https://chime-in-beta.christopher-ee2.workers.dev") + "/account#list";
   const head = kept ? `Your Chime In list is ready: ${kept} new card${kept === 1 ? "" : "s"}` : "Your Chime In run is done: nothing new this time";
-  const body = kept ? "Each card has a draft reply waiting for you. Nothing is posted until you click Approve." : "Chime In read your channels and found nothing worth your time right now. The run notes at the bottom of your list say what was read and how to find more.";
+  const more = kept && onToday > kept ? ` With the cards still waiting from earlier, there are ${onToday} on today's list.` : "";
+  const body = kept ? "Each card has a draft reply waiting for you. Nothing is posted until you click Approve." + more : "Chime In read your channels and found nothing worth your time right now. The run notes at the bottom of your list say what was read and how to find more.";
   await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json" },
@@ -508,15 +580,17 @@ async function curate(env, m, st) {
     if (s(o.found).slice(0, 10) !== day || s(o.status || "waiting") !== "waiting" || isDm(o) || /^(likes|promo post|summary|notice)$/i.test(s(o.kind))) continue;
     cand.push({ line, o });
   }
-  if (cand.length <= KEEP_BEST) return;
+  if (cand.length <= KEEP_BEST) return {};
   const sot = await note(env, m.id, "SOT");
   const list = cand.map((c, i) => `${i + 1}. [${s(c.o.platform)} · ${s(c.o.community).slice(0, 50)}${c.o.bucket === "home" ? " · their own space" : ""}] ${s(c.o.post_title || c.o.kind).slice(0, 90)} | ${s(c.o.original).replace(/\s+/g, " ").slice(0, 220)}`).join("\n");
   const out = await call(env, "haiku", system(sot) + `\n\nYou curate this person's daily list of conversations to join. Pick the ${KEEP_BEST} BIGGEST opportunities: a real question or struggle they can genuinely help with, from their ideal clients, with visible engagement or a person clearly waiting, where a reply builds trust or leads to their offer. In their own spaces, favour members who are waiting on them. Drop small talk, thank-yous, congratulations, low-stakes chatter and anything a one-line reply would cover. Answer with the numbers only, best first, comma-separated.`, list);
   const keep = new Set((s(out.text).match(/\d+/g) || []).map(Number).filter((n) => n >= 1 && n <= cand.length).slice(0, KEEP_BEST));
-  if (keep.size < Math.min(5, KEEP_BEST)) return; // a bad answer: leave the list alone
+  if (keep.size < Math.min(5, KEEP_BEST)) return {}; // a bad answer: leave the list alone
   let next = text;
-  cand.forEach((c, i) => { if (!keep.has(i + 1)) next = next.replace(c.line, "ITEM " + JSON.stringify({ ...c.o, status: "set_aside" })); });
+  const aside = {};
+  cand.forEach((c, i) => { if (!keep.has(i + 1)) { next = next.replace(c.line, "ITEM " + JSON.stringify({ ...c.o, status: "set_aside" })); const p = s(c.o.platform).toLowerCase(); aside[p] = (aside[p] || 0) + 1; } });
   if (next !== text) await db.prepare("UPDATE member_notes SET content=?, updated=? WHERE member_id=? AND file='Drafts'").bind(next, now(), m.id).run();
+  return aside; // how many cards were set aside, per site (for the run notes)
 }
 async function note(env, memberId, file) {
   const r = await env.DB.prepare("SELECT content FROM member_notes WHERE member_id=? AND file=?").bind(memberId, file).first();

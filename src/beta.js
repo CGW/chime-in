@@ -116,6 +116,7 @@ const SETTING_KEYS = {
   discovery: "string",       // daily | weekly | off
   promotion: "string",       // free text: what and how often
   push: "boolean",
+  skool_cloud: "boolean",    // Skool runs in the cloud through their Skoolgrades connection (Channels; src/cloud.js). Unset = on for owners only
   app_run: "boolean",
   focus_done: "boolean",     // setup step 3 (home spaces and themes) saved        // the daily run happens in the Chime In app (extension + server), not in a Claude task
   setup: "string",           // "step N done" | "complete"

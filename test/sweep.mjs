@@ -238,3 +238,183 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const back = await DB.prepare("SELECT status, job FROM ext_jobs WHERE member_id='m1' AND batch='sweep:r_cloudtest'").first();
   ok("no Skoolgrades session: the job goes back to the extension, and cloud pauses for that member", back.status === "pending" && !JSON.parse(back.job).via && !(await cloud.skoolCloudOn(env2, "m1")), back.job);
 }
+
+// Counts match the list (8 Dec, Christopher: "the email says 123 cards but I only have 30"). Nothing is drafted
+// that can't go on today's list, and the run notes and the "list is ready" email count what is really on it.
+{
+  const t = new Date().toISOString();
+  await DB.prepare("INSERT INTO members (id,key,email,access,active,created) VALUES ('m3','k3','m3@example.com','member',1,?)").bind(t).run();
+  await DB.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES ('m3',?,?)").bind(JSON.stringify({ timezone: "UTC" }), t).run();
+  await DB.prepare("INSERT INTO member_notes (member_id,file,content,updated) VALUES ('m3','SOT','## §2 Themes\n- Claude for small business\n## §4 Voice\nshort and plain',?)").bind(t).run();
+  await DB.prepare("INSERT INTO devices (id,member_id,token_hash,browser,version,created,last_seen) VALUES ('d3','m3','h3','Chrome','0.7.1',?,?)").bind(t, t).run();
+  await DB.prepare("INSERT INTO device_channels (device_id,channel,enabled,state) VALUES ('d3','skool',1,'ready')").run();
+  // Today's list already has 28 of the 30 Skool cards a day allows.
+  const old = Array.from({ length: 28 }, (_, i) => "ITEM " + JSON.stringify({ n: i + 1, found: t.slice(0, 16), platform: "skool", community: "Club", kind: "comment", person: "P" + i, link: "https://www.skool.com/club/old-" + i, original: "q", draft: "d", status: "waiting" }));
+  await DB.prepare("INSERT INTO member_notes (member_id,file,content,updated) VALUES ('m3','Drafts',?,?)").bind("# Drafts\n## Sweep " + t.slice(0, 10) + " (earlier run)\n" + old.join("\n"), t).run();
+  const saved = globalThis.fetch;
+  let drafts = 0, mail = null;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes("resend.com")) { mail = JSON.parse(init.body); return new Response("{}", { status: 200 }); }
+    const sys = JSON.stringify(JSON.parse(init.body).system);
+    let text = "Try the Projects tab first.";
+    if (/strict moderator/.test(sys)) text = "3|reads like a person";
+    else if (/You curate/.test(sys)) text = Array.from({ length: 20 }, (_, i) => i + 11).join(","); // keeps the newest 20 of the 30
+    else drafts++;
+    return new Response(JSON.stringify({ content: [{ type: "text", text }], usage: { input_tokens: 100, output_tokens: 20 } }), { status: 200 });
+  };
+  const env3 = { ...env, RESEND_API_KEY: "re_test" };
+  const m3 = { id: "m3", email: "m3@example.com" };
+  const take3 = async () => (await handleWork(env3, new Request("https://t.test/ext/work"), m3, {})).jobs;
+  const give3 = (id, out) => handleWork(env3, new Request("https://t.test/ext/work", { method: "POST" }), m3, { results: [{ id, ...out }] });
+  const hex = (c) => c.repeat(32);
+  const feed = `<html><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { currentGroup: { id: hex("9") }, self: { id: "ME3" }, postTrees: ["a", "b", "c", "d"].map((c) => ({ post: { id: hex(c), name: "post-" + c, createdAt: iso(3), userId: "U" + c, user: { firstName: "Ann", lastName: c.toUpperCase() }, metadata: { title: "Question " + c, content: "How do I start?", comments: 0 } } })) } } })}</script></html>`;
+  const plan3 = { channels: ["skool"], home: [], check_today: [{ platform: "skool", id: "club", name: "Club", rules: "help only" }], feeds: [] };
+  const st3 = { timezone: "UTC", dms: { skool: false } };
+  const run1 = await startSweep(env3, m3, plan3, st3);
+  for (const j of await take3()) await give3(j.id, { ok: true, status: 200, body: feed });
+  for (const j of await take3()) await give3(j.id, { ok: true, status: 200, body: JSON.stringify({ post_tree: { children: [] } }) });
+  const read = async () => (await DB.prepare("SELECT content FROM member_notes WHERE member_id='m3' AND file='Drafts'").first()).content.split("\n").filter((l) => l.startsWith("ITEM ")).map((l) => JSON.parse(l.slice(5)));
+  let all = await read();
+  const mine = all.filter((x) => x.run === run1.id && x.status !== "info");
+  ok("four posts worth answering, room for two: only two are drafted", drafts === 2 && mine.length === 2, `drafts ${drafts}, cards ${mine.length}`);
+  const note1 = all.find((x) => x.run === run1.id && x.kind === "summary");
+  ok("run notes count what's on the list, and say the list was full", note1 && note1.stats.kept === 2 && note1.dropped["today's list was already full"] === 2 && /4 fresh, 2 kept/.test(note1.original), note1 && note1.original);
+  ok("the email counts the cards on the list, not the drafts", mail && /: 2 new cards$/.test(mail.subject) && /there are 20 on today's list/.test(mail.text), mail && mail.subject + " / " + mail.text.slice(0, 220));
+  ok("the group still gets credit for all four", (await DB.prepare("SELECT found FROM member_sweeps WHERE member_id='m3' AND group_id='club'").first()).found === 4);
+  // The same threads the next run: already on the list, so nothing is drafted again.
+  const before = drafts; mail = null;
+  const run2 = await startSweep(env3, m3, plan3, st3);
+  for (const j of await take3()) await give3(j.id, { ok: true, status: 200, body: feed });
+  for (const j of await take3()) await give3(j.id, { ok: true, status: 200, body: JSON.stringify({ post_tree: { children: [] } }) });
+  all = await read();
+  const note2 = all.find((x) => x.run === run2.id && x.kind === "summary");
+  ok("a card already on the list isn't drafted twice", drafts === before && note2 && note2.dropped["already on your list"] === 2 && note2.stats.kept === 0, `drafts ${drafts - before} ` + (note2 && note2.original));
+  ok("a run they started with nothing new says so in its email", mail && /nothing new this time/.test(mail.subject), mail && mail.subject);
+  globalThis.fetch = saved;
+}
+
+// Cards know where an approved Skool reply goes (9 Dec): the group, the post, and what it sits under.
+{
+  const cards = (await DB.prepare("SELECT content FROM member_notes WHERE member_id='m1' AND file='Drafts'").first()).content.split("\n").filter((l) => l.startsWith("ITEM ")).map((l) => JSON.parse(l.slice(5)));
+  const van = cards.find((x) => x.person === "Vanessa C" && x.kind === "reply");
+  const ana = cards.find((x) => x.person === "Ana B" && x.kind === "comment");
+  ok("a reply card carries the comment it answers and who wrote it; a comment card carries the post", van && van.gid === "g1" && van.root_id === "p1" && van.parent_id === "c1" && van.person_id === "U9" && ana && ana.root_id === "p2" && ana.parent_id === "p2" && ana.person_id === "U2", JSON.stringify([van && [van.gid, van.root_id, van.parent_id, van.person_id], ana && [ana.root_id, ana.parent_id]]));
+}
+
+// Skool in the cloud, part 2 (9 Dec): approved replies, a human pace, stopping at the first warning, and never
+// sending a message twice.
+{
+  const cloud = await import(SRC + "/cloud.js");
+  const work = await import(SRC + "/work.js");
+  const envC = { ...env, CHIMEIN_PARTNER_KEY: "k_test" };
+  const t = new Date().toISOString();
+  const H = (c) => c.repeat(32);
+  for (const id of ["c1", "c2"]) {
+    await DB.prepare("INSERT INTO members (id,key,email,access,active,created) VALUES (?,?,?,'member',1,?)").bind(id, "k" + id, id + "@example.com", t).run();
+    await DB.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES (?,?,?)").bind(id, JSON.stringify({ timezone: "UTC", skool_cloud: true }), t).run();
+  }
+  const stOf = async (id) => JSON.parse((await DB.prepare("SELECT json FROM member_settings WHERE member_id=?").bind(id).first()).json);
+  const rowsOf = async (id) => (await DB.prepare("SELECT id, status, job, result, tries FROM ext_jobs WHERE member_id=? ORDER BY created, id").bind(id).all()).results.map((r) => ({ ...r, j: JSON.parse(r.job) }));
+  const clear = () => DB.prepare("DELETE FROM ext_jobs WHERE member_id IN ('c1','c2')").run();
+  const saved = globalThis.fetch;
+  let pauses = 0; cloud.setPauseForTests(async () => { pauses++; });
+  const feedUrl = (n) => "https://www.skool.com/group-" + n;
+
+  // The words of an approved reply: under someone's comment their name becomes a real mention; nothing else changes.
+  const who = { threaded: true, person: "Ana Bell", person_id: H("b") };
+  const men = "[@Ana Bell](obj://user/" + H("b") + ")";
+  ok("reply text: a leading name becomes the mention, else the mention goes in front", cloud.replyContent("Ana, try the Projects tab.", who) === men + ", try the Projects tab." && cloud.replyContent("@Ana Bell thanks!", who) === men + " thanks!" && cloud.replyContent("Good point.", who) === men + " Good point." && cloud.replyContent("Anabel said the same.", who) === men + " Anabel said the same." && cloud.replyContent("Ana, hi", { ...who, threaded: false }) === "Ana, hi");
+  const rj = cloud.replyJob({ n: 7, gid: H("1"), root_id: H("2"), parent_id: H("3"), person: "Ana Bell", person_id: H("b") }, "Ana, try it.", "https://www.skool.com/club/post");
+  const rj2 = cloud.replyJob({ n: 8, gid: H("1"), root_id: H("2"), parent_id: H("2"), person: "Ana Bell", person_id: H("b") }, "Try it.", "https://www.skool.com/club/post");
+  ok("reply job: Skool's own comment call, under the comment (or on the post), with the extension's way kept as the fallback", rj.url === cloud.REPLY_URL && rj.method === "POST" && rj.body.post_type === "comment" && rj.body.group_id === H("1") && rj.body.root_id === H("2") && rj.body.parent_id === H("3") && rj.body.metadata.content === men + ", try it.\n" && rj.body.metadata.action === 0 && rj.meta.fallback.kind === "skool_comment" && rj.meta.fallback.text === "Ana, try it." && rj2.body.parent_id === H("2") && rj2.body.metadata.content === "Try it.\n" && cloud.replyJob({ n: 9, gid: "", root_id: H("2") }, "x", "u") === null, JSON.stringify(rj.body));
+
+  // A human pace: two calls a request, a pause between requests, one member at a time.
+  await work.queueJobs(envC, "c1", [1, 2, 3, 4, 5].map((n) => ({ kind: "fetch", url: feedUrl(n) })), "sweep:r_pace");
+  let reqs = [];
+  globalThis.fetch = async (url, init) => { const b = JSON.parse(init.body); reqs.push(b.ops.length); return new Response(JSON.stringify({ ok: true, results: b.ops.map(() => ({ ok: true, status: 200, body: "<html></html>" })) }), { status: 200 }); };
+  let n = await cloud.cloudTick(envC, 20000);
+  ok("a human pace: 5 reads go out as 2 + 2 + 1, with a pause between requests", n === 5 && reqs.join("+") === "2+2+1" && pauses === 2, reqs.join("+") + " pauses " + pauses);
+  ok("the Channels status becomes Working", (await stOf("c1")).skool_cloud_state === "ok");
+  await clear();
+
+  // The first warning from Skool stops everything for that member for 30 minutes; what wasn't done waits and is tried again.
+  await work.queueJobs(envC, "c1", [1, 2, 3, 4].map((n) => ({ kind: "fetch", url: feedUrl(n) })), "sweep:r_warn");
+  await work.queueJobs(envC, "c2", [{ kind: "fetch", url: feedUrl(9) }], "sweep:r_other");
+  reqs = [];
+  globalThis.fetch = async (url, init) => { const b = JSON.parse(init.body); reqs.push(b.email); return new Response(JSON.stringify(b.email === "c1@example.com" ? { ok: true, results: [{ ok: false, status: 429, error: "throttled" }, { ok: false, status: null, error: "skipped" }] } : { ok: true, results: [{ ok: true, status: 200, body: "<html></html>" }] }), { status: 200 }); };
+  await cloud.cloudTick(envC, 20000);
+  let rows = await rowsOf("c1");
+  ok("a 'too many requests' from Skool: one request, then no more calls for that member", reqs.filter((e) => e === "c1@example.com").length === 1 && (await cloud.cloudHold(envC, "c1")) > Date.now() + 29 * 60000, reqs.join(","));
+  ok("…their jobs wait for the cloud (not handed to the extension), and others carry on", rows.length === 4 && rows.every((r) => r.status === "pending" && r.j.via === "cloud") && (await rowsOf("c2"))[0].status === "done" && (await work.handleWork(envC, new Request("https://t.test/ext/work"), { id: "c1" }, {})).jobs.length === 0, rows.map((r) => r.status + ":" + r.j.via).join(" "));
+  reqs = []; await cloud.cloudTick(envC, 5000);
+  ok("…and nothing is sent while the pause lasts", reqs.length === 0);
+  await DB.prepare("UPDATE member_settings SET json=? WHERE member_id='c1'").bind(JSON.stringify({ ...(await stOf("c1")), skool_cloud_hold: new Date(Date.now() - 1000).toISOString() })).run();
+  globalThis.fetch = async (url, init) => { const b = JSON.parse(init.body); return new Response(JSON.stringify({ ok: true, results: b.ops.map(() => ({ ok: true, status: 200, body: "<html></html>" })) }), { status: 200 }); };
+  n = await cloud.cloudTick(envC, 20000);
+  ok("after the pause it carries on by itself", n === 4 && (await rowsOf("c1")).every((r) => r.status === "done"));
+  await clear();
+
+  // Over Skoolgrades' daily limit: an approved reply goes to the extension the way it always did (typed into Skool's box).
+  await work.queueJobs(envC, "c1", [rj], "post:2030-01-02#7");
+  ok("an approved reply is a cloud job", (await rowsOf("c1"))[0].j.via === "cloud" && (await rowsOf("c1"))[0].j.url === cloud.REPLY_URL);
+  globalThis.fetch = async () => new Response(JSON.stringify({ ok: true, results: [{ ok: false, status: null, error: "daily_cap" }] }), { status: 200 });
+  await cloud.cloudTick(envC, 5000);
+  rows = await rowsOf("c1");
+  ok("over the daily cloud limit: the reply goes to the extension as typing into Skool's comment box", rows[0].status === "pending" && !rows[0].j.via && rows[0].j.kind === "skool_comment" && rows[0].j.url === "https://www.skool.com/club/post" && rows[0].j.text === "Ana, try it." && rows[0].j.approved_item === "7" && rows[0].j.cloud_failed === "daily_cap", rows[0].job);
+  await clear();
+
+  // The shared key is wrong or Skoolgrades is down: that's on us, not the member. No "connect Skool" message; the
+  // extension does everyone's Skool for a few minutes.
+  await work.queueJobs(envC, "c1", [{ kind: "fetch", url: feedUrl(1) }], "sweep:r_key");
+  globalThis.fetch = async () => new Response(JSON.stringify({ ok: false, reason: "unauthorized" }), { status: 401 });
+  await cloud.cloudTick(envC, 5000);
+  rows = await rowsOf("c1");
+  ok("a wrong shared key doesn't tell members to connect Skool; the extension takes over for a while", (await stOf("c1")).skool_cloud_state === "ok" && rows[0].status === "pending" && !rows[0].j.via && !(await cloud.skoolCloudOn(envC, "c1")) && !(await cloud.skoolCloudOn(envC, "c2")), JSON.stringify(await stOf("c1")));
+  await DB.prepare("DELETE FROM app_flags WHERE key='skool_cloud_down_until'").run();
+  ok("…and comes back by itself", await cloud.skoolCloudOn(envC, "c1"));
+  await clear();
+
+  // A request that fails halfway: a message that may have gone out is never sent again; a like is safe to repeat.
+  await work.queueJobs(envC, "c1", [
+    { kind: "fetch", method: "POST", url: "https://api2.skool.com/channels/" + H("c") + "/messages", body: { content: "Hi", attachments: [], video_ids: [] }, approved_item: "3" },
+    { kind: "fetch", method: "PUT", url: "https://api2.skool.com/posts/" + H("d") + "/vote", body: { old: "", new: "up" }, approved_item: "4" },
+  ], "post:2030-01-02#3");
+  globalThis.fetch = async () => { throw new Error("socket hang up"); };
+  await cloud.cloudTick(envC, 5000);
+  rows = await rowsOf("c1");
+  const dm = rows.find((r) => /channels/.test(r.j.url)), like = rows.find((r) => /vote/.test(r.j.url));
+  ok("a request that fails halfway: the message is marked to check, not sent again; the like goes to the extension", dm.status === "failed" && /check on Skool before sending it again/.test(dm.result) && like.status === "pending" && !like.j.via, dm.status + " " + like.status);
+  await DB.prepare("DELETE FROM app_flags WHERE key='skool_cloud_down_until'").run();
+  await clear();
+
+  // Same for an approved reply: never typed in again by the extension after a request that may have posted it.
+  // And when Skoolgrades can't be used, everything still waiting for the cloud goes to the extension at once.
+  await work.queueJobs(envC, "c1", [rj], "post:2030-01-02#7");
+  await work.queueJobs(envC, "c2", [1, 2, 3].map((n) => ({ kind: "fetch", url: feedUrl(n) })), "sweep:r_down");
+  globalThis.fetch = async () => new Response("upstream timed out", { status: 504 });
+  await cloud.cloudTick(envC, 5000, "c1");
+  rows = await rowsOf("c1");
+  ok("a reply that may have been posted is marked to check, never sent a second time", rows[0].status === "failed" && /check on Skool before sending it again/.test(rows[0].result), rows[0].status + " " + rows[0].result);
+  ok("Skoolgrades not answering: everyone's waiting Skool jobs go to the extension", (await rowsOf("c2")).every((r) => r.status === "pending" && !r.j.via && r.j.cloud_failed === "http 504"), JSON.stringify((await rowsOf("c2")).map((r) => r.j.via || r.j.cloud_failed)));
+  await DB.prepare("DELETE FROM app_flags WHERE key='skool_cloud_down_until'").run();
+  await clear();
+
+  // A request that never came back leaves jobs "sent": reads are tried again after 5 minutes, a message is marked to check.
+  await work.queueJobs(envC, "c1", [{ kind: "fetch", url: feedUrl(1) }, { kind: "fetch", method: "POST", url: "https://api2.skool.com/channels/" + H("c") + "/messages", body: { content: "Hi" }, approved_item: "5" }], "post:2030-01-02#5");
+  await DB.prepare("UPDATE ext_jobs SET status='sent', sent_at=?, tries=1 WHERE member_id='c1'").bind(new Date(Date.now() - 6 * 60000).toISOString()).run();
+  reqs = [];
+  globalThis.fetch = async (url, init) => { const b = JSON.parse(init.body); reqs.push(b.ops.map((o) => o.method).join(",")); return new Response(JSON.stringify({ ok: true, results: b.ops.map(() => ({ ok: true, status: 200, body: "<html></html>" })) }), { status: 200 }); };
+  await cloud.cloudTick(envC, 5000);
+  rows = await rowsOf("c1");
+  ok("stuck calls: the read is done again, the message isn't", reqs.join("|") === "GET" && rows.find((r) => r.j.method === "GET").status === "done" && rows.find((r) => r.j.method === "POST").status === "failed", reqs.join("|"));
+  await clear();
+
+  // Switched off after jobs were queued: the extension gets them.
+  await work.queueJobs(envC, "c1", [{ kind: "fetch", url: feedUrl(1) }], "sweep:r_off");
+  await DB.prepare("UPDATE member_settings SET json=? WHERE member_id='c1'").bind(JSON.stringify({ ...(await stOf("c1")), skool_cloud: false })).run();
+  reqs = []; await cloud.cloudTick(envC, 5000);
+  rows = await rowsOf("c1");
+  ok("switched off: queued Skool jobs go to the extension and nothing more is sent through Skoolgrades", reqs.length === 0 && rows[0].status === "pending" && !rows[0].j.via && (await work.handleWork(envC, new Request("https://t.test/ext/work"), { id: "c1" }, {})).jobs.length === 1);
+  await clear();
+  globalThis.fetch = saved;
+}

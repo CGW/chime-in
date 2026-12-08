@@ -59,10 +59,20 @@ export const csrfFor = async (tok) => (await sha256hex("account:" + tok)).slice(
 
 // Post for me is on unless they switched it off (8 Dec, Christopher: "this should be auto-checked").
 const pfm = (st, p) => !(st.post_for_me && st.post_for_me[p] === false);
-export async function handleAccount(request, env0, url, path, m) {
+// The line under the "Skool runs in the cloud" switch on Channels: how it's going for this member.
+function cloudLine(st, m, on, heldUntil) {
+  if (!on) return "Off: Skool runs in Chrome, through the Chime In extension.";
+  if (heldUntil) return `Paused for about ${Math.max(1, Math.round((heldUntil - Date.now()) / 60000))} more minutes: Skool asked us to slow down, so Chime In stopped. It carries on by itself, and nothing is lost.`;
+  if (st.skool_cloud_state === "ok") return "✓ Working: Skool is read and your approved Skool replies, likes and messages are sent through your Skoolgrades connection, so Chrome doesn't need to be open for Skool.";
+  if (st.skool_cloud_state === "none") return "No working Skool connection found in Skoolgrades for " + esc(m.email) + ", so Skool runs in Chrome for now. Connect Skool in Skoolgrades (same email), and it switches over by itself within 6 hours.";
+  return "On. Chime In uses it from your next run, and this line then says whether it's working. Facebook, Instagram and LinkedIn still need Chrome open at run time.";
+}
+export async function handleAccount(request, env0, url, path, m, ctx) {
   if (!m) return handleAccount2(request, env0, url, path, m);
   const { meterEnv, flushMeter } = await import("./compare.js");
   const env = meterEnv(env0, m.id);
+  // Right after an Approve: send approved Skool items that go through the cloud now, not at the next minute.
+  env.__kick = (memberId) => { if (ctx && ctx.waitUntil) ctx.waitUntil(import("./cloud.js").then((c) => c.cloudTick(env0, 15_000, memberId, { only: "post" })).catch((e) => console.warn("cloud kick", e && e.message))); };
   try { return await handleAccount2(request, env, url, path, m); } finally { await flushMeter(env); }
 }
 async function handleAccount2(request, env, url, path, m) {
@@ -151,7 +161,7 @@ async function accountSave(request, env, url, m) {
   if (b.timezone !== undefined) { try { new Intl.DateTimeFormat("en-US", { timeZone: s(b.timezone) }); inp.timezone = s(b.timezone); } catch { errors.push("Unknown time zone: " + s(b.timezone).slice(0, 40)); } }
   if (b.max_items !== undefined && !b.usage) { const n = Math.round(Number(b.max_items)); if (n >= 1 && n <= 200) inp.max_items = n; else errors.push("Items a day must be between 1 and 200."); }
   if (b.push !== undefined) inp.push = !!b.push;
-  if (b.skool_cloud !== undefined) { inp.skool_cloud = !!b.skool_cloud; inp.skool_cloud_state = ""; } // retry the Skoolgrades connection on change
+  if (b.skool_cloud !== undefined) inp.skool_cloud = !!b.skool_cloud; // "Skool runs in the cloud" (Channels)
   if (b.drafting !== undefined && DRAFTING[b.drafting]) inp.drafting = b.drafting;
   if (b.discovery !== undefined && DISCOVERY[b.discovery]) inp.discovery = b.discovery;
   if (b.promotion !== undefined) inp.promotion = s(b.promotion).slice(0, 200);
@@ -181,6 +191,13 @@ async function accountSave(request, env, url, m) {
   const next = { ...cur, ...clean };
   // Per-platform maps merge, so a platform the page didn't show keeps what it had.
   for (const k of ["caps", "dms", "home", "watch"]) if (clean[k]) next[k] = { ...(cur[k] || {}), ...clean[k] };
+  // "Skool runs in the cloud" switched on or off (every save carries the switch, so only a real change counts):
+  // the Skoolgrades connection is checked afresh and the status line starts over. A pause after a warning from
+  // Skool (skool_cloud_hold) is never cleared by the switch.
+  if (clean.skool_cloud !== undefined) {
+    const was = cur.skool_cloud === true || (cur.skool_cloud !== false && m.access === "owner");
+    if (clean.skool_cloud !== was) { next.skool_cloud_state = ""; next.skool_cloud_state_at = ""; }
+  }
   if (clean.watch) {
     // Only boxes they changed on the page count (watch_was: what was ticked when the page loaded), so picks the AI
     // made after the page loaded aren't taken as unticked.
@@ -277,13 +294,16 @@ async function accountPage(env, url, m) {
   }).join("");
 
   const claudeOn = !!(await env.DB.prepare("SELECT 1 AS x FROM oauth_tokens WHERE member_id=? AND expires>? LIMIT 1").bind(m.id, Date.now()).first().catch(() => null));
+  // Skool in the cloud (src/cloud.js): the switch, and how it's going.
+  const cloudOn = st.skool_cloud === true || (st.skool_cloud !== false && m.access === "owner");
+  const cloudHeld = cloudOn ? await (await import("./cloud.js")).cloudHold(env, m.id).catch(() => 0) : 0;
   const body = `<header class="mbar"><div class="brand"><button type="button" class="burger" id="burger" aria-label="Menu" aria-expanded="false"><span></span><span></span><span></span></button>${LOGO}<span>Chime In</span></div></header>
 <div class="app"><nav class="side" id="side"><div class="brand sbrand">${LOGO}<span>Chime In</span></div>
 <a href="#list" data-go="list" class="on">Today's List</a><a href="#channels" data-go="channels">Channels</a><a href="#settings" data-go="settings">Settings</a><a href="#targets" data-go="targets">Targets</a><a href="#claude" data-go="claude">Get the MCP</a>${m.access === "owner" ? `<a href="#admin" data-go="admin">Admin</a>` : ""}${await (async () => { const { creditsUsed, MONTHLY_CREDITS } = await import("./compare.js"); const used = await creditsUsed(env, m.id); const own = m.access === "owner"; const raw = used / MONTHLY_CREDITS * 100; const pct = Math.min(100, raw < 10 ? Math.round(raw * 10) / 10 : Math.round(raw)); return `<div class="susage" title="How much of this month's AI Chime In has used for you: reading, picking and drafting${own ? " (owners have no limit)" : ""}"><div class="su-top"><span>Monthly AI usage</span><b>${used > 0 && pct < 0.1 ? "<0.1" : pct}%</b></div><div class="su-bar"><i style="width:${Math.max(pct, used > 0 ? 1 : 0)}%"></i></div><p>${own ? "no limit (owner)" : pct >= 100 ? "All used: runs start again on the 1st." : "resets on the 1st"}</p></div>`; })()}
 <div class="sfoot"><span class="who">Signed in as <b>${esc(m.email)}</b></span><button type="button" class="logout" id="logout">Log out</button></div></nav>
 <dialog id="fb-dlg" class="dlg"><h2>Heads up</h2><p>Scanning Facebook requires opening some windows in your browser. If you see small windows pop up for a moment, this is normal: Chime In is reading your groups, and they close by themselves.</p><div class="dbtns"><button type="button" class="btn3 addc" id="fb-ok">Got it</button></div></dialog>
 <main id="acct" data-csrf="${esc(csrf)}" data-email="${esc(m.email)}" data-run="${esc((await runStatus(env, m)).status)}">
-<div class="page" data-page="list">${listPage(drafts, st.timezone, homeKeys(st, groups), { ...(m.access === "owner" ? { today: false, left: 99 } : await rerunUse(env, m, st.timezone)), next: nextRunText(st), dailyToday: m.access !== "owner" && await dailyRanToday(env, m, st.timezone), ...(await (async () => { const rs = await runStatus(env, m); return { running: rs.status === "running", runId: rs.id || "" }; })()) })}</div>
+<div class="page" data-page="list">${listPage(drafts, st.timezone, homeKeys(st, groups), { ...(m.access === "owner" ? { today: false, left: 99 } : await rerunUse(env, m, st.timezone)), next: nextRunText(st), cloud: cloudOn && st.skool_cloud_state === "ok", dailyToday: m.access !== "owner" && await dailyRanToday(env, m, st.timezone), ...(await (async () => { const rs = await runStatus(env, m); return { running: rs.status === "running", runId: rs.id || "" }; })()) })}</div>
 <div class="page" data-page="channels" hidden>
 <section class="lead"><div class="eye">Your account</div><h1>Channels</h1>
 <p class="big">The sites Chime In works on, as the Chime In extension sees them in this browser.</p>
@@ -294,8 +314,9 @@ async function accountPage(env, url, m) {
 
 <div class="tbar"><button type="button" class="btn3 addc" id="ch-addall" hidden>Switch on all</button><button type="button" class="btn2" id="ch-all">Switch on and recheck all</button><span class="m" id="ch-msg" role="status"></span></div>
 <div class="tw"><table><thead><tr><th>Channel</th><th>Account</th><th>On</th><th></th><th>DMs</th></tr></thead><tbody id="ch-body">${chRows}</tbody></table></div>
-<div class="cloudsk"><label class="sw"><input type="checkbox" data-k="skool_cloud"${st.skool_cloud === true || (st.skool_cloud === undefined && m.access === "owner") ? " checked" : ""}> <b>Skool runs in the cloud</b></label>
-<p class="m">${st.skool_cloud_state === "ok" ? "✓ Working: Skool is read and your approved Skool replies, likes and messages are sent through your Skoolgrades connection, so Chrome doesn't need to be open for Skool." : st.skool_cloud_state === "none" ? "No working Skool connection found in Skoolgrades for " + esc(m.email) + ", so Skool runs in Chrome for now. Connect Skool in Skoolgrades (same email), and it switches over by itself." : "Uses your Skoolgrades connection to Skool (same email), so Skool works without Chrome. Facebook, Instagram and LinkedIn still need Chrome open at run time."}</p></div>
+<div class="cloudsk"><label class="sw"><input type="checkbox" data-k="skool_cloud"${cloudOn ? " checked" : ""}> <b>Skool runs in the cloud</b></label>
+<p class="m" id="cloud-state">${cloudLine(st, m, cloudOn, cloudHeld)}</p>
+<p class="m">With this on, Chime In reads Skool and sends the Skool replies, likes and messages you approve from Dreamtech's servers, through the Skool connection saved in your Skoolgrades account (same email), instead of from your own browser. It works at the same careful pace, stops at the first warning from Skool, and still sends nothing without your Approve. <a href="/privacy#skoolgrades" target="_blank" rel="noopener">What this shares</a></p></div>
 ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser || "")} · extension ${esc((ext.browsers[0] || {}).version || "")} · last seen ${esc(s((ext.browsers[0] || {}).last_seen).slice(0, 16).replace("T", " "))} UTC</p>` : `<p class="warn">No browser connected yet. <a href="/setup">Set up the extension</a>.</p>`}</section>
 
 </div>
@@ -397,8 +418,11 @@ async function itemAction(env, m, b) {
     const st = s(it.o && it.o.status) || it.status;
     if (/^posted/i.test(st)) return { ok: true, status: "posted", done: true, message: "Posted on Skool" + (it.o.post_note ? " (" + it.o.post_note + ")" : "") + "." };
     if (/^failed/i.test(st)) return { ok: true, status: "failed", done: true, message: "Not posted: " + (it.o.post_note || "something went wrong") + ". Your next daily run tries again, or post it yourself." };
-    const job = it.o && it.o.post_job ? await db.prepare("SELECT status FROM ext_jobs WHERE id=? AND member_id=?").bind(it.o.post_job, m.id).first() : null;
-    return { ok: true, status: st.split(/\s/)[0], done: !job, message: job && job.status === "sent" ? "Posting on Skool…" : job ? "Waiting for the Chime In extension in Chrome…" : "" };
+    const job = it.o && it.o.post_job ? await db.prepare("SELECT status, job FROM ext_jobs WHERE id=? AND member_id=?").bind(it.o.post_job, m.id).first() : null;
+    // Through the cloud (Skoolgrades) there is no Chrome to wait for; after a warning from Skool it waits out the pause.
+    const viaCloud = !!job && /"via":"cloud"/.test(s(job.job));
+    const held = viaCloud ? await (await import("./cloud.js")).cloudHold(env, m.id).catch(() => 0) : 0;
+    return { ok: true, status: st.split(/\s/)[0], done: !job, message: job && job.status === "sent" ? "Posting on Skool…" : held ? `Skool asked us to slow down. This goes out by itself in about ${Math.max(1, Math.round((held - Date.now()) / 60000))} minutes.` : viaCloud ? "Sending through your Skoolgrades connection…" : job ? "Waiting for the Chime In extension in Chrome…" : "" };
   }
   if (it.json) {
     if (text.lastIndexOf(it.raw) < 0) return { error: "changed", message: "Your list changed meanwhile. Reload the page." };
@@ -447,9 +471,16 @@ async function itemAction(env, m, b) {
       if (id) { o.post_job = id; posting = true; }
     }
     else if (to2 === "approved" && isSkool && url && reply && !isLike && !isNewPost) {
-      const [id] = await queueJobs(env, m.id, [{ kind: "skool_comment", url, text: reply, approved_item: String(o.n) }], "post:" + it.key);
+      // Skool in the cloud (9 Dec): the reply is posted through Skoolgrades as Skool's own comment call, so Chrome
+      // doesn't need to be open. Cards made before then don't know where they go, and without the cloud nothing
+      // changes: the extension types the reply into Skool's comment box.
+      const { skoolCloudOn, replyJob } = await import("./cloud.js");
+      const cj = (await skoolCloudOn(env, m.id).catch(() => false)) ? replyJob(o, reply, url) : null;
+      const [id] = await queueJobs(env, m.id, [cj || { kind: "skool_comment", url, text: reply, approved_item: String(o.n) }], "post:" + it.key);
       if (id) { o.post_job = id; posting = true; }
     }
+    // Approved Skool items that go through the cloud are sent now rather than at the next minute.
+    if (posting && isSkool && env.__kick) env.__kick(m.id);
     raw = "ITEM " + JSON.stringify(o);
     const j = text.lastIndexOf(it.raw);
     if (j < 0) return { error: "changed", message: "Your list changed meanwhile. Reload the page." };
@@ -561,7 +592,11 @@ async function runStatus(env, m) {
     const cur = await env.DB.prepare("SELECT job, status FROM ext_jobs WHERE member_id=? AND batch=? AND status IN ('sent','pending') ORDER BY CASE status WHEN 'sent' THEN 0 ELSE 1 END, created LIMIT 1").bind(m.id, "sweep:" + r.id).first().catch(() => null);
     let j = {}; try { j = JSON.parse((cur && cur.job) || "{}"); } catch (e) {}
     if (!cur) doing = items ? "Writing your reply drafts and checking each one sounds like you…" : "Choosing which conversations are worth your time and drafting replies…";
-    else if (j.via === "cloud") doing = describeJob(j); // Skool through Skoolgrades: no Chrome needed (src/cloud.js)
+    else if (j.via === "cloud") {
+      // Skool through Skoolgrades: no Chrome needed (src/cloud.js). After a warning from Skool it waits out the pause.
+      const held = await (await import("./cloud.js")).cloudHold(env, m.id).catch(() => 0);
+      doing = held ? `Skool asked us to slow down, so Chime In paused. It carries on by itself in about ${Math.max(1, Math.round((held - Date.now()) / 60000))} minutes.` : describeJob(j);
+    }
     else if (!done && cur.status === "pending") {
       // Nothing picked up yet: is the computer with the extension awake? (it checks in every minute)
       const dev = await env.DB.prepare("SELECT last_seen FROM devices WHERE member_id=? ORDER BY last_seen DESC LIMIT 1").bind(m.id).first().catch(() => null);
@@ -785,7 +820,7 @@ ${/like/i.test(it.kind + " " + it.where + " " + it.title) && !/likes? only/i.tes
   const empty = rr.running ? `${SCAN(true)}<p class="big" id="run-live"><span class="spinner" aria-hidden="true"></span>Your run is going: your Chime In extension is reading your channels. New cards appear here as soon as each one is found.</p>`
     : `<p class="big">Nothing waiting right now. ${rr.dailyToday ? "Today's run is done." : ""} Your next run is scheduled for ${esc(rr.next || "your run time")}.</p>${rr.dailyToday ? "" : `<p><button type="button" class="btn3 rerunb" id="start-now">Start today's run now</button></p><p class="m">You can use this once per calendar day to start today's run right away instead of waiting.</p>`}<p class="m" id="start-msg" role="status"></p>`;
   return `<section class="lead">${rr.running ? "" : SCAN(false)}${rerunBtn}
-<dialog id="rerun-dlg" class="dlg"><h2>Clear and re-run?</h2><p>This clears today's list and starts a fresh run now. Your Chime In extension reads your channels in Chrome, and new cards appear here as they're ready.</p><p class="m">You can do this once a day.${rr.left >= 90 ? "" : ` <b>${rr.left}</b> left this month.`}</p><div class="dbtns"><button type="button" class="btn3 rm" id="rerun-no">Cancel</button><button type="button" class="btn3 addc" id="rerun-yes">Yes, clear and re-run</button></div></dialog><div class="eye">Today ${esc(today)}</div><h1>Today's List</h1>${items.length ? '<p class="big">' : ""}${items.length ? (items.length - count("past")) + " new today" + (count("past") ? ", " + count("past") + " still open from the last 48 hours" : "") + ". Edit, approve or skip each one. Nothing is ever posted without your Approve: a Skool reply goes out right away from your browser; for other sites, Approve copies your reply and gives you a link to the post to paste it."  : ""}${items.length ? "</p>" : empty}
+<dialog id="rerun-dlg" class="dlg"><h2>Clear and re-run?</h2><p>This clears today's list and starts a fresh run now. Your Chime In extension reads your channels in Chrome, and new cards appear here as they're ready.</p><p class="m">You can do this once a day.${rr.left >= 90 ? "" : ` <b>${rr.left}</b> left this month.`}</p><div class="dbtns"><button type="button" class="btn3 rm" id="rerun-no">Cancel</button><button type="button" class="btn3 addc" id="rerun-yes">Yes, clear and re-run</button></div></dialog><div class="eye">Today ${esc(today)}</div><h1>Today's List</h1>${items.length ? '<p class="big">' : ""}${items.length ? (items.length - count("past")) + " new today" + (count("past") ? ", " + count("past") + " still open from the last 48 hours" : "") + ". Edit, approve or skip each one. Nothing is ever posted without your Approve: a Skool reply goes out right away" + (rr.cloud ? "" : " from your browser") + "; for other sites, Approve copies your reply and gives you a link to the post to paste it."  : ""}${items.length ? "</p>" : empty}
 </section>
 <div class="lcols"><div class="lmain">${filters}${cards}${runNotes(notes, true)}</div>
 <aside class="chat" id="chat"><div class="chead"><h2>Ask Chime In</h2><button type="button" class="cclose" id="chat-close" aria-label="Close chat">×</button></div><p class="m">Ask anything, or tell it what to change. For example: "never reply to posts about crypto", "stop reading the Knitting group", "make item 5 warmer", "run at 7am on weekdays".</p><div class="log" id="chat-log"></div><div class="cin"><textarea id="chat-q" rows="5" placeholder="Type a question… (Enter sends, Shift+Enter for a new line)" aria-label="Ask Chime In"></textarea><div class="cbtns"><button type="button" class="clr" id="chat-clear">Clear chat</button><button type="button" class="btn2" id="chat-go">Send</button></div></div></aside></div>

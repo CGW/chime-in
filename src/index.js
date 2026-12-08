@@ -870,7 +870,7 @@ async function handleMcp(request, env, url) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
     BETA_MODE = isBeta(env);
@@ -892,7 +892,7 @@ export default {
     if (path === "/welcome") return handleWelcome(request, env, url);
     if (path === "/setup" && request.method === "GET") return handleSetup(request, env, url);
     if (BETA_MODE && path.startsWith("/setup/")) return handleSetupFlow(request, env, url, path, await setupMember(request, env));
-    if (BETA_MODE && (path === "/account" || path.startsWith("/account/"))) return handleAccount(request, env, url, path, await setupMember(request, env));
+    if (BETA_MODE && (path === "/account" || path.startsWith("/account/"))) return handleAccount(request, env, url, path, await setupMember(request, env), ctx);
     if (path.startsWith("/compare/") && request.method === "GET") {
       const n = Array.from(crypto.getRandomValues(new Uint8Array(12)), (x) => x.toString(16).padStart(2, "0")).join("");
       const html = await comparePage(env, path.slice(9).replace(/[^a-z0-9_]/gi, ""));

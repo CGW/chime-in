@@ -297,3 +297,82 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   const src = await (await import("node:fs/promises")).readFile(SRC + "/../extension/work.js", "utf8");
   ok("extension 0.7.1 posts approved comments on Facebook and Instagram only with an approved item", /COMMENT_CHANNELS = \["facebook", "instagram", "skool"\]/.test(src) && /posting needs an approved item/.test(src) && /job.kind === "comment"/.test(src), "");
 }
+
+// Skool in the cloud for members (9 Dec): the Channels switch really saves, approved replies go through Skoolgrades,
+// and the privacy page says so.
+{
+  const cloud = await import(SRC + "/cloud.js");
+  cloud.setPauseForTests(async () => {});
+  const envK = { ...env, CHIMEIN_PARTNER_KEY: "k_test" };
+  const t = new Date().toISOString();
+  const H = (c) => c.repeat(32);
+  // A member who isn't an owner: off until they switch it on.
+  await DB.prepare("INSERT INTO members (id,key,email,access,active,created) VALUES ('m9','k9','m9@example.com','member',1,?)").bind(t).run();
+  await DB.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES ('m9',?,?)").bind(JSON.stringify({ setup: "complete", channels: ["skool"], timezone: "UTC" }), t).run();
+  const tok9 = "ws_" + "9".repeat(32);
+  await DB.prepare("INSERT INTO web_sessions (hash,member_id,kind,expires,created) VALUES (?,?,?,?,?)").bind(await sha(tok9), "m9", "setup", Date.now() + 1e9, t).run();
+  const ck9 = { cookie: "ci_setup=" + tok9 };
+  const page9 = async () => (await worker.fetch(new Request(O + "/account", { headers: ck9 }), envK)).text();
+  let h9 = await page9();
+  const csrf9 = (h9.match(/data-csrf="([a-f0-9]+)"/) || [])[1];
+  const st9 = async () => JSON.parse((await DB.prepare("SELECT json FROM member_settings WHERE member_id='m9'").first()).json);
+  const save9 = (body) => worker.fetch(new Request(O + "/account/save", { method: "POST", headers: { ...ck9, origin: O, "content-type": "application/json", "x-ci-csrf": csrf9 }, body: JSON.stringify(body) }), envK);
+  ok("members see the cloud switch off, with what it shares one click away", /data-k="skool_cloud">/.test(h9) && /Off: Skool runs in Chrome/.test(h9) && /href="\/privacy#skoolgrades"/.test(h9) && /from Dreamtech's servers/.test(h9), (h9.match(/class="cloudsk">[\s\S]{0,300}/) || [""])[0]);
+  ok("…and it isn't on for them until they switch it on", !(await cloud.skoolCloudOn(envK, "m9")));
+  let r9 = await save9({ skool_cloud: true });
+  ok("a member can switch Skool in the cloud on, and it stays on", r9.status === 200 && (await st9()).skool_cloud === true && (await cloud.skoolCloudOn(envK, "m9")) && /data-k="skool_cloud" checked>/.test(await page9()));
+  await DB.prepare("UPDATE member_settings SET json=? WHERE member_id='m9'").bind(JSON.stringify({ ...(await st9()), skool_cloud_state: "ok", skool_cloud_state_at: t, skool_cloud_hold: new Date(Date.now() + 9e5).toISOString() })).run();
+  await save9({ skool_cloud: true, run_time: "07:45" });
+  ok("saving something else leaves the Working status alone", (await st9()).skool_cloud_state === "ok" && (await st9()).run_time === "07:45");
+  ok("a pause after a warning shows on Channels", /Paused for about \d+ more minutes: Skool asked us to slow down/.test(await page9()));
+  await save9({ skool_cloud: false });
+  ok("switching it off turns it off, starts the status over, and doesn't clear a pause", (await st9()).skool_cloud === false && (await st9()).skool_cloud_state === "" && !!(await st9()).skool_cloud_hold && !(await cloud.skoolCloudOn(envK, "m9")));
+
+  // An owner (on by default) approves a reply on a card that knows where it goes.
+  const items = [
+    { n: 1, status: "waiting", platform: "skool", community: "Tech Mastery", kind: "reply", person: "Ana Bell", person_id: H("b"), gid: H("1"), root_id: H("2"), parent_id: H("3"), link: "https://www.skool.com/tech-mastery/welcome", original: "How do I start?", draft: "Ana, try the Projects tab first." },
+    { n: 2, status: "waiting", platform: "skool", community: "Tech Mastery", kind: "reply", person: "Old Card", link: "https://www.skool.com/tech-mastery/older", original: "Hi", draft: "Welcome in." },
+  ];
+  await DB.prepare("INSERT INTO members (id,key,email,access,active,created) VALUES ('m8','k8','owner8@example.com','owner',1,?)").bind(t).run();
+  await DB.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES ('m8',?,?)").bind(JSON.stringify({ setup: "complete", channels: ["skool"], timezone: "UTC" }), t).run();
+  const tok8 = "ws_" + "8".repeat(32);
+  await DB.prepare("INSERT INTO web_sessions (hash,member_id,kind,expires,created) VALUES (?,?,?,?,?)").bind(await sha(tok8), "m8", "setup", Date.now() + 1e9, t).run();
+  const ck8 = { cookie: "ci_setup=" + tok8 };
+  const csrf8 = ((await (await worker.fetch(new Request(O + "/account", { headers: ck8 }), envK)).text()).match(/data-csrf="([a-f0-9]+)"/) || [])[1];
+  await DB.prepare("INSERT INTO member_notes (member_id,file,content,updated) VALUES ('m8','Drafts',?,?)").bind(items.map((o) => "ITEM " + JSON.stringify(o)).join("\n"), t).run();
+  const waits = [];
+  const ctx = { waitUntil: (p) => waits.push(p) };
+  const saved = globalThis.fetch;
+  let sent = null;
+  globalThis.fetch = async (url, init) => { sent = { url: String(url), body: JSON.parse(init.body) }; return new Response(JSON.stringify({ ok: true, results: [{ ok: true, status: 200, body: "{\"id\":\"x\"}" }] }), { status: 200 }); };
+  const it = (body, c) => worker.fetch(new Request(O + "/account/item", { method: "POST", headers: { ...ck8, origin: O, "content-type": "application/json", "x-ci-csrf": csrf8 }, body: JSON.stringify(body) }), envK, c).then((x) => x.json());
+  let d = await it({ n: 2, do: "approve", force: true });
+  let job = JSON.parse((await DB.prepare("SELECT job FROM ext_jobs WHERE member_id='m8' AND batch LIKE 'post:%#2'").first()).job);
+  ok("a card from before (no ids) still goes to the extension, typed into Skool's box", d.posting && job.kind === "skool_comment" && !job.via && job.text === "Welcome in.");
+  d = await it({ n: 1, do: "approve", force: true });
+  const row = await DB.prepare("SELECT id, status, job FROM ext_jobs WHERE member_id='m8' AND batch LIKE 'post:%#1'").first();
+  job = JSON.parse(row.job);
+  ok("an approved reply goes through Skoolgrades as Skool's own comment call", d.posting && job.via === "cloud" && job.kind === "fetch" && job.method === "POST" && job.url === cloud.REPLY_URL && job.body.group_id === H("1") && job.body.root_id === H("2") && job.body.parent_id === H("3") && job.body.metadata.content === "[@Ana Bell](obj://user/" + H("b") + "), try the Projects tab first.\n" && job.approved_item === "1", row.job);
+  d = await it({ n: 1, do: "status" });
+  ok("while it waits it says Skoolgrades, not Chrome", !d.done && /Sending through your Skoolgrades connection/.test(d.message), JSON.stringify(d));
+  ok("the extension isn't given the cloud reply", !(await (await import(SRC + "/work.js")).handleWork(envK, new Request(O + "/ext/work"), { id: "m8" }, {})).jobs.some((j) => j.url === cloud.REPLY_URL));
+  // Approve again with the page's request context: it is sent right away, not at the next minute.
+  await DB.prepare("UPDATE ext_jobs SET status='pending' WHERE member_id='m8' AND job LIKE '%\"via\":\"cloud\"%'").run();
+  await DB.prepare("DELETE FROM ext_jobs WHERE member_id='m8' AND batch LIKE 'post:%#2'").run();
+  sent = null;
+  const n0 = waits.length;
+  await cloud.cloudTick(envK, 5000, "m8", { only: "post" });
+  d = await it({ n: 1, do: "status" });
+  ok("sent with the member's email and the comment call, and the card shows Posted", sent && sent.body.email === "owner8@example.com" && sent.body.ops[0].url === cloud.REPLY_URL && sent.body.ops[0].method === "POST" && sent.body.ops[0].body.post_type === "comment" && d.done && d.status === "posted", JSON.stringify(d));
+  // The kick: an Approve with a request context starts the send itself.
+  await DB.prepare("DELETE FROM member_notes WHERE member_id='m8' AND file='Drafts'").run();
+  await DB.prepare("INSERT INTO member_notes (member_id,file,content,updated) VALUES ('m8','Drafts',?,?)").bind("ITEM " + JSON.stringify({ ...items[0], n: 5 }), t).run();
+  sent = null;
+  d = await it({ n: 5, do: "approve", force: true }, ctx);
+  await Promise.all(waits.slice(n0));
+  d = await it({ n: 5, do: "status" });
+  ok("Approve sends it right away (no waiting for the next minute)", waits.length === n0 + 1 && sent && sent.body.ops[0].url === cloud.REPLY_URL && d.status === "posted", JSON.stringify(d));
+  globalThis.fetch = saved;
+  const pv = await (await worker.fetch(new Request(O + "/privacy"), env)).text();
+  ok("the privacy page explains Skool through Skoolgrades and reading message inboxes", /id="skoolgrades"/.test(pv) && /Your Skool sign-in stays in Skoolgrades/.test(pv) && /It is off unless you switch it on/.test(pv) && /your message inbox/.test(pv) && /Last updated 8 December 2026/.test(pv));
+}
