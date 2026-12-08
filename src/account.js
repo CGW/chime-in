@@ -24,17 +24,17 @@ const json = (o, status = 200) => new Response(JSON.stringify(o), { status, head
 const sameOrigin = (request, url) => { const o = request.headers.get("origin"); return !o || o === "null" || o === url.origin; };
 export const PLATFORMS = ["skool", "facebook", "instagram", "linkedin", "youtube", "substack"];
 export const LABEL = { skool: "Skool", facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn", youtube: "YouTube", substack: "Substack" };
-// Usage level (Christopher, 7 Dec): one Light / Medium / Heavy switch instead of a cap per channel.
+// Usage level (Christopher, 7 Dec; 25/50/75 since 8 Dec): one Light / Medium / Heavy switch instead of a cap per channel.
 // Each level sets the most replies per site per day and the size of the daily list.
 export const USAGE = {
-  light: { label: "Light", caps: { skool: 6, facebook: 4, linkedin: 3, instagram: 3, youtube: 3, substack: 3 }, max_items: 15, say: "Up to 15 items a day. Fewest replies, lowest chance a site notices a lot of activity, quickest to review (about 5 minutes)." },
-  medium: { label: "Medium", caps: { skool: 12, facebook: 8, linkedin: 6, instagram: 6, youtube: 5, substack: 5 }, max_items: 30, say: "Up to 30 items a day. A good daily rhythm for most people (about 10-15 minutes to review)." },
-  heavy: { label: "Heavy", caps: { skool: 20, facebook: 12, linkedin: 10, instagram: 10, youtube: 8, substack: 8 }, max_items: 50, say: "Up to 50 items a day. The most reach, but more to review (20-30 minutes) and more activity on each site, which sites can notice." },
+  light: { label: "Light", caps: { skool: 10, facebook: 6, linkedin: 5, instagram: 5, youtube: 4, substack: 4 }, max_items: 25, say: "Up to 25 items a day. Fewest replies, lowest chance a site notices a lot of activity, quickest to review (about 10 minutes)." },
+  medium: { label: "Medium", caps: { skool: 20, facebook: 12, linkedin: 10, instagram: 10, youtube: 8, substack: 8 }, max_items: 50, say: "Up to 50 items a day. A good daily rhythm for most people (about 20 minutes to review)." },
+  heavy: { label: "Heavy", caps: { skool: 30, facebook: 18, linkedin: 15, instagram: 15, youtube: 12, substack: 12 }, max_items: 75, say: "Up to 75 items a day. The most reach, but more to review (30-40 minutes) and more activity on each site, which sites can notice." },
 };
 export function usageOf(st) {
   if (st.usage && USAGE[st.usage]) return st.usage;
   const sk = Number((st.caps || {}).skool) || 15;
-  return sk <= 7 ? "light" : sk >= 18 ? "heavy" : "medium";
+  return sk <= 12 ? "light" : sk >= 26 ? "heavy" : "medium";
 }
 export const DEFAULT_CAPS = { skool: 15, facebook: 10, linkedin: 8, instagram: 8, youtube: 8, substack: 8 };
 const SWITCH = { skool: "https://www.skool.com/settings", facebook: "https://www.facebook.com/", instagram: "https://www.instagram.com/", linkedin: "https://www.linkedin.com/feed/", youtube: "https://www.youtube.com/account", substack: "https://substack.com/settings" };
@@ -243,13 +243,14 @@ async function accountPage(env, url, m) {
 
 <section><h2>Channels</h2>
 <p class="m">Your channels, as the Chime In extension sees them in this browser. A channel that's on is one Chime In uses. Flip a switch to turn it on (Chrome asks you to Allow the site the first time) or off. Recheck after signing in or switching accounts.</p>
-<div class="usage"><b>How much Chime In does each day</b><div class="seg">${Object.entries(USAGE).map(([k, u]) => `<label><input type="radio" name="usage" data-k="usage" value="${k}"${usageOf(st) === k ? " checked" : ""}><span>${u.label}</span></label>`).join("")}</div><p class="m" id="usage-say">${esc(USAGE[usageOf(st)].say)}</p></div>
+
 <div class="tbar"><button type="button" class="btn3 addc" id="ch-addall" hidden>Switch on all</button><button type="button" class="btn2" id="ch-all">Switch on and recheck all</button><span class="m" id="ch-msg" role="status"></span></div>
 <div class="tw"><table><thead><tr><th>Channel</th><th>Account</th><th>On</th><th></th><th>DMs</th></tr></thead><tbody id="ch-body">${chRows}</tbody></table></div>
 ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser || "")} · extension ${esc((ext.browsers[0] || {}).version || "")} · last seen ${esc(s((ext.browsers[0] || {}).last_seen).slice(0, 16).replace("T", " "))} UTC</p>` : `<p class="warn">No browser connected yet. <a href="/setup">Set up the extension</a>.</p>`}</section>
 
 </div>
 <div class="page" data-page="settings" hidden><section class="lead"><div class="eye">Your account</div><h1>Settings</h1><p class="big">Changes apply from the next daily run.</p></section>
+<section><div class="usage"><b>How much Chime In does each day</b><div class="seg">${Object.entries(USAGE).map(([k, u]) => `<label><input type="radio" name="usage" data-k="usage" value="${k}"${usageOf(st) === k ? " checked" : ""}><span>${u.label}</span></label>`).join("")}</div><p class="m" id="usage-say">${esc(USAGE[usageOf(st)].say)}</p></div></section>
 <section><h2>Daily run</h2><div class="grid">
 <label>Claude plan<select data-k="plan">${Object.keys(PLANS).map((p) => `<option${(st.plan || "Pro") === p || (s(st.plan).toLowerCase().replace(/\s/g, "") === p.toLowerCase().replace(/\s/g, "")) ? " selected" : ""}>${p}</option>`).join("")}</select></label>
 <label>Start time<input type="time" data-k="run_time" value="${esc(st.run_time || "05:30")}"></label>
