@@ -263,7 +263,7 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   const ex = await worker.fetch(new Request(O + "/account/rerun", { method: "POST", headers: { cookie: "ci_setup=" + tok4, origin: O, "content-type": "application/json", "x-ci-csrf": cs5 }, body: JSON.stringify({ expand: true }) }), env).then((x) => x.json());
   ok("Expand answers in plain words (here: Skool is switched off in the extension)", ex.ok && /switched off|Nothing more to read|Expanding today's list/.test(ex.message), JSON.stringify(ex));
   ok("the panel sits at the bottom, after the cards", pg5.indexOf('class="runnotes"') > pg5.indexOf('class="lmain"'));
-  ok("read channels get a tidy row: read / fresh / kept, badge, left-out chips", /rn-tile" style="background:#1877F2/.test(pg5) && /<b>6<\/b> read/.test(pg5) && /2 new cards/.test(pg5) && /rn-chip">5 promo/.test(pg5));
+  ok("read channels get a tidy row: read / fresh / kept, badge, left-out chips", /rn-logo" aria-hidden="true"><img src="https:\/\/www.facebook.com\/favicon.ico"/.test(pg5) && /<b>6<\/b> read/.test(pg5) && /2 new cards/.test(pg5) && /rn-chip">5 promo/.test(pg5));
 }
 
 // The bare address opens the app (sign-in when signed out).
