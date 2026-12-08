@@ -12,7 +12,7 @@
 // Groups they run are home spaces, never picked. Typed ids (hashtags, accounts) are left alone.
 
 const s = (x) => (x == null ? "" : String(x));
-export const FB_AUTO = 10;
+export const FB_AUTO = 15;
 export const FIT_MIN = 6;
 export const DEAD_READS = 3;
 const AUTO_CHANNELS = ["facebook", "skool"];

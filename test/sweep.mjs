@@ -167,7 +167,7 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   let st = JSON.parse((await DB.prepare("SELECT json FROM member_settings WHERE member_id='m1'").first()).json);
   st.watch = { ...(st.watch || {}), skool: ["knitting-circle"], facebook: ["g13", "#claude"] };
   st = await gf.autoPick(env, { id: "m1" }, st);
-  ok("Facebook: the best 10 on-theme groups ticked, off-theme unticked, typed ids kept", st.watch.facebook.filter((x) => x[0] === "g").length === 10 && st.watch.facebook.every((id) => id === "#claude" || +id.slice(1) <= 11), st.watch.facebook.join(","));
+  ok("Facebook: up to 15 on-theme groups ticked, off-theme unticked, typed ids kept", st.watch.facebook.filter((x) => x[0] === "g").length === 11 && st.watch.facebook.every((id) => id === "#claude" || +id.slice(1) <= 11), st.watch.facebook.join(","));
   ok("Skool: on-theme ticked, off-theme unticked", st.watch.skool.includes("claude-builders") && !st.watch.skool.includes("knitting-circle"), st.watch.skool.join(","));
   const next = { ...st, watch: { ...st.watch, facebook: st.watch.facebook.filter((id) => id !== "g1").concat("g13") } };
   gf.rememberUnticks(st, next);

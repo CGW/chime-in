@@ -315,7 +315,7 @@ ${m.access === "owner" ? `<div class="page" data-page="admin" hidden><section cl
 <div class="page" data-page="targets" hidden><section class="lead"><div class="eye">Your account</div><h1>Targets</h1></section>
 <section id="targets"><h2>Where Chime In listens</h2>
 <p class="m">Every community, group, account and hashtag Chime In knows for you. Tick the ones to watch: as many as you like, they're checked in rotation so every one is covered every few days. Rules come from what Chime In has read on each community's page.</p>
-<p class="m">Skool and Facebook: Chime In checks every group you\'ve joined against your themes and ticks the ones that fit (marked <b>Picked for you</b>), unticking the rest. Facebook keeps the best 10, since each is read every run. New groups you join are checked daily. Your own ticks win: untick a group and it stays off, tick one and it stays on. A pick that gives you nothing in 3 runs is swapped for the next-best group.</p>
+<p class="m">Skool and Facebook: Chime In checks every group you\'ve joined against your themes and ticks the ones that fit (marked <b>Picked for you</b>), unticking the rest. Facebook keeps the best 15, since each is read every run. New groups you join are checked daily. Your own ticks win: untick a group and it stays off, tick one and it stays on. A pick that gives you nothing in 3 runs is swapped for the next-best group.</p>
 <div class="tbar"><select id="t-p" aria-label="Platform"><option value="">All platforms</option>${PLATFORMS.map((p) => `<option value="${p}">${LABEL[p]}</option>`).join("")}</select>
 <input type="search" id="t-q" placeholder="Search names" aria-label="Search targets"><label class="sw"><input type="checkbox" id="t-w"> Watching only</label>
 <span class="m" id="t-n"></span></div>
