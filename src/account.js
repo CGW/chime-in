@@ -57,6 +57,8 @@ const DRAFTING = { "draft": "Draft every reply for me", "draft-own-note-first-el
 const DISCOVERY = { "weekly": "Weekly", "daily": "Up to 3 a day", "off": "Off" };
 export const csrfFor = async (tok) => (await sha256hex("account:" + tok)).slice(0, 32);
 
+// Post for me is on unless they switched it off (8 Dec, Christopher: "this should be auto-checked").
+const pfm = (st, p) => !(st.post_for_me && st.post_for_me[p] === false);
 export async function handleAccount(request, env0, url, path, m) {
   if (!m) return handleAccount2(request, env0, url, path, m);
   const { meterEnv, flushMeter } = await import("./compare.js");
@@ -219,6 +221,20 @@ async function accountPage(env, url, m) {
   const drafts = s((notes.find((x) => x.file === "Drafts") || {}).content);
   const targets = await buildTargets(db, m, st, groups);
   const pickNow = await (await import("./groupfit.js")).needsPick(env, m, st).catch(() => false);
+  // Promotion box empty but their offers are in their notes (SOT §3): write a first version for them, once
+  // (8 Dec, Christopher: "Promotions are empty even though I had added promotions").
+  if (!s(st.promotion).trim() && !st.promotion_auto && env.ANTHROPIC_API_KEY) {
+    try {
+      const { sectionOf } = await import("./chatdo.js");
+      const sot = s((await db.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='SOT'").bind(m.id).first() || {}).content);
+      const offers = sectionOf(sot, 3).replace(/^- \(added in setup[^)]*\)\s*$/gm, "").trim();
+      if (offers) {
+        const r = await askClaude(env, "haiku", "From the person's offers below, write their promotion setting for a social-listening tool: what to promote and when, in one or two plain sentences, at most 190 characters, first person, no hype, no emoji, nothing invented. Mention the main offer by name (and price or link only if given). Answer with the sentence only.", offers.slice(0, 4000));
+        const line = s(r.text).replace(/^["“]|["”]$/g, "").trim().slice(0, 200);
+        if (line) { st.promotion = line; st.promotion_auto = true; await db.prepare("UPDATE member_settings SET json=?, updated=? WHERE member_id=?").bind(JSON.stringify(st), new Date().toISOString(), m.id).run(); }
+      }
+    } catch (e) { console.warn("promotion prefill", e && e.message); }
+  }
   const nonce = rand(16);
   const csrf = await csrfFor(m._setupTok);
 
@@ -299,9 +315,9 @@ ${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser |
 <label>Promotion: what to promote, and when<textarea data-k="promotion" maxlength="200" rows="2">${esc(st.promotion || "")}</textarea></label>
 <p class="m">Promos only go out where a community's rules allow one that day. Skool's own communities are always write-it-yourself.</p>
 <h3 style="margin-top:18px">Post for me</h3>
-<p class="m">When you approve a reply, Chime In posts it for you through the extension (Chrome, extension 0.7.1 or newer). Skool always. Switch these on to have Facebook and Instagram replies posted too; off, the reply is copied and the post opens for you to paste. Instagram and Facebook watch for automated activity: posting a few approved replies a day, spaced out, keeps the risk low but not zero.</p>
-<label class="sw"><input type="checkbox" data-k="post_for_me" value="facebook"${st.post_for_me && st.post_for_me.facebook ? " checked" : ""}> Facebook</label>
-<label class="sw"><input type="checkbox" data-k="post_for_me" value="instagram"${st.post_for_me && st.post_for_me.instagram ? " checked" : ""}> Instagram</label>
+<p class="m">When you approve a reply, Chime In posts it for you through the extension (Chrome, extension 0.7.1 or newer). Skool always. Facebook and Instagram replies are posted too; switch one off and its replies are copied and the post opens for you to paste. Instagram and Facebook watch for automated activity: posting a few approved replies a day, spaced out, keeps the risk low but not zero.</p>
+<label class="sw"><input type="checkbox" data-k="post_for_me" value="facebook"${pfm(st, "facebook") ? " checked" : ""}> Facebook</label>
+<label class="sw"><input type="checkbox" data-k="post_for_me" value="instagram"${pfm(st, "instagram") ? " checked" : ""}> Instagram</label>
 <p class="m">Limits: up to 5 Instagram and 10 Facebook replies posted for you in any 24 hours. After that, you post the rest yourself (the reply is copied and the post opens).</p></section>
 
 <section><h2>Your own spaces</h2><p class="m">Communities, pages and accounts you run. Chime In checks these first every run.</p><div class="lists">${listBlock("home", "Home", HINTS)}</div></section>
@@ -361,7 +377,7 @@ async function postedToday(env, m, p) {
 // "Post for me" is on for this site, the browser's extension can do it (0.7.1+), and today's limit isn't reached.
 async function canPostFor(env, m, p) {
   const { settings: st } = await getSettings(env, m.id);
-  if (!(st.post_for_me && st.post_for_me[p])) return false;
+  if (!pfm(st, p)) return false;
   if (POST_PER_DAY[p] && (await postedToday(env, m, p)) >= POST_PER_DAY[p]) return "limit";
   const ext = await extStatus(env, m).catch(() => null);
   const v = s(ext && ext.browsers && ext.browsers[0] && ext.browsers[0].version);
