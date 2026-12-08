@@ -1100,7 +1100,10 @@ function showPanel(){var r=document.documentElement,id=r.getAttribute('data-chim
   // 0.7.0+: this page draws the channels; the extension only draws the switch that asks Chrome for site access.
   if(CI.less(r.getAttribute('data-chimein-version')||'0',CI_MIN)){chMsg.textContent='Please update your Chime In extension to '+CI_MIN+' or newer: open chrome://extensions, click the reload arrow on Chime In, then reload this page.';return;}
   panelOn=true;
-  fetch('/account/status').then(function(x){return x.json()}).then(paint).catch(function(){});}
+  // What this browser's extension really has switched on wins over the last report the server got.
+  Promise.all([fetch('/account/status').then(function(x){return x.json()}),CI.call('state')]).then(function(r){var st=r[0],ex=r[1];
+    if(ex&&ex.channels&&st&&st.channels){for(var k in ex.channels){var e=ex.channels[k],c=st.channels[k]=st.channels[k]||{};if(!e.enabled){c.enabled=false;c.state='off';c.status='Off';c.found='';c.account_name='';}}}
+    paint(st);}).catch(function(){});}
 var frames={};
 function allowFrame(key,params,cls){var f=frames[key],src=CI.allowSrc(params);if(!f){f=document.createElement('iframe');f.className=cls||'';f.title=params.label||'Switch';frames[key]=f;}if(f.getAttribute('src')!==src)f.setAttribute('src',src);return f;}
 // Draw (or update) the extension's switches and the "switch on" button from the latest status.
