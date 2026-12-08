@@ -340,7 +340,7 @@ export async function handleExt(request, env, url, path) {
   if (path === "/ext/me" && request.method === "GET") return json(await meFor(env, d, m));
   if (path === "/ext/channels" && request.method === "POST") { await saveChannels(env, d, m, b); return json({ ok: true, ...(await meFor(env, d, m)) }); }
   // The extension asks every minute whether Claude wants a recheck. One read; a write only when there is one.
-  if (path === "/ext/work") return json(await handleWork(env, request, m, b));
+  if (path === "/ext/work") return json(await handleWork(env, request, m, b, d));
   if (path === "/ext/poll" && request.method === "GET") {
     const r = s(d.recheck);
     // "Last seen" at most every 5 minutes (one small write), so the app can tell when the computer is asleep.

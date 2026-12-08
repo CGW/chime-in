@@ -32,7 +32,7 @@ export async function workCount(env, memberId) {
 }
 
 // GET /ext/work: hand out up to 25 jobs. POST /ext/work {results}: store what came back.
-export async function handleWork(env, request, m, b) {
+export async function handleWork(env, request, m, b, dev) {
   const db = env.DB;
   if (request.method === "POST") {
     const results = Array.isArray(b.results) ? b.results.slice(0, 25) : [];
@@ -61,7 +61,11 @@ export async function handleWork(env, request, m, b) {
   // a paused channel's jobs wait too.
   const ver = s(request && request.headers && request.headers.get ? request.headers.get("x-ci-version") : "") || "0.6.0";
   const paused = await pausedChannels(env);
-  rows = rows.filter((r) => { let j = {}; try { j = JSON.parse(r.job); } catch {} return !(j.min_version && versionLess(ver, j.min_version)) && !(paused.size && paused.has(chOf(j.url))); });
+  // Several Chime In extensions on one account (e.g. a store copy and a test copy, or two computers): each only
+  // gets jobs for the channels it has switched on, so a copy with a channel off never takes (and fails) them.
+  let mine = null;
+  if (dev && dev.id) { try { mine = new Set((await db.prepare("SELECT channel FROM device_channels WHERE device_id=? AND enabled=1").bind(dev.id).all()).results.map((x) => x.channel)); } catch { mine = null; } }
+  rows = rows.filter((r) => { let j = {}; try { j = JSON.parse(r.job); } catch {} const c = chOf(j.url); return !(j.min_version && versionLess(ver, j.min_version)) && !(paused.size && paused.has(c)) && !(mine && c && !mine.has(c)); });
   if (rows.length) await db.batch(rows.map((r) => db.prepare("UPDATE ext_jobs SET status='sent', sent_at=?, tries=tries+1 WHERE id=?").bind(now(), r.id)));
   return { jobs: rows.map((r) => ({ id: r.id, ...JSON.parse(r.job) })) };
 }
