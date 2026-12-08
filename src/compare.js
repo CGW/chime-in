@@ -61,7 +61,11 @@ What they wrote:
 """${s(t.original).slice(0, 3000)}"""`;
 }
 
+// Text cut with .slice() can split an emoji in half; the API rejects the leftover half ("unexpected end of hex
+// escape"), so lone surrogates are dropped before sending (8 Dec: broke Ask Chime In).
+const whole = (x) => s(x).replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
 export async function call(env, model, sys, msg) {
+  sys = whole(sys); msg = whole(msg);
   const r = await fetch(API, {
     method: "POST",
     headers: { "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" },
