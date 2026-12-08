@@ -14,6 +14,9 @@
 const s = (x) => (x == null ? "" : String(x));
 export const FB_AUTO = 15;
 export const FIT_MIN = 6;
+// Facebook judges from the group name only, so it fills up to FB_AUTO with the best groups scoring FB_MIN or more.
+export const FB_MIN = 4;
+const MIN = { facebook: FB_MIN, skool: 5 };
 export const DEAD_READS = 3;
 const AUTO_CHANNELS = ["facebook", "skool"];
 const CAP = { facebook: FB_AUTO, skool: 80 };
@@ -29,7 +32,7 @@ async function sot(env, memberId) {
 export async function scoreGroups(env, m) {
   if (!env.ANTHROPIC_API_KEY) return 0;
   const db = env.DB;
-  const rows = (await db.prepare(`SELECT channel, group_id, name, about FROM member_groups WHERE member_id=? AND channel IN (${AUTO_CHANNELS.map(() => "?").join(",")}) AND (fit IS NULL OR fit<0) AND COALESCE(admin,0)=0 LIMIT 240`).bind(m.id, ...AUTO_CHANNELS).all().catch(() => ({ results: [] }))).results || [];
+  const rows = (await db.prepare(`SELECT channel, group_id, name, about FROM member_groups WHERE member_id=? AND channel IN (${AUTO_CHANNELS.map(() => "?").join(",")}) AND (fit IS NULL OR fit<0) AND COALESCE(admin,0)=0 LIMIT 800`).bind(m.id, ...AUTO_CHANNELS).all().catch(() => ({ results: [] }))).results || [];
   if (!rows.length) return 0;
   const notes = (await sot(env, m.id)).slice(0, 3500);
   if (!notes.trim()) return 0; // no themes yet (setup not done): score later
@@ -68,7 +71,7 @@ export async function autoPick(env, m, st) {
     for (const id of oldAuto) if (dead.has(id) && !keep.includes(id)) dropped.add(id);
     next.auto_dropped[p] = [...dropped].slice(-300);
     const room = Math.max(0, CAP[p] - keep.filter((id) => known.has(id)).length);
-    const picks = groups.filter((g) => g.fit >= FIT_MIN).map((g) => String(g.group_id)).filter((id) => !no.has(id) && !dropped.has(id) && !keep.includes(id)).slice(0, room);
+    const picks = groups.filter((g) => g.fit >= MIN[p]).map((g) => String(g.group_id)).filter((id) => !no.has(id) && !dropped.has(id) && !keep.includes(id)).slice(0, room);
     const typed = (next.watch[p] || []).map(String).filter((id) => !known.has(id) && !no.has(id));
     next.watch[p] = [...new Set(keep.filter((id) => !no.has(id)).concat(picks, typed))];
     next.auto_watch[p] = picks;
@@ -110,4 +113,12 @@ export async function dailyGroupRecheck(env, memberId, st, day, nowMin, runMin) 
   const on = ((await db.prepare("SELECT channel FROM device_channels WHERE device_id=? AND enabled=1 AND state='ready' AND channel IN ('skool','facebook')").bind(d.id).all().catch(() => ({ results: [] }))).results || []).map((r) => r.channel);
   await db.prepare("UPDATE devices SET groups_req=?, recheck=? WHERE id=?").bind(day, on.length ? JSON.stringify({ channels: on, groups: true, disable: [], at: new Date().toISOString() }) : "", d.id).run();
   return on.length > 0;
+}
+
+// Targets page opened: anything left to score or pick? (then the page asks for a pick right away)
+export async function needsPick(env, m, st) {
+  const r = await env.DB.prepare(`SELECT COUNT(*) AS n FROM member_groups WHERE member_id=? AND channel IN ('skool','facebook') AND (fit IS NULL OR fit<0) AND COALESCE(admin,0)=0`).bind(m.id).first().catch(() => null);
+  if (r && r.n > 0) return true;
+  const any = await env.DB.prepare(`SELECT channel FROM member_groups WHERE member_id=? AND channel IN ('skool','facebook') GROUP BY channel`).bind(m.id).all().catch(() => ({ results: [] }));
+  return (any.results || []).some((x) => !((st.auto_watch || {})[x.channel]));
 }

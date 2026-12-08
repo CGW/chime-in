@@ -70,6 +70,13 @@ async function handleAccount2(request, env, url, path, m) {
   }
   if (path === "/account" && request.method === "GET") return accountPage(env, url, m);
   if (path === "/account/save" && request.method === "POST") return accountSave(request, env, url, m);
+  if (path === "/account/targets/pick" && request.method === "POST") {
+    // Targets opened with groups not yet scored or picked: do it now instead of waiting for the next run.
+    if (!sameOrigin(request, url) || request.headers.get("x-ci-csrf") !== (await csrfFor(m._setupTok))) return json({ error: "bad_token" }, 403);
+    const gf = await import("./groupfit.js");
+    try { await gf.scoreGroups(env, m); const { settings: st } = await getSettings(env, m.id); await gf.autoPick(env, m, st); return json({ ok: true }); }
+    catch (e) { return json({ ok: false, message: String(e && e.message).slice(0, 160) }); }
+  }
   // Log out: end this browser's session and go back to the sign-in page.
   if (path === "/account/logout" && request.method === "POST") {
     if (!sameOrigin(request, url)) return json({ error: "forbidden" }, 403);
@@ -211,6 +218,7 @@ async function accountPage(env, url, m) {
   const notes = (await db.prepare("SELECT file, content, updated FROM member_notes WHERE member_id=?").bind(m.id).all()).results;
   const drafts = s((notes.find((x) => x.file === "Drafts") || {}).content);
   const targets = await buildTargets(db, m, st, groups);
+  const pickNow = await (await import("./groupfit.js")).needsPick(env, m, st).catch(() => false);
   const nonce = rand(16);
   const csrf = await csrfFor(m._setupTok);
 
@@ -315,7 +323,7 @@ ${m.access === "owner" ? `<div class="page" data-page="admin" hidden><section cl
 <div class="page" data-page="targets" hidden><section class="lead"><div class="eye">Your account</div><h1>Targets</h1></section>
 <section id="targets"><h2>Where Chime In listens</h2>
 <p class="m">Every community, group, account and hashtag Chime In knows for you. Tick the ones to watch: as many as you like, they're checked in rotation so every one is covered every few days. Rules come from what Chime In has read on each community's page.</p>
-<p class="m">Skool and Facebook: Chime In checks every group you\'ve joined against your themes and ticks the ones that fit (marked <b>Picked for you</b>), unticking the rest. Facebook keeps the best 15, since each is read every run. New groups you join are checked daily. Your own ticks win: untick a group and it stays off, tick one and it stays on. A pick that gives you nothing in 3 runs is swapped for the next-best group.</p>
+<p class="m">Skool and Facebook: Chime In checks every group you\'ve joined against your themes and ticks the ones that fit (marked <b>Picked for you</b>), unticking the rest. Facebook keeps the best 15, since each is read every run. New groups you join are checked daily. Your own ticks win: untick a group and it stays off, tick one and it stays on. A pick that gives you nothing in 3 runs is swapped for the next-best group.</p>${pickNow ? `<p class="m" id="t-picking" data-pick="1"><span class="spin" aria-hidden="true"></span>Choosing your groups… this takes about half a minute the first time.</p>` : ""}
 <div class="tbar"><select id="t-p" aria-label="Platform"><option value="">All platforms</option>${PLATFORMS.map((p) => `<option value="${p}">${LABEL[p]}</option>`).join("")}</select>
 <input type="search" id="t-q" placeholder="Search names" aria-label="Search targets"><label class="sw"><input type="checkbox" id="t-w"> Watching only</label>
 <span class="m" id="t-n"></span></div>
@@ -978,6 +986,7 @@ document.addEventListener('click',function(e){var a=e.target.closest&&e.target.c
 // Log out (bottom of the left menu).
 (function(){var b=document.getElementById('logout');if(!b)return;b.addEventListener('click',function(){b.disabled=true;busy(b,'Logging out…');fetch('/account/logout',{method:'POST'}).then(function(){location.href='/setup';},function(){location.href='/setup';});});})();
 // Admin tab (owners): list members, give and remove access.
+(function(){var tp=document.getElementById('t-picking');if(!tp)return;var a=document.getElementById('acct');var k='ciPicked';try{if(sessionStorage.getItem(k)){tp.textContent='Your groups will be finished on your next run.';return;}sessionStorage.setItem(k,'1');}catch(e){}fetch('/account/targets/pick',{method:'POST',headers:{'content-type':'application/json','x-ci-csrf':a.dataset.csrf},body:'{}'}).then(function(r){return r.json()}).then(function(d){if(d&&d.ok){location.hash='targets';location.reload();}else{tp.textContent='Couldn\u2019t choose your groups just now'+(d&&d.message?' ('+d.message+')':'')+'. They\u2019ll be chosen on your next run.';}}).catch(function(){tp.textContent='Your groups will be chosen on your next run.';});})();
 (function(){var body=document.getElementById('ad-body');if(!body)return;var msg=document.getElementById('ad-msg'),H2=function(){return {'content-type':'application/json','x-ci-csrf':document.getElementById('acct').dataset.csrf};};
 function td(x){var c=document.createElement('td');c.textContent=x==null?'':String(x);return c;}
 function load(){fetch('/account/admin/members').then(function(r){return r.json()}).then(function(d){body.textContent='';(d.members||[]).forEach(function(mm){var tr=document.createElement('tr');var u=document.createElement('td');if(mm.name){var nm=document.createElement('div');nm.className='ad-n';nm.textContent=mm.name;u.appendChild(nm);}var em=document.createElement('div');em.className='ad-e';em.textContent=mm.email;u.appendChild(em);tr.appendChild(u);[(mm.active?'':'off · ')+mm.access,mm.setup,mm.extension?String(mm.extension).slice(0,10):'-',(mm.credits||0).toLocaleString('en-US')+' ($'+(mm.ai_usd||0).toFixed(2)+')',mm.created].forEach(function(x){tr.appendChild(td(x));});var c=document.createElement('td');var cw=document.createElement('div');cw.className='ad-b';c.appendChild(cw);c=cw;if(mm.active){var w=document.createElement('button');w.type='button';w.className='btn3';w.textContent='Send welcome email';w.onclick=function(){if(!confirm('Send the welcome email to '+mm.email+'?'))return;act('welcome',mm.email);};c.appendChild(w);}if(mm.active&&mm.access!=='owner'){var b=document.createElement('button');b.type='button';b.className='btn3 rm';b.textContent='Remove access';b.onclick=function(){if(!confirm('Remove Chime In access for '+mm.email+'?'))return;act('revoke',mm.email);};c.appendChild(b);}else if(!mm.active){var g=document.createElement('button');g.type='button';g.className='btn3';g.textContent='Give access again';g.onclick=function(){act('grant',mm.email);};c.appendChild(g);}tr.appendChild(c.parentNode);body.appendChild(tr);});}).catch(function(){body.innerHTML='<tr><td colspan="7" class="m">Couldn\u2019t load the members.</td></tr>';});}
