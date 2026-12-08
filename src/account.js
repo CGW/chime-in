@@ -159,6 +159,19 @@ async function accountSave(request, env, url, m) {
   const next = { ...cur, ...clean };
   // Per-platform maps merge, so a platform the page didn't show keeps what it had.
   for (const k of ["caps", "dms", "home", "watch"]) if (clean[k]) next[k] = { ...(cur[k] || {}), ...clean[k] };
+  if (clean.watch) {
+    // Only boxes they changed on the page count (watch_was: what was ticked when the page loaded), so picks the AI
+    // made after the page loaded aren't taken as unticked.
+    const { rememberUnticks } = await import("./groupfit.js");
+    const was = b.watch_was && typeof b.watch_was === "object" ? b.watch_was : null;
+    rememberUnticks(was ? { ...cur, watch: { ...(cur.watch || {}), ...was } } : cur, next);
+    if (was) for (const p of Object.keys(next.watch || {})) {
+      // keep the AI's newer picks that the page never showed
+      const shown = new Set((was[p] || []).map(String).concat((b.watch[p] || []).map(String)));
+      const newer = ((cur.auto_watch || {})[p] || []).map(String).filter((id) => !shown.has(id) && !((next.unwatch || {})[p] || []).includes(id));
+      if (newer.length) next.watch[p] = [...new Set(next.watch[p].concat(newer))];
+    }
+  }
   // The scheduled task in Claude has its own time: flag a change so Claude reminds them and can move it.
   if ((clean.run_time && clean.run_time !== cur.run_time) || (clean.run_days && JSON.stringify(clean.run_days) !== JSON.stringify(cur.run_days || [])) || (clean.timezone && clean.timezone !== cur.timezone)) {
     if (cur.setup === "complete") next.schedule_dirty = true;
@@ -302,6 +315,7 @@ ${m.access === "owner" ? `<div class="page" data-page="admin" hidden><section cl
 <div class="page" data-page="targets" hidden><section class="lead"><div class="eye">Your account</div><h1>Targets</h1></section>
 <section id="targets"><h2>Where Chime In listens</h2>
 <p class="m">Every community, group, account and hashtag Chime In knows for you. Tick the ones to watch: as many as you like, they're checked in rotation so every one is covered every few days. Rules come from what Chime In has read on each community's page.</p>
+<p class="m">Skool and Facebook: Chime In checks every group you\'ve joined against your themes and ticks the ones that fit (marked <b>Picked for you</b>), unticking the rest. Facebook keeps the best 10, since each is read every run. New groups you join are checked daily. Your own ticks win: untick a group and it stays off, tick one and it stays on. A pick that gives you nothing in 3 runs is swapped for the next-best group.</p>
 <div class="tbar"><select id="t-p" aria-label="Platform"><option value="">All platforms</option>${PLATFORMS.map((p) => `<option value="${p}">${LABEL[p]}</option>`).join("")}</select>
 <input type="search" id="t-q" placeholder="Search names" aria-label="Search targets"><label class="sw"><input type="checkbox" id="t-w"> Watching only</label>
 <span class="m" id="t-n"></span></div>
@@ -785,6 +799,7 @@ async function buildTargets(db, m, st, groups) {
   for (const g of groups) put(g.channel, g.group_id, g, {});
   for (const [p, ids] of Object.entries(st.watch || {})) for (const id of ids || []) put(p, id, byKey.get(p + "|" + id), { watch: true });
   for (const [p, ids] of Object.entries(st.home || {})) for (const id of ids || []) put(p, id, byKey.get(p + "|" + id), { home: true });
+  for (const [p, ids] of Object.entries(st.auto_watch || {})) for (const id of ids || []) { const r = rows.get(p + "|" + id); if (r) r.auto = true; }
   const list = [...rows.values()].filter((r) => PLATFORMS.includes(r.p));
   for (const r of list) { try { r.key = r.url ? communityKey(r.p, r.url).key : ""; } catch (e) { r.key = ""; } }
   const rules = new Map();
@@ -820,8 +835,8 @@ const isCommunity = (r) => r.p === "skool" || r.p === "facebook" || (r.p === "li
 function targetRow(r) {
   const name = r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.name)}</a>` : esc(r.name);
   const last = r.last ? esc(s(r.last).slice(0, 10)) : r.watch ? "not yet" : "";
-  return `<tr data-p="${r.p}" data-id="${esc(r.id)}" data-s="${esc((r.name + " " + r.id).toLowerCase())}"><td>${r.home ? "" : `<input type="checkbox" aria-label="Watch ${esc(r.name)}"${r.watch ? " checked" : ""}>`}</td>
-<td>${esc(LABEL[r.p])}</td><td>${name}${r.home ? '<span class="tag home">Yours</span>' : ""}${r.name !== r.id && !/^\d+$/.test(r.id) ? ` <span class="m">${esc(r.id)}</span>` : ""}</td>
+  return `<tr data-p="${r.p}" data-id="${esc(r.id)}" data-w0="${r.watch ? 1 : 0}" data-s="${esc((r.name + " " + r.id).toLowerCase())}"><td>${r.home ? "" : `<input type="checkbox" aria-label="Watch ${esc(r.name)}"${r.watch ? " checked" : ""}>`}</td>
+<td>${esc(LABEL[r.p])}</td><td>${name}${r.home ? '<span class="tag home">Yours</span>' : ""}${r.auto && r.watch ? '<span class="tag auto" title="Chime In picked this group because it matches your themes. Untick it and it won\'t be picked again.">Picked for you</span>' : ""}${r.name !== r.id && !/^\d+$/.test(r.id) ? ` <span class="m">${esc(r.id)}</span>` : ""}</td>
 <td>${r.members ? Number(r.members).toLocaleString("en-US") : ""}</td><td class="r">${r.home ? '<span class="m">your own space</span>' : r.rules ? esc(r.rules) : isCommunity(r) ? '<span class="m">rules not read yet</span>' : '<span class="m">account or hashtag: no group rules</span>'}</td><td class="m">${last}</td></tr>`;
 }
 
@@ -927,7 +942,7 @@ input.num{width:72px}textarea{resize:vertical}input[type=checkbox]{width:17px;he
 .x{border:none;background:none;color:#9A3412;font-size:18px;cursor:pointer;padding:0 6px}.add{display:flex;flex-wrap:wrap;gap:6px}.add select{flex:1 1 100%}.add input{flex:1}
 .tbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0}.tbar select,.tbar input[type=search]{width:auto;min-width:180px}.tbar label{margin:0}
 .tt{max-height:560px;overflow:auto;border:1px solid #F0EBE3;border-radius:12px}.tt table{margin:0}.tt thead th{position:sticky;top:0;background:#fff;z-index:1}
-.tt td{font-size:13.5px}.tt td.r{color:#45403A;max-width:300px}.tag{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 8px;border-radius:999px;background:#F3F0EB;color:#6B645B;margin-left:6px}.tag.home{background:#FDF0E7;color:#9A3412}
+.tt td{font-size:13.5px}.tt td.r{color:#45403A;max-width:300px}.tag{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 8px;border-radius:999px;background:#F3F0EB;color:#6B645B;margin-left:6px}.tag.home{background:#FDF0E7;color:#9A3412}.tag.auto{background:#ECF6EE;color:#166534}
 .tadd{margin-top:10px;max-width:640px}.tadd select{flex:0 0 140px}
 .btn3{background:#fff;border:1px solid #DDD5C9;border-radius:8px;padding:5px 10px;font:600 12.5px Inter,sans-serif;cursor:pointer;margin-right:4px}.btn3.rm{color:#9A3412}.btn3.addc{background:#B54A22;color:#fff;border-color:#B54A22}.btn3:disabled{opacity:.5}.clsteps{display:flex;flex-direction:column;gap:14px;padding-left:22px;max-width:640px;line-height:1.55}.clsteps .btn3{margin-top:8px;display:inline-block;padding:9px 16px;font-size:14px}.btn3.addc:disabled{background:#D6D0C7;border-color:#D6D0C7;color:#fff;opacity:1;cursor:default}
 .acts{white-space:nowrap}.swc{width:76px}.swc iframe{width:72px;height:44px;border:0;display:block;background:transparent}.addnote{white-space:normal;max-width:240px;margin-top:6px;color:#9A3412}.chn{white-space:nowrap}.chn img{vertical-align:middle;margin-right:10px;border-radius:5px}.mk{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;margin-right:10px;border-radius:5px;background:#F3F0EB;color:#6B645B;font-size:10px;font-weight:700;vertical-align:middle}
@@ -1064,7 +1079,7 @@ function collect(){
     else{o[k]=el.value;}});
   q('.plist').forEach(function(box){o[box.dataset.kind][box.dataset.p]=Array.prototype.map.call(box.querySelectorAll('li'),function(li){return li.dataset.id});});
   delete o.watch;o.watch={};
-  q('#t-body tr').forEach(function(tr){var p=tr.dataset.p;o.watch[p]=o.watch[p]||[];var c=tr.querySelector('input[type=checkbox]');if(c&&c.checked)o.watch[p].push(tr.dataset.id);});
+  o.watch_was={};q('#t-body tr').forEach(function(tr){var p=tr.dataset.p;o.watch[p]=o.watch[p]||[];o.watch_was[p]=o.watch_was[p]||[];var c=tr.querySelector('input[type=checkbox]');if(c&&c.checked)o.watch[p].push(tr.dataset.id);if(tr.dataset.w0==='1')o.watch_was[p].push(tr.dataset.id);});
   return o;}
 var tp=document.getElementById('t-p'),tq=document.getElementById('t-q'),tw=document.getElementById('t-w'),tn=document.getElementById('t-n'),tb=document.getElementById('t-body');
 function filt(){var p=tp.value,s=tq.value.toLowerCase().trim(),w=tw.checked,n=0,wn=0;

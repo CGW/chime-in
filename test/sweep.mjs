@@ -147,3 +147,38 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const sw = await import(SRC + "/sweep.js");
   ok("monthly allowance is 2,000 cards", sw.MONTHLY_ITEMS === 2000 && typeof sw.usageThisMonth === "function");
 }
+
+// Groups picked for you (8 Dec): Skool and Facebook scored, AI ticks fits and unticks the rest, their own ticks win,
+// dead picks swapped, daily list re-read.
+{
+  const gf = await import(SRC + "/groupfit.js");
+  const t = new Date().toISOString();
+  for (let i = 1; i <= 14; i++) await DB.prepare("INSERT INTO member_groups (member_id,channel,group_id,name,url,members,imported_at) VALUES ('m1','facebook',?,?,?,?,?)").bind("g" + i, (i <= 11 ? "Claude for small business owners " : "Rome bikes for sale ") + i, "https://www.facebook.com/groups/g" + i + "/", 1000 - i, t).run();
+  for (const [id, name] of [["claude-builders", "Claude builders"], ["knitting-circle", "Knitting circle"]]) await DB.prepare("INSERT OR REPLACE INTO member_groups (member_id,channel,group_id,name,url,members,imported_at) VALUES ('m1','skool',?,?,?,50,?)").bind(id, name, "https://www.skool.com/" + id, t).run();
+  const saved = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const b = JSON.parse(init.body); const msg = b.messages[0].content;
+    const lines = msg.split("GROUPS:\n")[1].split("\n").map((l) => { const m = l.match(/^(\d+)\. (.*)/); return m ? m[1] + "|" + (/Claude/.test(m[2]) ? 8 : 1) : ""; }).filter(Boolean);
+    return new Response(JSON.stringify({ content: [{ type: "text", text: lines.join("\n") }], usage: { input_tokens: 100, output_tokens: 20 } }), { status: 200 });
+  };
+  const n = await gf.scoreGroups(env, { id: "m1" });
+  globalThis.fetch = saved;
+  ok("new Skool and Facebook groups are scored once", n >= 16 && (await gf.scoreGroups(env, { id: "m1" })) === 0, String(n));
+  let st = JSON.parse((await DB.prepare("SELECT json FROM member_settings WHERE member_id='m1'").first()).json);
+  st.watch = { ...(st.watch || {}), skool: ["knitting-circle"], facebook: ["g13", "#claude"] };
+  st = await gf.autoPick(env, { id: "m1" }, st);
+  ok("Facebook: the best 10 on-theme groups ticked, off-theme unticked, typed ids kept", st.watch.facebook.filter((x) => x[0] === "g").length === 10 && st.watch.facebook.every((id) => id === "#claude" || +id.slice(1) <= 11), st.watch.facebook.join(","));
+  ok("Skool: on-theme ticked, off-theme unticked", st.watch.skool.includes("claude-builders") && !st.watch.skool.includes("knitting-circle"), st.watch.skool.join(","));
+  const next = { ...st, watch: { ...st.watch, facebook: st.watch.facebook.filter((id) => id !== "g1").concat("g13") } };
+  gf.rememberUnticks(st, next);
+  await DB.prepare("INSERT INTO member_sweeps (member_id,platform,group_id,last_swept,reads,found) VALUES ('m1','facebook','g2',?,3,0)").bind(t).run();
+  st = await gf.autoPick(env, { id: "m1" }, next);
+  ok("their untick stays off, their tick stays on, a pick with no cards in 3 reads is swapped", !st.watch.facebook.includes("g1") && st.watch.facebook.includes("g13") && !st.watch.facebook.includes("g2") && st.watch.facebook.includes("g11"), st.watch.facebook.join(","));
+  ok("daily group-list re-read: not before an hour ahead of the run", !(await gf.dailyGroupRecheck(env, "m1", st, "2030-01-02", 7 * 60, 9 * 60)));
+  await DB.prepare("UPDATE devices SET recheck='' WHERE id='d1'").run();
+  const asked = await gf.dailyGroupRecheck(env, "m1", st, "2030-01-02", 8 * 60 + 5, 9 * 60);
+  const dev = await DB.prepare("SELECT recheck, groups_req FROM devices WHERE id='d1'").first();
+  ok("daily group-list re-read asks the extension for Skool and Facebook lists, once a day", asked && /"groups":true/.test(dev.recheck) && /facebook/.test(dev.recheck) && /skool/.test(dev.recheck) && dev.groups_req === "2030-01-02", dev.recheck);
+  await DB.prepare("UPDATE devices SET recheck='' WHERE id='d1'").run();
+  ok("…and not twice the same day", !(await gf.dailyGroupRecheck(env, "m1", st, "2030-01-02", 8 * 60 + 20, 9 * 60)));
+}

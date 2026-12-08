@@ -20,6 +20,11 @@ export const WORK_MIGRATIONS = [
   // Groups they run (Skool marks their role) and each group's description, from the extension's channel check.
   `ALTER TABLE member_groups ADD COLUMN admin INTEGER DEFAULT 0`,
   `ALTER TABLE member_groups ADD COLUMN about TEXT DEFAULT ''`,
+  // Groups picked for you (src/groupfit.js): fit score per group, reads and cards per place, daily group-list re-read.
+  `ALTER TABLE member_groups ADD COLUMN fit INTEGER DEFAULT -1`,
+  `ALTER TABLE member_sweeps ADD COLUMN reads INTEGER DEFAULT 0`,
+  `ALTER TABLE member_sweeps ADD COLUMN found INTEGER DEFAULT 0`,
+  `ALTER TABLE devices ADD COLUMN groups_req TEXT DEFAULT ''`,
 ];
 
 const s = (x) => (x == null ? "" : String(x));

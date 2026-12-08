@@ -112,10 +112,15 @@ export async function sweepResult(env, m, jobRow, r) {
     else if (meta.step === "skool_dm_thread") items.push(...await skoolDmThread(env, m, st, meta, r, add));
     else if (meta.step === "dm_inbox") items.push(...await dmInbox(env, m, st, meta, job, r, add));
   } catch (e) { add.failed = 1; add.dropped["error: " + s(e && e.message).slice(0, 80)] = 1; }
-  if (add.read && meta.id && !meta.home && (meta.step === "skool_feed" || (meta.step === "text" && meta.ch !== "instagram" && !/feed/i.test(s(meta.name))) || meta.step === "ig_profile"))
-    await env.DB.prepare("INSERT INTO member_sweeps (member_id,platform,group_id,last_swept) VALUES (?,?,?,?) ON CONFLICT(member_id,platform,group_id) DO UPDATE SET last_swept=excluded.last_swept").bind(m.id, ch, s(meta.id), now()).run().catch(() => {});
   if (items.length) await saveItems(env, m.id, st, items);
   add.kept = items.filter((x) => x.status !== "info").length;
+  // Per place: when it was last read, how many reads and how many cards it gave (picked groups that give
+  // nothing in 3 reads make room for the next-best one: src/groupfit.js).
+  const isRead = add.read && meta.id && !meta.home && (meta.step === "skool_feed" || (meta.step === "text" && meta.ch !== "instagram" && !/feed/i.test(s(meta.name))) || meta.step === "ig_profile");
+  if (isRead)
+    await env.DB.prepare("INSERT INTO member_sweeps (member_id,platform,group_id,last_swept,reads,found) VALUES (?,?,?,?,1,?) ON CONFLICT(member_id,platform,group_id) DO UPDATE SET last_swept=excluded.last_swept, reads=COALESCE(member_sweeps.reads,0)+1, found=COALESCE(member_sweeps.found,0)+excluded.found").bind(m.id, ch, s(meta.id), now(), add.kept).run().catch(() => {});
+  else if (add.kept && meta.id && !meta.home)
+    await env.DB.prepare("UPDATE member_sweeps SET found=COALESCE(found,0)+? WHERE member_id=? AND platform=? AND group_id=?").bind(add.kept, m.id, ch, s(meta.id)).run().catch(() => {});
   await bump(env, runId, ch, add);
   await maybeFinish(env, m, runId, st);
 }
@@ -516,6 +521,8 @@ export async function dailySweeps(env, at = new Date()) {
     if (Array.isArray(st.run_days) && st.run_days.length && !st.run_days.includes(parts.weekday)) continue;
     const nowMin = (+parts.hour % 24) * 60 + +parts.minute;
     const [h, mi] = st.run_time.split(":").map(Number);
+    // Groups joined since yesterday: re-read the Skool and Facebook group lists about an hour before the run.
+    try { const { dailyGroupRecheck } = await import("./groupfit.js"); await dailyGroupRecheck(env, r.id, st, day, nowMin, h * 60 + mi); } catch (e) { console.warn("group recheck", e && e.message); }
     if (nowMin < h * 60 + mi) continue;
     const last = await db.prepare("SELECT started FROM sweep_runs WHERE member_id=? AND kind='daily' ORDER BY started DESC LIMIT 1").bind(r.id).first();
     if (last && new Date(last.started).toLocaleDateString("en-CA", { timeZone: tz }) === day) continue;
