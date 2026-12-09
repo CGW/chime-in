@@ -521,7 +521,9 @@ async function itemAction(env, m, b) {
     const isSkool = /^skool/i.test(s(o.platform));
     // Likes card: like every post and comment on it (Skool's own vote call, through the extension).
     if (to2 === "approved" && isSkool && Array.isArray(o.like_targets) && o.like_targets.length) {
-      const ids = await queueJobs(env, m.id, o.like_targets.slice(0, 50).map((pid) => ({ kind: "fetch", method: "PUT", url: `https://api2.skool.com/posts/${encodeURIComponent(pid)}/vote`, headers: { "content-type": "application/json" }, body: { old: "", new: "up" }, approved_item: String(o.n) })), "post:" + it.key);
+      const picked = Array.isArray(b.pick) ? o.like_targets.filter((x) => b.pick.map(String).includes(String(x))) : o.like_targets; // the ones they left ticked
+      if (Array.isArray(b.pick)) o.liked = picked;
+      const ids = await queueJobs(env, m.id, picked.slice(0, 50).map((pid) => ({ kind: "fetch", method: "PUT", url: `https://api2.skool.com/posts/${encodeURIComponent(pid)}/vote`, headers: { "content-type": "application/json" }, body: { old: "", new: "up" }, approved_item: String(o.n) })), "post:" + it.key);
       if (ids.length) { o.post_job = ids[ids.length - 1]; posting = true; }
     }
     // A Skool DM: sent in that conversation (Skool's own message call, through the extension).
@@ -870,6 +872,24 @@ function whenText(o, tz) {
     return what + " " + f.format(new Date(at)).replace(",", "");
   } catch { return what + " " + String(at).slice(0, 10); }
 }
+// The Likes card (9 Dec, Christopher): "We found N posts and comments for you to like. [Like all N]", with the
+// list folded underneath so they can untick any they don't want. Rows come from like_items (runs from 9 Dec) or,
+// for older cards, from the bullet lines of the text, in the same order as like_targets.
+const isLikes = (it) => !!(it.o && /^likes?$/i.test(s(it.o.kind)) && Array.isArray(it.o.like_targets) && it.o.like_targets.length);
+const cleanMention = (x) => s(x).replace(/\[@([^\]]{1,80})\]\(obj:\/\/user\/[0-9a-f]{32}\)/g, "@$1").replace(/\[@([^\]]{1,80})\]\(obj:\/\/user\/[^)]*$/, "@$1");
+function likeRows(it) {
+  const o = it.o || {};
+  if (Array.isArray(o.like_items) && o.like_items.length) return o.like_items.map((x) => ({ id: s(x.id), who: s(x.who), text: cleanMention(x.text), what: s(x.what), link: s(x.link) }));
+  const lines = s(o.original).split("\n").filter((l) => /^•\s/.test(l));
+  return (o.like_targets || []).map((id, i) => { const m = /^•\s([^:]+):\s?([\s\S]*)$/.exec(lines[i] || "") || []; return { id: s(id), who: s(m[1]).trim(), text: cleanMention(m[2]), what: "", link: "" }; });
+}
+function likesBody(it) {
+  const rows = likeRows(it), n = rows.length;
+  const posts = rows.filter((r) => r.what === "post").length;
+  const what = posts ? `${posts} post${posts === 1 ? "" : "s"} and ${n - posts} comment${n - posts === 1 ? "" : "s"}` : `${n} posts and comments`;
+  return `<p class="likehead">We found ${posts ? what : n + " posts and comments"} from the last 7 days for you to like.</p>
+<details class="likes"><summary>See them all (untick any you don't want to like)</summary><ul class="likelist">${rows.map((r) => `<li><label><input type="checkbox" class="lk" value="${esc(r.id)}" checked> <b>${esc(r.who || "Someone")}</b>${r.what === "post" ? " (post)" : ""}: ${r.text.replace(/…$/, "").trim() ? esc(r.text) : "<i>a picture, link or reaction</i>"}</label></li>`).join("")}</ul></details>`;
+}
 function listPage(drafts, tz, keys = new Set(), rr = { today: false, left: RERUN_PER_MONTH }) {
   let today;
   try { today = new Date().toLocaleDateString("en-US", { timeZone: tz || "Europe/Rome", month: "short", day: "numeric", year: "numeric" }); } catch { today = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); }
@@ -886,13 +906,13 @@ function listPage(drafts, tz, keys = new Set(), rr = { today: false, left: RERUN
   const bucket = items.map((it) => (it.age > 0 ? "past" : bucketOf(it, keys)));
   const count = (b) => bucket.filter((x) => x === b).length;
   const filters = items.length ? `<div class="ifilter" role="group" aria-label="Filter today's list">${[["all", "All", items.length], ["home", "Home", count("home")], ["outreach", "Outreach", count("outreach")], ["promo", "Promotions", count("promo")], ["past", "Past content", count("past")]].map(([k, l, n], j) => `<button type="button" class="${j ? "" : "on"}" data-f="${k}" aria-pressed="${j ? "false" : "true"}"${n || !j ? "" : " disabled"}>${l} <span>${n}</span></button>`).join("")}${(() => { const pk = (it) => s(it.plat || (it.o && it.o.platform)).toLowerCase(); const ps = CH_DEFS.filter((d) => items.some((it) => pk(it) === d.id)); return ps.length > 1 ? `<span class="ipsep" aria-hidden="true"></span>` + ps.map((d) => { const n = items.filter((it) => pk(it) === d.id).length; return `<button type="button" class="ich" data-p="${d.id}" aria-pressed="false" title="Only ${esc(d.label)}" aria-label="Only ${esc(d.label)} (${n})"><img src="${d.icon}" alt="" width="16" height="16" referrerpolicy="no-referrer"><span>${n}</span></button>`; }).join("") : ""; })()}</div>` : "";
-  const cards = items.map((it, i) => `<div class="item${/^approved/i.test(it.status) ? " approved" : ""}${it.age > 0 ? " past" : ""}" data-n="${it.n}" data-k="${esc(it.key)}" data-b="${bucket[i]}" data-p="${esc(s(it.plat || (it.o && it.o.platform)).toLowerCase())}">
+  const cards = items.map((it, i) => `<div class="item${isLikes(it) ? " likescard" : ""}${/^approved/i.test(it.status) ? " approved" : ""}${it.age > 0 ? " past" : ""}" data-n="${it.n}" data-k="${esc(it.key)}" data-b="${bucket[i]}" data-p="${esc(s(it.plat || (it.o && it.o.platform)).toLowerCase())}">
 <div class="ihead"><span class="num">${i + 1}</span>${it.age > 0 ? `<span class="ago">${it.age === 1 ? "24" : "48"} hours ago</span>` : ""}${it.plat ? `<span class="plat">${esc(it.plat[0].toUpperCase() + it.plat.slice(1))}</span>` : ""}<span class="where">${[esc(it.where), it.title ? `Post titled “${esc(it.title)}”` : "", it.author ? `by ${esc(it.author)}` : ""].filter(Boolean).join(" • ")}</span><span class="st">${esc(it.status.split(/\s/)[0])}</span>${it.link ? `<a href="${esc(it.link)}" target="_blank" rel="noopener" class="open">Open ↗</a>` : ""}</div>
-${it.kind ? `<p class="kind">${esc(it.kind)}${whenText(it.o, tz) ? ` · <span class="when">${esc(whenText(it.o, tz))}</span>` : ""}</p>` : ""}
+${isLikes(it) ? likesBody(it) : `${it.kind ? `<p class="kind">${esc(it.kind)}${whenText(it.o, tz) ? ` · <span class="when">${esc(whenText(it.o, tz))}</span>` : ""}</p>` : ""}
 ${it.original ? (() => { it.original = String(it.original).replace(/\[@([^\]]{1,80})\]\(obj:\/\/user\/[0-9a-f]{32}\)/g, "@$1"); const w = it.original.split(/\s+/); const short = w.length > 40 ? w.slice(0, 40).join(" ") + "…" : it.original; return w.length > 40 ? `<div class="lbl">They wrote</div><div class="orig"><span class="o-short">${esc(short)}</span><span class="o-full" hidden>${esc(it.original)}</span></div><button type="button" class="more">Show the full text</button>` : `<div class="lbl">They wrote</div><div class="orig">${esc(short)}</div>`; })() : ""}
 ${it.context ? `<p class="ctx"><b>Context:</b> ${esc(it.context)}</p>` : ""}
-${/like/i.test(it.kind + " " + it.where + " " + it.title) && !/likes? only/i.test(it.status) && !it.draft ? (it.original ? "" : `<p class="ctx">${esc(it.title || it.where)}</p>`) : `<div class="lbl">Draft</div><textarea class="draft" aria-label="Draft ${i + 1}" placeholder="No draft yet: write yours here">${esc(it.draft)}</textarea>`}
-<div class="ifoot">${riskHtml(it)}<div class="acts"><button type="button" class="btn3 rm" data-do="skip">Skip</button><button type="button" class="btn3 addc" data-do="approve">Approve</button></div></div>
+${/like/i.test(it.kind + " " + it.where + " " + it.title) && !/likes? only/i.test(it.status) && !it.draft ? (it.original ? "" : `<p class="ctx">${esc(it.title || it.where)}</p>`) : `<div class="lbl">Draft</div><textarea class="draft" aria-label="Draft ${i + 1}" placeholder="No draft yet: write yours here">${esc(it.draft)}</textarea>`}`}
+<div class="ifoot">${isLikes(it) ? "<span></span>" : riskHtml(it)}<div class="acts"><button type="button" class="btn3 rm" data-do="skip">Skip</button><button type="button" class="btn3 addc" data-do="approve">${isLikes(it) && likeRows(it).length ? "Like all " + likeRows(it).length : "Approve"}</button></div></div>
 <p class="meta" data-f="msg" role="status"></p></div>`).join("");
   const rerunBtn = items.length && !rr.running ? `<div class="rerun"><button type="button" class="btn3 rerunb" id="rerun"${rr.today || rr.left <= 0 ? ` disabled title="${rr.today ? "Already re-run today. Next one tomorrow." : "No re-runs left this month."}"` : ""}>Clear and re-run</button><span class="m" id="rerun-msg" role="status"></span></div>` : `<span id="rerun-msg" role="status" hidden></span>`;
   // Empty list: say when the next run is, and offer to start today's run now (once per calendar day).
@@ -991,6 +1011,14 @@ main{flex:1;max-width:1040px;margin:0 auto;padding:28px 32px}
 .item .draft:focus{outline:2px solid #F4C9AE;border-color:#B54A22}
 .ifoot{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}.ifoot .acts{display:flex;gap:6px}.ifoot .btn3{padding:8px 14px;font-size:13.5px}
 .risk{display:inline-block;font-size:12.5px;font-weight:700;padding:3px 10px;border-radius:999px;white-space:nowrap}.riskbox{display:flex;flex-direction:column;gap:6px;max-width:65%;min-width:0}.riskbox .pills{display:flex;gap:6px;flex-wrap:wrap}.riskbox .why summary{cursor:pointer;font-size:12.5px;color:#6B645B;text-decoration:underline;list-style:none}.riskbox .why summary::-webkit-details-marker{display:none}.riskbox .why p{margin:6px 0 0;font-size:13px;line-height:1.5;color:#45403A;background:#FAF8F5;border:1px solid #EFE9E0;border-radius:10px;padding:8px 10px}.risk.low{background:#ECFDF3;color:#166534}.risk.medium{background:#FEF9C3;color:#854D0E}.risk.high{background:#FEE2E2;color:#991B1B}
+.item.likescard{background:linear-gradient(180deg,#FFF5F7 0%,#FFFFFF 70%);border:1px solid #F9C6D2;border-left:6px solid #E11D48}
+.item.likescard .likehead{font-size:18px;font-weight:600;color:#1C1A17;margin:10px 0 8px}.item.likescard .likehead::before{content:"♥";color:#E11D48;margin-right:8px}
+.item.likescard details.likes{background:#fff;border:1px solid #F9C6D2;border-radius:12px;padding:10px 14px;margin:6px 0 4px}
+.item.likescard details.likes summary{cursor:pointer;color:#9F1239;font-weight:600;font-size:14px}
+.item.likescard .likelist{list-style:none;margin:10px 0 0;padding:0;max-height:360px;overflow:auto}
+.item.likescard .likelist li{padding:6px 2px;border-top:1px solid #FDE4EA;font-size:14px;line-height:1.45}.item.likescard .likelist li:first-child{border-top:0}
+.item.likescard .likelist input{accent-color:#E11D48;margin-right:6px;vertical-align:-2px}
+.item.likescard [data-do=approve]{background:#E11D48;border-color:#E11D48;color:#fff}.item.likescard [data-do=approve]:disabled{opacity:.5}
 .item.approved{border-color:#86efac;background:#FBFFFC}.item.posted{border-color:#16a34a;background:#F0FDF4}.item.approved .ihead .st{color:#166534;background:#ECFDF3;border-color:#BBF7D0}.item.skipped{opacity:.5}
 .usage{margin:6px 0 14px;padding:16px 18px;border:1px solid #F0EBE3;border-radius:12px}.usage>b{display:block;margin-bottom:10px}.seg{display:inline-flex;border:1px solid #DDD5C9;border-radius:999px;overflow:hidden;margin:0 0 10px}.usage .m{margin:0}.seg label{margin:0;flex-direction:row}.seg input{position:absolute;opacity:0}.seg span{padding:8px 18px;cursor:pointer;font-weight:600}.seg input:checked+span{background:#B54A22;color:#fff}
 .lcols{display:flex;gap:20px;align-items:flex-start}.lmain{flex:1;min-width:0}
@@ -1140,6 +1168,7 @@ else{fKind=b.dataset.f;[].slice.call(document.querySelectorAll('.ifilter button[
 [].slice.call(document.querySelectorAll('.lmain .item')).forEach(function(c){c.hidden=(fKind!=='all'&&c.dataset.b!==fKind)||(fPlat&&c.dataset.p!==fPlat)});});
 // A spinning loader in front of any "…in progress" text.
 function busy(el,txt){if(!el)return;el.textContent='';var sp=document.createElement('span');sp.className='spinner';sp.setAttribute('aria-hidden','true');el.appendChild(sp);el.appendChild(document.createTextNode(txt));}
+document.addEventListener('change',function(e){var x=e.target;if(!x||!x.classList||!x.classList.contains('lk'))return;var c=x.closest('.item');if(!c)return;var all=c.querySelectorAll('input.lk'),on=[].filter.call(all,function(y){return y.checked}).length,b=c.querySelector('[data-do=approve]');if(b){b.textContent=on===all.length?'Like all '+on:'Like '+on;b.disabled=on===0;}});
 function say(el,txt){if(!el)return;if(/…$/.test(txt||''))busy(el,txt);else el.textContent=txt||'';}
 // "Show the full text" opens the quote in place (and "Show less" closes it).
 document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('.item .more');if(!b)return;var o=b.previousElementSibling,f=o.querySelector('.o-full'),sh=o.querySelector('.o-short'),open=f.hidden;f.hidden=!open;sh.hidden=open;b.textContent=open?'Show less':'Show the full text';});
@@ -1152,7 +1181,7 @@ function fix(){lock(true);send('fix');}
 var say='';function fix(){lock(true);send('fix');}
 function ask(){var bg=document.createElement('div');bg.className='rwbg';bg.innerHTML='<div class="rwbox" role="dialog" aria-modal="true"><h3>What would you like this to say?</h3><p class="mut">Say it however it comes out: rough notes or dictated. Chime In turns it into the reply, in your voice, with a low AI score. Leave it empty to just rewrite the draft.</p><textarea rows="5" placeholder="e.g. thank her, say the lead magnet builder is in the classroom, ask what she sells"></textarea><div class="rwact"><button type="button" class="btn3" data-x>Cancel</button> <button type="button" class="btn" data-go>Rewrite it</button></div></div>';document.body.appendChild(bg);var t=bg.querySelector('textarea');t.focus();function close(){bg.remove();}bg.querySelector('[data-x]').onclick=close;bg.addEventListener('click',function(e){if(e.target===bg)close();});bg.addEventListener('keydown',function(e){if(e.key==='Escape')close();if(e.key==='Enter'&&(e.metaKey||e.ctrlKey))bg.querySelector('[data-go]').click();});bg.querySelector('[data-go]').onclick=function(){say=t.value;close();fix();};}
 [].forEach.call(card.querySelectorAll('.risk,[data-rw]'),function(x){x.style.cursor='pointer';if(!x.title)x.title='Rewrite it: tell Chime In what you want to say';x.addEventListener('click',function(e){e.preventDefault();ask();});});
-function send(what,force){busy(out,what==='approve'?'Posting…':what==='skip'?'Skipping…':what==='fix'?'Rewriting it in your voice…':'Saving…');var body={n:+card.dataset.n,key:card.dataset.k,do:what,edited:!!(ta&&ta.value!==first),force:!!force};if(ta)body.draft=ta.value;if(what==='fix'&&say){body.say=say;say='';}
+function send(what,force){busy(out,what==='approve'?'Posting…':what==='skip'?'Skipping…':what==='fix'?'Rewriting it in your voice…':'Saving…');var body={n:+card.dataset.n,key:card.dataset.k,do:what,edited:!!(ta&&ta.value!==first),force:!!force};if(ta)body.draft=ta.value;if(what==='fix'&&say){body.say=say;say='';}var lks=card.querySelectorAll('input.lk');if(lks.length){body.pick=[].filter.call(lks,function(x){return x.checked}).map(function(x){return x.value});}
 fetch('/account/item',{method:'POST',headers:H(),body:JSON.stringify(body)}).then(function(r){return r.json()}).then(function(d){
 if(d.warn){lock(false);out.innerHTML='';var t=document.createElement('span');t.textContent='This draft may read as AI-written ('+d.score+'/10). ';var fx=document.createElement('button');fx.type='button';fx.className='btn3 addc';fx.textContent='Fix this';fx.onclick=function(){fix()};var b=document.createElement('button');b.type='button';b.className='btn3';b.textContent='Post anyway';b.onclick=function(){approveSoon(true)};out.appendChild(t);out.appendChild(fx);out.appendChild(document.createTextNode(' '));out.appendChild(b);return;}
 if(d.fixed){lock(false);if(ta){ta.value=d.draft;first=orig=d.draft;}if(d.score!=null){[].forEach.call(card.querySelectorAll('.risk'),function(p){if(/Detector/.test(p.textContent)){p.textContent='Detector '+d.score+'/10';p.className='risk '+(d.score>=6?'high':d.score>=4?'medium':'low');}});var w=card.querySelector('details.why');if(w){[].forEach.call(w.querySelectorAll('p'),function(q){if(/^Detector/.test(q.textContent))q.textContent='Detector: '+d.score+'/10 after the rewrite.';});}}say(out,d.message);return;}

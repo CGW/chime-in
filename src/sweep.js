@@ -296,8 +296,8 @@ async function skoolThread(env, m, st, meta, r, add) {
     if (P.author_id !== me && !P.author_admin && !flat.some((c) => c.uid === me || c.admin) && Date.now() - Date.parse(P.created) < FRESH_MS) cands.unshift({ ...base, kind: "top comment", person: P.author, event_at: s(P.created), original: plainMentions(P.content) || P.title, parent_id: s(P.id), person_id: s(P.author_id) });
     // Likes for their own communities: the post (if they haven't liked it) and others' comments from the last 7 days.
     add.likes = [];
-    if (P.author_id !== me && !P.voted && Date.now() - Date.parse(P.created) < 7 * DAY) add.likes.push({ id: P.id, what: "post", who: P.author, text: s(P.title || P.content).slice(0, 80), link });
-    for (const c of flat) if (c.uid !== me && Date.now() - Date.parse(c.at) < 7 * DAY) add.likes.push({ id: c.id, what: "comment", who: c.who, text: c.text.slice(0, 80), link });
+    if (P.author_id !== me && !P.voted && Date.now() - Date.parse(P.created) < 7 * DAY) add.likes.push({ id: P.id, what: "post", who: P.author, text: s(P.title || P.content).slice(0, 160), link });
+    for (const c of flat) if (c.uid !== me && Date.now() - Date.parse(c.at) < 7 * DAY) add.likes.push({ id: c.id, what: "comment", who: c.who, text: c.text.slice(0, 160), link });
   } else {
     if (mine.length) { add.dropped["already answered"] = (add.dropped["already answered"] || 0) + 1; return []; }
     cands.push({ ...base, kind: "comment", person: P.author, event_at: s(P.created), original: (P.title ? P.title + "\n" : "") + P.content, parent_id: s(P.id), person_id: s(P.author_id) });
@@ -638,7 +638,7 @@ async function finishRun(env, m, run, st) {
   if ((stats.likes || []).length) {
     const L = stats.likes.slice(0, 50);
     const posts = L.filter((x) => x.what === "post").length;
-    extra.push({ platform: "skool", community: "Your communities", kind: "likes", bucket: "home", person: "", link: L[0].link, original: `Like ${L.length} thing${L.length === 1 ? "" : "s"} in your own communities (${posts} post${posts === 1 ? "" : "s"}, ${L.length - posts} comment${L.length - posts === 1 ? "" : "s"}) from the last 7 days:\n` + L.map((x) => `• ${x.who}: ${x.text}${x.text.length >= 80 ? "…" : ""}`).join("\n"), draft: "", like_targets: L.map((x) => x.id), tag: "[support]", ai_risk: "low" });
+    extra.push({ platform: "skool", community: "Your communities", kind: "likes", bucket: "home", person: "", link: L[0].link, original: `Like ${L.length} thing${L.length === 1 ? "" : "s"} in your own communities (${posts} post${posts === 1 ? "" : "s"}, ${L.length - posts} comment${L.length - posts === 1 ? "" : "s"}) from the last 7 days:\n` + L.map((x) => `• ${x.who}: ${x.text}${x.text.length >= 80 ? "…" : ""}`).join("\n"), draft: "", like_targets: L.map((x) => x.id), like_items: L.map((x) => ({ id: x.id, what: x.what, who: x.who, text: x.text, link: x.link })), tag: "[support]", ai_risk: "low" });
   }
   // Promos where the rules allow one today.
   for (const g of stats.promos || []) { try { const pr = await draftPromo(env, m, st, g); if (pr) extra.push(pr); } catch (e) {} }
