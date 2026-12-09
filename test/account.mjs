@@ -376,3 +376,10 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   const pv = await (await worker.fetch(new Request(O + "/privacy"), env)).text();
   ok("the privacy page explains Skool through Skoolgrades and reading message inboxes", /id="skoolgrades"/.test(pv) && /Your Skool sign-in stays in Skoolgrades/.test(pv) && /It is off unless you switch it on/.test(pv) && /your message inbox/.test(pv) && /Last updated 8 December 2026/.test(pv));
 }
+
+// 9 Dec: a card-level `var say` hid the page's say() message helper, so "Posting on Skool now…" never changed.
+{
+  const src = (await import("node:fs")).readFileSync(process.cwd() + "/src/account.js", "utf8");
+  const okk = !/var say\s*=\s*''/.test(src) && !/[^.\w]say\s*=\s*t\.value/.test(src);
+  console.log((okk ? "PASS " : "FAIL ") + "page script never shadows say()"); if (!okk) process.exitCode = 1;
+}

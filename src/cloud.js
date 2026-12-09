@@ -160,7 +160,7 @@ export async function cloudTick(env, budgetMs = 50_000, memberId = null, opts = 
     if (busy && busy.n) { tr("busy " + busy.n); skip.add(mid); continue; }
     // Approved items first (someone is waiting for "Posted"), then reading.
     const all = rows.filter((r) => r.member_id === mid);
-    let mine = all.filter((r) => s(r.batch).startsWith("post:")).concat(all.filter((r) => !s(r.batch).startsWith("post:"))).slice(0, BATCH);
+    let mine = all.filter((r) => s(r.batch).startsWith("post:")).sort((a, b) => (/\/vote"/.test(s(a.job)) ? 1 : 0) - (/\/vote"/.test(s(b.job)) ? 1 : 0)).concat(all.filter((r) => !s(r.batch).startsWith("post:"))).slice(0, BATCH);
     const m = await env.DB.prepare("SELECT * FROM members WHERE id=?").bind(mid).first();
     if (!m) { await env.DB.batch(mine.map((r) => env.DB.prepare("UPDATE ext_jobs SET status='failed', done_at=? WHERE id=?").bind(now(), r.id))); continue; }
     // Switched off since these were queued (or no Skoolgrades session found meanwhile): the extension does them.
