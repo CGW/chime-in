@@ -110,6 +110,19 @@ async function handleAccount2(request, env, url, path, m) {
       const rows = (await env.DB.prepare("SELECT m.id, m.email, m.name, m.access, m.active, m.created, (SELECT MAX(last_seen) FROM devices d WHERE d.member_id=m.id) AS seen, (SELECT json FROM member_settings s WHERE s.member_id=m.id) AS st, (SELECT cost FROM member_credits c WHERE c.member_id=m.id AND c.month=strftime('%Y-%m','now')) AS cost FROM members m ORDER BY m.created DESC LIMIT 500").all()).results;
       return json({ members: rows.map((r) => { let st = {}; try { st = JSON.parse(r.st || "{}"); } catch {} return { id: r.id, email: r.email, name: r.name || "", access: r.access, active: !!r.active, created: s(r.created).slice(0, 10), extension: r.seen ? s(r.seen).slice(0, 10) : "", setup: st.setup === "complete" ? "done" : s(st.setup) || "not started", credits: Math.round((r.cost || 0) * 1000), ai_usd: Math.round((r.cost || 0) * 100) / 100 }; }) });
     }
+    // AI cost per member per day, plus totals (owners; read by the daily cost-report scheduled task). Dollars.
+    if (request.method === "GET" && path === "/account/admin/costs") {
+      const days = Math.min(31, Math.max(1, +url.searchParams.get("days") || 7));
+      const since = new Date(Date.now() - (days - 1) * 864e5).toISOString().slice(0, 10);
+      const rows = (await env.DB.prepare("SELECT c.member_id, m.name, m.access, c.day, c.cost FROM member_cost_day c LEFT JOIN members m ON m.id=c.member_id WHERE c.day>=? ORDER BY c.day DESC, c.cost DESC").bind(since).all().catch(() => ({ results: [] }))).results || [];
+      const month = new Date().toISOString().slice(0, 7);
+      const mon = (await env.DB.prepare("SELECT c.member_id, m.name, m.access, c.cost FROM member_credits c LEFT JOIN members m ON m.id=c.member_id WHERE c.month=? ORDER BY c.cost DESC").bind(month).all()).results || [];
+      const r2 = (x) => Math.round(x * 100) / 100;
+      const byDay = {};
+      for (const r of rows) { const d = (byDay[r.day] = byDay[r.day] || { total: 0, members: [] }); d.total = r2(d.total + r.cost); d.members.push({ name: r.name || r.member_id, owner: r.access === "owner", cost: r2(r.cost) }); }
+      const active = (await env.DB.prepare("SELECT COUNT(*) AS n FROM members WHERE active=1").first()).n;
+      return json({ since, days: byDay, month: { month, total: r2(mon.reduce((t, r) => t + r.cost, 0)), members: mon.map((r) => ({ name: r.name || r.member_id, owner: r.access === "owner", cost: r2(r.cost), credits_left: r.access === "owner" ? null : Math.max(0, 5000 - Math.round(r.cost * 1000)) })) }, active_members: active, note: "Per-day figures start 9 Dec 2026; earlier days only exist in the month total." });
+    }
     // One member's setup and extension state (owners, for helping someone stuck in setup).
     if (request.method === "GET" && path === "/account/admin/member") {
       const id = s(url.searchParams.get("id"));

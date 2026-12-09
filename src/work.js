@@ -11,6 +11,7 @@ export const WORK_MIGRATIONS = [
   `CREATE TABLE IF NOT EXISTS app_flags (key TEXT PRIMARY KEY, value TEXT)`,
   `CREATE TABLE IF NOT EXISTS member_usage (member_id TEXT, month TEXT, items INTEGER DEFAULT 0, PRIMARY KEY (member_id, month))`,
   `CREATE TABLE IF NOT EXISTS member_credits (member_id TEXT, month TEXT, cost REAL DEFAULT 0, PRIMARY KEY (member_id, month))`,
+  `CREATE TABLE IF NOT EXISTS member_cost_day (member_id TEXT, day TEXT, cost REAL DEFAULT 0, PRIMARY KEY (member_id, day))`,
   `CREATE TABLE IF NOT EXISTS member_reruns (member_id TEXT NOT NULL, at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS member_reruns_member ON member_reruns(member_id, at)`,
   `CREATE TABLE IF NOT EXISTS sweep_runs (id TEXT PRIMARY KEY, member_id TEXT NOT NULL, started TEXT, finished TEXT, status TEXT DEFAULT 'running', total INTEGER DEFAULT 0, stats TEXT DEFAULT '{}')`,

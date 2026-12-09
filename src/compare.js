@@ -192,6 +192,8 @@ export async function flushMeter(e) {
   const month = new Date().toISOString().slice(0, 7);
   const add = mt.cost; mt.cost = 0;
   await e.DB.prepare("INSERT INTO member_credits (member_id, month, cost) VALUES (?,?,?) ON CONFLICT(member_id, month) DO UPDATE SET cost=cost+excluded.cost").bind(mt.memberId, month, add).run().catch(() => {});
+  // Per day too, for the daily cost report (9 Dec).
+  await e.DB.prepare("INSERT INTO member_cost_day (member_id, day, cost) VALUES (?,?,?) ON CONFLICT(member_id, day) DO UPDATE SET cost=cost+excluded.cost").bind(mt.memberId, new Date().toISOString().slice(0, 10), add).run().catch(() => {});
 }
 export async function creditsUsed(env, memberId) {
   const r = await env.DB.prepare("SELECT cost FROM member_credits WHERE member_id=? AND month=?").bind(memberId, new Date().toISOString().slice(0, 7)).first().catch(() => null);
