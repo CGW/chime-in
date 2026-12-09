@@ -149,7 +149,7 @@ export async function cloudTick(env, budgetMs = 50_000, memberId = null, opts = 
     const q = memberId
       ? env.DB.prepare(`SELECT id, member_id, batch, job, tries FROM ext_jobs WHERE status='pending' AND member_id=? AND job LIKE '%"via":"cloud"%' ORDER BY created LIMIT 30`).bind(memberId)
       : env.DB.prepare(`SELECT id, member_id, batch, job, tries FROM ext_jobs WHERE status='pending' AND job LIKE '%"via":"cloud"%' ORDER BY created LIMIT 60`);
-    const rows = ((await q.all().catch(() => ({ results: [] }))).results || []).filter((r) => !skip.has(r.member_id) && (opts.only !== "post" || s(r.batch).startsWith("post:")));
+    const rows = ((await q.all().catch((e) => { tr("queue query failed: " + s(e && e.message).slice(0, 160)); return { results: [] }; })).results || []).filter((r) => !skip.has(r.member_id) && (opts.only !== "post" || s(r.batch).startsWith("post:")));
     tr(`rows ${rows.length} skip ${[...skip].join(",")}`);
     if (!rows.length) break;
     const mid = rows[0].member_id;
@@ -177,7 +177,7 @@ export async function cloudTick(env, budgetMs = 50_000, memberId = null, opts = 
     const ops = jobs.map((j) => { let body = j.body; if (typeof body === "string") { try { body = JSON.parse(body); } catch {} } return { method: j.method || "GET", url: j.url, ...(body !== undefined && body !== "" ? { body } : {}) }; });
     let res = null;
     try {
-      const r = await fetch(PARTNER_URL, { method: "POST", headers: { authorization: "Bearer " + env.CHIMEIN_PARTNER_KEY, "content-type": "application/json" }, body: JSON.stringify({ email: m.email, ops }) });
+      const r = await fetch(PARTNER_URL, { method: "POST", headers: { authorization: "Bearer " + env.CHIMEIN_PARTNER_KEY, "content-type": "application/json" }, body: JSON.stringify({ email: m.email, ops }), signal: AbortSignal.timeout(25_000) }); // never wait forever on Skoolgrades
       res = await r.json().catch(() => null);
       if (!r.ok && !(res && res.reason)) res = { ok: false, reason: "http " + r.status };
     } catch (e) { res = { ok: false, reason: "network: " + s(e && e.message).slice(0, 120) }; }

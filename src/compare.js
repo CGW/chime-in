@@ -68,6 +68,7 @@ export async function call(env, model, sys, msg) {
   sys = whole(sys); msg = whole(msg);
   const r = await fetch(API, {
     method: "POST",
+    signal: AbortSignal.timeout(60_000), // an AI call never holds a run (or the cloud timer) forever
     headers: { "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" },
     body: JSON.stringify({ model: MODELS[model], max_tokens: 2500, system: [{ type: "text", text: sys, cache_control: { type: "ephemeral" } }], messages: [{ role: "user", content: msg }] }),
   });
