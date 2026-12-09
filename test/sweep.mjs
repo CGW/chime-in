@@ -24,7 +24,7 @@ globalThis.fetch = async (url, init) => {
   if (/strict moderator/.test(sys)) text = "3|reads like a person";
   else if (/checking a card on their list/.test(sys)) text = /Welcome!!/.test(JSON.stringify(b.messages)) ? JSON.stringify({ decision: "remove", why: "a welcome meant for the post author" }) : JSON.stringify({ decision: "keep", why: "asked them" });
   else if (/You are also the judge/.test(sys)) { const n = (JSON.stringify(b.messages).match(/\\n\d+\. /g) || []).length; text = JSON.stringify({ replies: Array.from({ length: Math.min(3, n) }, (_, i) => ({ option: i + 1, why: "asked them directly", draft: "Ana, try the Projects tab first. What are you building?" })) }); }
-  else if (/Answer with JSON only/.test(sys)) text = JSON.stringify({ posts_read: 7, dropped: { "promo": 4, "off-theme": 2 }, items: [{ post_title: "How do I use Claude for invoices?", post_author: "Mia Rossi", person: "Mia Rossi", kind: "comment", link: "L0", original: "How do I use Claude for invoices?", context: "2 comments", draft: "Mia, start with one invoice and ask it to pull the totals.", tag: "[adds: a method]", ai_risk: "low" }] });
+  else if (/Answer with JSON only/.test(sys)) text = JSON.stringify({ posts_read: 7, dropped: { "promo": 4, "off-theme": 2 }, items: [{ post_title: "How do I use Claude for invoices?", post_author: "Mia Rossi", person: "Mia Rossi", kind: "comment", link: "L0", original: "How do I use Claude for invoices?", post_days: 3, item_days: 2, context: "2 comments", draft: "Mia, start with one invoice and ask it to pull the totals.", tag: "[adds: a method]", ai_risk: "low" }, { post_title: "Old question", post_author: "Ann Old", person: "Ann Old", kind: "comment", link: "L0", post_days: 20, item_days: 1, original: "Anyone?", draft: "Hi" }, { post_title: "Undated", post_author: "Bo", person: "Bo", kind: "comment", link: "L0", original: "Help?", draft: "Hi" }] });
   return new Response(JSON.stringify({ content: [{ type: "text", text }], usage: { input_tokens: 100, output_tokens: 20 } }), { status: 200, headers: { "content-type": "application/json" } });
 };
 
@@ -68,7 +68,7 @@ ok("outside Skool post gets a comment draft with the post link", w.some((x) => x
 ok("Facebook: Haiku picked a post from the page text, with its permalink", w.some((x) => x.platform === "facebook" && x.link === "https://www.facebook.com/groups/fbg/posts/123/"));
 ok("every draft has a detector score and a found time", w.filter((x) => x.kind !== "likes").every((x) => /^\d+\/10/.test(x.detector) && /T\d\d:\d\d/.test(x.found)));
 const info = items.filter((x) => x.status === "info").map((x) => x.original);
-ok("when the last result is in, one summary per channel", info.some((t) => /^Skool: read \d+ pages?/.test(t)) && info.some((t) => /^Facebook: read 1 page, 7 fresh, 1 kept \(dropped: 4 promo, 2 off-theme\)/.test(t)), info.join(" || "));
+ok("when the last result is in, one summary per channel", info.some((t) => /^Skool: read \d+ pages?/.test(t)) && info.some((t) => /^Facebook: read 1 page, 7 fresh, 1 kept \(dropped: 4 promo, 2 off-theme, 1 older than 14 days, 1 no date shown, so its age can.t be checked\)/.test(t)), info.join(" || "));
 const r = await DB.prepare("SELECT status FROM sweep_runs WHERE id=?").bind(run.id).first();
 ok("run marked done", r.status === "done");
 ok("Haiku calls stay small", calls <= 12, String(calls));
@@ -476,4 +476,31 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
 {
   const src = (await import("node:fs")).readFileSync(new URL("../src/sweep.js", import.meta.url), "utf8");
   ok("stale Facebook groups are marked dead after one read", /fresh_posts/.test(src) && /add\.stale/.test(src) && /reads=MAX\(COALESCE\(reads,0\),\?\), found=0/.test(src));
+}
+
+// ---------- The one freshness rule (src/fresh.js): every card, every path ----------
+{
+  const F = await import(SRC + "/fresh.js");
+  const now = Date.parse("2026-12-09T12:00:00Z");
+  ok("fresh: rule is 14 days", F.FRESH_DAYS === 14);
+  ok("fresh: post from 26 Nov is fine on 9 Dec (13 days)", !F.tooOld({ kind: "comment", post_date: "2026-11-26", event_at: "2026-11-26T11:34:00Z" }, now));
+  ok("fresh: post from 22 Nov is too old on 9 Dec", F.tooOld({ kind: "comment", post_date: "2026-11-22" }, now));
+  ok("fresh: a new comment on an old post is still too old", F.tooOld({ kind: "comment", post_date: "2026-11-01", event_at: "2026-12-08T10:00:00Z" }, now));
+  ok("fresh: an old comment on a new post is too old", F.tooOld({ kind: "reply", post_date: "2026-12-08", event_at: "2026-11-10T10:00:00Z" }, now));
+  ok("fresh: old DM is too old", F.tooOld({ kind: "DM", post_date: "2026-11-20", event_at: "2026-11-20T09:00:00Z" }, now));
+  ok("fresh: notes, Likes and promo posts are exempt", !F.tooOld({ status: "info", post_date: "2020-01-01" }, now) && !F.tooOld({ kind: "likes", post_date: "2020-01-01" }, now) && !F.tooOld({ kind: "promo post" }, now, true));
+  ok("fresh: no date is allowed only where the date is known by code", !F.tooOld({ kind: "comment" }, now) && F.tooOld({ kind: "comment" }, now, true));
+  // Saving: a stale card handed straight to the list is refused, whatever path made it.
+  await DB.prepare("INSERT INTO members (id,key,email,access,active,created) VALUES ('mf','kf','f@example.com','owner',1,?)").bind(new Date().toISOString()).run();
+  await DB.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES ('mf',?,?)").bind(JSON.stringify({ timezone: "Europe/Rome" }), new Date().toISOString()).run();
+  const day = (d) => new Date(Date.now() - d * 864e5).toISOString();
+  const S = await import(SRC + "/sweep.js");
+  if (S.__saveItemsForTest) {
+    const out = await S.__saveItemsForTest(env, "mf", { timezone: "Europe/Rome" }, [
+      { platform: "skool", kind: "comment", person: "New", link: "https://x/1", post_date: day(2).slice(0, 10), event_at: day(1) },
+      { platform: "skool", kind: "comment", person: "Stale", link: "https://x/2", post_date: day(20).slice(0, 10), event_at: day(1) },
+    ]);
+    const drafts = (await DB.prepare("SELECT content FROM member_notes WHERE member_id='mf' AND file='Drafts'").first() || {}).content || "";
+    ok("fresh: saveItems keeps the fresh card and refuses the stale one", out.saved === 1 && out.old === 1 && /"New"/.test(drafts) && !/"Stale"/.test(drafts), JSON.stringify(out));
+  } else ok("fresh: saveItems test hook exists", false);
 }

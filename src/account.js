@@ -3,6 +3,7 @@
 // same stored settings Claude uses (member_settings), so a change here shows up in the next chat or run,
 // and a change made in chat shows up here. Signed in with the same browser sign-in as /setup.
 
+import { tooOld } from "./fresh.js";
 import { CI_CLIENT, MIN_EXT, CH_DEFS } from "./channelsui.js";
 import { ICON_LINKS } from "./icon.js";
 import { getSettings, cleanSettings, extStatus, linkFor, PLAN_ITEMS, maxItemsFor, nextRunText } from "./beta.js";
@@ -878,7 +879,7 @@ function listPage(drafts, tz, keys = new Set(), rr = { today: false, left: RERUN
   // Notes from today's run (what was read, why nothing was found, what's switched off): a small box, not cards.
   // Only the latest finished run's notes (none while a run is going; a cleared run's notes are gone).
   const notes = rr.running ? [] : every.filter((it) => /^info/i.test(it.status) && it.age <= 0 && (!it.o || !it.o.run || !rr.runId || it.o.run === rr.runId));
-  const all = every.filter((it) => !/^(info|set_aside|superseded)/i.test(it.status) && it.age <= 2); // set_aside: curated out at the end of a run (src/sweep.js curate)
+  const all = every.filter((it) => !/^(info|set_aside|superseded)/i.test(it.status) && it.age <= 2 && !(it.o && !/^approved/i.test(it.status) && tooOld(it.o))); // a waiting card whose post passed the freshness rule while on the list drops off (src/fresh.js) // set_aside: curated out at the end of a run (src/sweep.js curate)
   const items = all.filter((it) => it.age <= 0).sort((a, b) => a.n - b.n).concat(all.filter((it) => it.age > 0).sort((a, b) => a.age - b.age || a.n - b.n));
   const lvl = (r) => /high/i.test(r) ? "high" : /medium/i.test(r) ? "medium" : "low";
   const bucket = items.map((it) => (it.age > 0 ? "past" : bucketOf(it, keys)));

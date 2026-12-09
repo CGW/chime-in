@@ -12,6 +12,7 @@
 // Nothing is ever posted here. Posting only happens when the member clicks Approve in the app.
 
 import { queueJobs } from "./work.js";
+import { FRESH_DAYS, FRESH_MS, tooOld, OLD, NO_DATE } from "./fresh.js";
 import { call, judge, system, REWRITE_AT, WARN_AT, humanize } from "./compare.js";
 
 export const SWEEP_MIGRATIONS = [
@@ -45,10 +46,10 @@ export function sweepJobs(plan, st) {
     if (!chans.has(g.platform)) continue;
     const meta = { ch: g.platform, home: false, name: g.name || g.id, id: g.id, rules: g.rules || "unknown", promo_today: !!g.promo_today };
     if (g.platform === "skool") add({ kind: "fetch", url: "https://www.skool.com/" + g.id, meta: { ...meta, step: "skool_feed" } });
-    else if (g.platform === "facebook") add({ kind: "page", url: g.url, scrolls: 4, links: true, wait: 1500, meta: { ...meta, step: "text", what: "a Facebook group feed: posts up to 14 days old" } });
+    else if (g.platform === "facebook") add({ kind: "page", url: g.url, scrolls: 4, links: true, wait: 1500, meta: { ...meta, step: "text", what: "a Facebook group feed: posts up to " + FRESH_DAYS + " days old" } });
     else if (g.platform === "instagram") add({ kind: "page", url: g.url || "https://www.instagram.com/" + String(g.id).replace(/^@/, "") + "/", links: true, wait: 2500, meta: { ...meta, step: "ig_profile" } });
     else if (g.platform === "substack" && !/^https:\/\/([a-z0-9-]+\.)?substack\.com\//i.test(s(g.url))) continue; // own-domain newsletters: not readable by the extension yet
-    else add({ kind: "page", url: g.url, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "recent posts from an account they follow: up to 14 days old" } });
+    else add({ kind: "page", url: g.url, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "recent posts from an account they follow: up to " + FRESH_DAYS + " days old" } });
   }
   // DMs: people waiting on them. Skool through its own data (no window); the others from the inbox page.
   const dmOn = (p) => chans.has(p) && !(st && st.dms && st.dms[p] === false);
@@ -58,7 +59,7 @@ export function sweepJobs(plan, st) {
   const feed = { instagram: "https://www.instagram.com/", linkedin: "https://www.linkedin.com/feed/", substack: "https://substack.com/notes" };
   for (const f of plan.feeds || []) {
     if (!chans.has(f) || !feed[f]) continue;
-    add({ kind: "page", url: feed[f], visible: f === "linkedin", scrolls: plan.deep ? 12 : 5, wait: 1500, links: true, meta: { ch: f, home: false, name: LABEL[f] + " feed", step: "text", what: "their " + LABEL[f] + " feed: posts up to 14 days old" } });
+    add({ kind: "page", url: feed[f], visible: f === "linkedin", scrolls: plan.deep ? 12 : 5, wait: 1500, links: true, meta: { ch: f, home: false, name: LABEL[f] + " feed", step: "text", what: "their " + LABEL[f] + " feed: posts up to " + FRESH_DAYS + " days old" } });
   }
   return jobs;
 }
@@ -144,7 +145,7 @@ async function skoolFeed(env, m, runId, meta, r, add) {
   const gid = pp.currentGroup && pp.currentGroup.id;
   const me = pp.self && pp.self.id;
   add.read = 1;
-  const POST_MAX = 14 * DAY, ITEM_MAX = 14 * DAY; // 8 Dec (Christopher): only ever posts 14 days old or newer
+  const POST_MAX = FRESH_MS, ITEM_MAX = FRESH_MS; // 8 Dec (Christopher): only ever posts 14 days old or newer
   const posts = (pp.postTrees || []).map((t) => t.post).filter(Boolean);
   const fresh = [];
   for (const p of posts) {
@@ -152,16 +153,16 @@ async function skoolFeed(env, m, runId, meta, r, add) {
     const age = Date.now() - Date.parse(p.createdAt);
     const last = md.lastComment ? Math.floor(md.lastComment / 1e6) : 0; // nanoseconds
     const active = Math.max(Date.parse(p.createdAt), last);
-    if (age > POST_MAX) { add.dropped["post older than 14 days"] = (add.dropped["post older than 14 days"] || 0) + 1; continue; }
-    if (Date.now() - active > ITEM_MAX) { add.dropped["nothing new in 14 days"] = (add.dropped["nothing new in 14 days"] || 0) + 1; continue; }
-    if (!meta.home && age > ITEM_MAX) { add.dropped["post older than 14 days"] = (add.dropped["post older than 14 days"] || 0) + 1; continue; }
+    if (age > POST_MAX) { add.dropped["post older than " + FRESH_DAYS + " days"] = (add.dropped["post older than " + FRESH_DAYS + " days"] || 0) + 1; continue; }
+    if (Date.now() - active > ITEM_MAX) { add.dropped["nothing new in " + FRESH_DAYS + " days"] = (add.dropped["nothing new in " + FRESH_DAYS + " days"] || 0) + 1; continue; }
+    if (!meta.home && age > ITEM_MAX) { add.dropped["post older than " + FRESH_DAYS + " days"] = (add.dropped["post older than " + FRESH_DAYS + " days"] || 0) + 1; continue; }
     if (!meta.home && (md.comments || 0) >= 15) { add.dropped["15+ replies already"] = (add.dropped["15+ replies already"] || 0) + 1; continue; }
     if (!meta.home && p.userId === me) continue;
     fresh.push(p);
   }
   add.found = fresh.length;
   const pick = fresh.slice(0, meta.home ? 10 : 4);
-  if (!pick.length) { add.dropped[meta.home ? "nothing new in 14 days" : "no fresh posts"] = (add.dropped[meta.home ? "nothing new in 14 days" : "no fresh posts"] || 0) + 1; return; }
+  if (!pick.length) { add.dropped[meta.home ? "nothing new in " + FRESH_DAYS + " days" : "no fresh posts"] = (add.dropped[meta.home ? "nothing new in " + FRESH_DAYS + " days" : "no fresh posts"] || 0) + 1; return; }
   const jobs = pick.map((p) => ({
     kind: "fetch",
     url: `https://api2.skool.com/posts/${p.id}/comments?group-id=${gid}&limit=25&pinned=true`,
@@ -195,7 +196,7 @@ export function isAdmin(p) {
 //   - it is a reply under their own comment.
 // Not theirs: a comment that @mentions only other people, a comment on someone else's post (it's for that
 // author: a welcome on Tosca's post is for Tosca), a reply inside someone else's exchange. Their own comments,
-// comments over 14 days old and comments they already answered are skipped as before.
+// comments over FRESH_DAYS days old and comments they already answered are skipped as before.
 export function waitingOn(flat, P, me, nowMs = Date.now()) {
   const keep = [];
   const dropped = {};
@@ -204,7 +205,7 @@ export function waitingOn(flat, P, me, nowMs = Date.now()) {
   const mine = flat.filter(us);
   const byId = new Map(flat.map((c) => [c.id, c]));
   for (const c of flat) {
-    if (c.uid === me || nowMs - Date.parse(c.at) > 14 * DAY) continue;
+    if (c.uid === me || nowMs - Date.parse(c.at) > FRESH_MS) continue;
     if (c.admin) { drop("your team's own comment"); continue; }
     const first = c.who.split(" ")[0];
     const answered = mine.some((x) => Date.parse(x.at) > Date.parse(c.at) && (x.parent === c.id || (first && x.text.includes("@" + first)) || (first && plainMentions(x.text).toLowerCase().startsWith(first.toLowerCase()))));
@@ -220,14 +221,14 @@ export function waitingOn(flat, P, me, nowMs = Date.now()) {
   return { keep, dropped };
 }
 
-// Every comment in their own community that nobody on their side has answered yet (last 14 days). Which of these
+// Every comment in their own community that nobody on their side has answered yet (last FRESH_DAYS days). Which of these
 // are really waiting on THEM is decided by Sonnet reading the whole thread (judgeThread), like the old daily task.
 export function openComments(flat, me, nowMs = Date.now()) {
   const keep = [], dropped = {};
   const drop = (k) => { dropped[k] = (dropped[k] || 0) + 1; };
   const us = flat.filter((c) => c.uid === me || c.admin);
   for (const c of flat) {
-    if (c.uid === me || nowMs - Date.parse(c.at) > 14 * DAY) continue;
+    if (c.uid === me || nowMs - Date.parse(c.at) > FRESH_MS) continue;
     if (c.admin) { drop("your team's own comment"); continue; }
     const first = c.who.split(" ")[0];
     const later = us.filter((x) => Date.parse(x.at) > Date.parse(c.at));
@@ -292,7 +293,7 @@ async function skoolThread(env, m, st, meta, r, add) {
     const w = openComments(flat, me);
     for (const [k, v] of Object.entries(w.dropped)) add.dropped[k] = (add.dropped[k] || 0) + v;
     for (const c of w.keep) cands.push({ ...base, kind: "reply", cid: s(c.id), person: c.who, event_at: s(c.at), original: plainMentions(c.text), parent_id: s(c.top || c.id), person_id: s(c.uid) });
-    if (P.author_id !== me && !P.author_admin && !flat.some((c) => c.uid === me || c.admin) && Date.now() - Date.parse(P.created) < 14 * DAY) cands.unshift({ ...base, kind: "top comment", person: P.author, event_at: s(P.created), original: plainMentions(P.content) || P.title, parent_id: s(P.id), person_id: s(P.author_id) });
+    if (P.author_id !== me && !P.author_admin && !flat.some((c) => c.uid === me || c.admin) && Date.now() - Date.parse(P.created) < FRESH_MS) cands.unshift({ ...base, kind: "top comment", person: P.author, event_at: s(P.created), original: plainMentions(P.content) || P.title, parent_id: s(P.id), person_id: s(P.author_id) });
     // Likes for their own communities: the post (if they haven't liked it) and others' comments from the last 7 days.
     add.likes = [];
     if (P.author_id !== me && !P.voted && Date.now() - Date.parse(P.created) < 7 * DAY) add.likes.push({ id: P.id, what: "post", who: P.author, text: s(P.title || P.content).slice(0, 80), link });
@@ -316,7 +317,7 @@ async function igProfile(env, m, runId, meta, r, add) {
   const posts = (pg.links || []).map((l) => l[0]).filter((u) => /instagram\.com\/(?:[^/]+\/)?(p|reel)\/[A-Za-z0-9_-]+/.test(u)).map((u) => u.replace(/\?.*$/, "")).filter((u) => (seen.has(u) ? false : seen.add(u)));
   const pick = posts.slice(0, meta.home ? 3 : 2);
   if (!pick.length) { add.dropped["no posts visible on the profile"] = 1; return; }
-  const jobs = pick.map((u) => ({ kind: "page", url: u, wait: 2500, scrolls: 1, links: true, meta: { ...meta, step: "text", what: meta.home ? "one of their own Instagram posts: comments waiting for their answer" : "one Instagram post from an account they follow: only if posted in the last 14 days" } }));
+  const jobs = pick.map((u) => ({ kind: "page", url: u, wait: 2500, scrolls: 1, links: true, meta: { ...meta, step: "text", what: meta.home ? "one of their own Instagram posts: comments waiting for their answer" : "one Instagram post from an account they follow: only if posted in the last " + FRESH_DAYS + " days" } }));
   await queueJobs(env, m.id, jobs, "sweep:" + runId);
   await env.DB.prepare("UPDATE sweep_runs SET total=total+? WHERE id=?").bind(jobs.length, runId).run();
 }
@@ -351,26 +352,28 @@ async function fromText(env, m, st, meta, job, r, add) {
   const out = await call(env, "haiku", sys, msg);
   const parsed = parseJson(out.text);
   add.found = (parsed.posts_read || 0);
-  // A Facebook group with nothing from the last 14 days is dead for us (9 Dec, Christopher): it makes room for the next group.
-  if (meta.ch === "facebook" && meta.id && !meta.home && (parsed.posts_read || 0) > 0 && +parsed.fresh_posts === 0 && +parsed.newest_days > 14) { add.stale = true; add.dropped["group quiet: newest post " + Math.round(+parsed.newest_days) + " days old, replaced next run"] = 1; }
+  // A Facebook group with nothing from the last FRESH_DAYS days is dead for us (9 Dec, Christopher): it makes room for the next group.
+  if (meta.ch === "facebook" && meta.id && !meta.home && (parsed.posts_read || 0) > 0 && +parsed.fresh_posts === 0 && +parsed.newest_days > FRESH_DAYS) { add.stale = true; add.dropped["group quiet: newest post " + Math.round(+parsed.newest_days) + " days old, replaced next run"] = 1; }
   for (const [k, v] of Object.entries(parsed.dropped || {})) add.dropped[k] = (add.dropped[k] || 0) + (+v || 1);
   const items = [];
   for (const x of (parsed.items || []).slice(0, 3)) {
     // A single post or video page: the card links to that page itself (the links on it point at OTHER posts).
     const onePost = /instagram\.com\/(?:[^/]+\/)?(p|reel)\/|youtube\.com\/(watch|shorts)|\/posts\/|\/permalink\//.test(s(job.url));
     const li = /^\[?L(\d+)\]?$/.exec(s(x.link).trim()); const link = onePost ? s(job.url) : li && links[+li[1]] ? links[+li[1]].split(" ")[1] : s(x.link);
-    items.push({ platform: meta.ch, community: meta.name, post_title: s(x.post_title).slice(0, 140), post_author: s(x.post_author), kind: s(x.kind) || "comment", person: s(x.person), link: /^https:\/\//.test(link) ? link : job.url, post_date: s(x.post_date), original: s(x.original).slice(0, 3000), context: s(x.context).slice(0, 400), draft: s(x.draft), tag: s(x.tag), bucket: meta.home ? "home" : "outreach", rule: meta.home ? "home" : "outside", ai_risk: s(x.ai_risk) || "low" });
+    items.push({ platform: meta.ch, community: meta.name, post_title: s(x.post_title).slice(0, 140), post_author: s(x.post_author), kind: s(x.kind) || "comment", person: s(x.person), link: /^https:\/\//.test(link) ? link : job.url, post_date: dateOf(x.post_date, x.post_days), ...(isFinite(parseFloat(x.item_days)) ? { event_at: new Date(Date.now() - parseFloat(x.item_days) * 864e5).toISOString() } : {}), original: s(x.original).slice(0, 3000), context: s(x.context).slice(0, 400), draft: s(x.draft), tag: s(x.tag), bucket: meta.home ? "home" : "outreach", rule: meta.home ? "home" : "outside", ai_risk: s(x.ai_risk) || "low" });
   }
-  add.worth = items.length;
-  return await checkDrafts(env, await roomFor(env, m.id, st, items, add));
+  // The AI was told the rule; code checks it too. A card with no age at all is left out (src/fresh.js).
+  const kept = items.filter((it) => { const bad = tooOld(it, Date.now(), true); if (bad) { const k = it.post_date || it.event_at ? OLD : NO_DATE; add.dropped[k] = (add.dropped[k] || 0) + 1; } return !bad; });
+  add.worth = kept.length;
+  return await checkDrafts(env, await roomFor(env, m.id, st, kept, add));
 }
 
 // ---------- DMs ----------
-// Skool conversations whose last message is theirs (last 14 days): read each one, then draft a reply.
+// Skool conversations whose last message is theirs (last FRESH_DAYS days): read each one, then draft a reply.
 async function skoolDms(env, m, runId, meta, r, add) {
   let j; try { j = JSON.parse(s(r.body)); } catch { add.failed = 1; add.dropped["couldn't read Skool messages"] = 1; return; }
   add.read = 1;
-  const waiting = (j.channels || []).filter((c) => c.last_message && c.user && s(c.last_message.metadata && c.last_message.metadata.src) === s(c.user.id) && Date.now() - Date.parse(c.last_message_at || c.updated_at) < 14 * DAY);
+  const waiting = (j.channels || []).filter((c) => c.last_message && c.user && s(c.last_message.metadata && c.last_message.metadata.src) === s(c.user.id) && Date.now() - Date.parse(c.last_message_at || c.updated_at) < FRESH_MS);
   add.found = waiting.length;
   if (!waiting.length) { add.dropped["no messages waiting on you"] = 1; return; }
   const jobs = waiting.slice(0, 6).map((c) => ({ kind: "fetch", url: `https://api2.skool.com/channels/${c.id}/messages?after=1`, meta: { ch: "skool", home: true, name: "Skool messages", step: "skool_dm_thread", channel_id: c.id, person: [c.user.first_name, c.user.last_name].filter(Boolean).join(" ") || s(c.user.name), person_id: c.user.id, last: s(c.last_message.metadata && c.last_message.metadata.content).slice(0, 2000), last_at: c.last_message_at } }));
@@ -407,11 +410,13 @@ async function dmInbox(env, m, st, meta, job, r, add) {
   const acc = await env.DB.prepare("SELECT dc.account FROM device_channels dc JOIN devices d ON d.id=dc.device_id WHERE d.member_id=? AND dc.channel=? AND dc.account<>'' ORDER BY d.last_seen DESC LIMIT 1").bind(m.id, meta.ch).first().catch(() => null);
   const myName = s(acc && acc.account).split("·")[0].replace(/^@/, "").trim();
   const firstName = myName.split(/\s+/)[0] || "";
-  const out = await call(env, "haiku", `You read a ${LABEL[meta.ch]} messages inbox (page text) belonging to ${myName || "the user"}. List ONLY conversations where the OTHER person sent the last message, in the last 14 days. A conversation is NOT waiting (leave it out) when its preview starts with "You:", "You sent", "Tu:", "${firstName}:" or "${myName}:", when the conversation shows a delivery status of the user's own message ("Sent", "Seen", "Delivered", "Visualizzato", "Inviato", "You reacted"), when the last message is clearly something the user wrote (their own pitch, intro, application, subject line or follow-up), or when you can't tell who wrote last. Also skip ads, sponsored InMail, spam, automated messages and group notifications. Answer with JSON only: {"waiting":[{"person":"<the other person's name>","preview":"<their last words as shown>","when":"<as shown>","link":"<L number of that conversation, else empty>"}]} (at most 6; an empty list is fine).`, `LINKS:\n${links.join("\n") || "(none)"}\n\nINBOX TEXT:\n"""${text}"""`);
-  const w = (parseJson(out.text).waiting || []).slice(0, 6);
+  const out = await call(env, "haiku", `You read a ${LABEL[meta.ch]} messages inbox (page text) belonging to ${myName || "the user"}. List ONLY conversations where the OTHER person sent the last message, in the last ${FRESH_DAYS} days. A conversation is NOT waiting (leave it out) when its preview starts with "You:", "You sent", "Tu:", "${firstName}:" or "${myName}:", when the conversation shows a delivery status of the user's own message ("Sent", "Seen", "Delivered", "Visualizzato", "Inviato", "You reacted"), when the last message is clearly something the user wrote (their own pitch, intro, application, subject line or follow-up), or when you can't tell who wrote last. Also skip ads, sponsored InMail, spam, automated messages and group notifications. Answer with JSON only: {"waiting":[{"person":"<the other person's name>","preview":"<their last words as shown>","when":"<as shown>", "days": <how many days ago the last message was, a number>,"link":"<L number of that conversation, else empty>"}]} (at most 6; an empty list is fine).`, `LINKS:\n${links.join("\n") || "(none)"}\n\nINBOX TEXT:\n"""${text}"""`);
+  const w0 = (parseJson(out.text).waiting || []).slice(0, 6);
+  // The same freshness rule in code: a message known to be older than FRESH_DAYS never becomes a card.
+  const w = w0.filter((x) => { const d = parseFloat(x.days); const bad = isFinite(d) && d > FRESH_DAYS; if (bad) add.dropped[OLD] = (add.dropped[OLD] || 0) + 1; return !bad; });
   add.found = w.length;
   if (!w.length) { add.dropped["no messages waiting on you"] = 1; return []; }
-  return w.map((x) => { const li = /^\[?L(\d+)\]?$/.exec(s(x.link).trim()); const link = li && links[+li[1]] ? links[+li[1]].split(" ")[1] : job.url; return { status: "write-it-yourself", platform: meta.ch, community: LABEL[meta.ch] + " messages", kind: "DM", person: s(x.person).slice(0, 80), link, original: s(x.preview).slice(0, 500), context: `Waiting on you${x.when ? " since " + s(x.when) : ""}. Open the conversation to read it all and answer.`, draft: "", bucket: "home", rule: "home", ai_risk: "low" }; });
+  return w.map((x) => { const li = /^\[?L(\d+)\]?$/.exec(s(x.link).trim()); const link = li && links[+li[1]] ? links[+li[1]].split(" ")[1] : job.url; return { status: "write-it-yourself", platform: meta.ch, community: LABEL[meta.ch] + " messages", kind: "DM", person: s(x.person).slice(0, 80), link, original: s(x.preview).slice(0, 500), ...(isFinite(parseFloat(x.days)) ? { event_at: new Date(Date.now() - parseFloat(x.days) * 864e5).toISOString() } : {}), context: `Waiting on you${x.when ? " since " + s(x.when) : ""}. Open the conversation to read it all and answer.`, draft: "", bucket: "home", rule: "home", ai_risk: "low" }; });
 }
 
 // ---------- promos ----------
@@ -441,13 +446,13 @@ function pickSystem(sot, st) {
   return `${system(sot)}
 
 You are also choosing what is worth answering. You get one page of a social site (as text) or one thread.
-Keep only real questions, struggles or discussions that fit their themes below. The thing they'd answer (a post or a comment) must be 14 days old or newer, and the post itself must also be 14 days old or newer (a new comment on an older post doesn't count). Ages on the page are often short ("5h", "3d", "2w", "3w", "2mo", "1y"): up to "2w" is fine for both; "3w", months or years are too old; when you can't tell an item's age, leave it out. Keep only items that nobody has already answered well, and that they have NOT already answered themselves. Skip ads, promos, memes, news, giveaways, job posts and anything the community rules forbid. Keep only clear opportunities (a real need they can meet, a person waiting, or a thread with engagement); small talk and thank-yous don't count. At most 2 items, and none is a fine answer.
+Keep only real questions, struggles or discussions that fit their themes below. The thing they'd answer (a post or a comment) must be ${FRESH_DAYS} days old or newer, and the post itself must also be ${FRESH_DAYS} days old or newer (a new comment on an older post doesn't count). Ages on the page are often short ("5h", "3d", "2w", "3w", "2mo", "1y"): up to "2w" is fine for both; "3w", months or years are too old; when you can't tell an item's age, leave it out. Keep only items that nobody has already answered well, and that they have NOT already answered themselves. Skip ads, promos, memes, news, giveaways, job posts and anything the community rules forbid. Keep only clear opportunities (a real need they can meet, a person waiting, or a thread with engagement); small talk and thank-yous don't count. At most 2 items, and none is a fine answer.
 ${themes}
 ${avoid}
 ${theirRules ? "Their own rules for what to keep or skip (follow them strictly; drop anything they rule out):\n" + theirRules : ""}
 
 Answer with JSON only, no other text:
-{"posts_read": <how many posts you saw>, "fresh_posts": <how many of them are 14 days old or newer>, "newest_days": <age in days of the newest post you saw, -1 if no dates are shown>, "dropped": {"<short reason>": <count>}, "items": [{"post_title": "<first words or title of the post>", "post_author": "<who posted it>", "person": "<who you answer>", "kind": "comment|reply|DM", "link": "<L number from the links list for this post, else empty>", "post_date": "<YYYY-MM-DD if shown>", "original": "<their exact words, in full>", "context": "<1-2 bare facts: age, how many replies, what others already said>", "draft": "<the reply, following every rule above>", "tag": "[adds: ...] or [support]", "ai_risk": "low|medium|high - reason"}]}`;
+{"posts_read": <how many posts you saw>, "fresh_posts": <how many of them are ${FRESH_DAYS} days old or newer>, "newest_days": <age in days of the newest post you saw, -1 if no dates are shown>, "dropped": {"<short reason>": <count>}, "items": [{"post_title": "<first words or title of the post>", "post_author": "<who posted it>", "person": "<who you answer>", "kind": "comment|reply|DM", "link": "<L number from the links list for this post, else empty>", "post_date": "<YYYY-MM-DD if shown>", "post_days": <age of the post in days, a number>, "item_days": <age in days of the comment you'd answer, a number; same as post_days for the post itself>, "original": "<their exact words, in full>", "context": "<1-2 bare facts: age, how many replies, what others already said>", "draft": "<the reply, following every rule above>", "tag": "[adds: ...] or [support]", "ai_risk": "low|medium|high - reason"}]}`;
 }
 
 async function draftAll(env, m, st, cands, threadText, meta, add) {
@@ -500,6 +505,12 @@ export async function overAllowance(env, memberId) {
 
 // A message waiting for a reply (any site): never counted toward the daily cards.
 const isDm = (o) => /^dm$/i.test(s(o.kind)) || /messages$/i.test(s(o.community));
+// A post date from the AI: the date it read, else today minus the age in days it read ("3d", "2w").
+function dateOf(d, days) {
+  if (/^\d{4}-\d{2}-\d{2}/.test(s(d))) return s(d).slice(0, 10);
+  const n = parseFloat(days);
+  return isFinite(n) && n >= 0 ? new Date(Date.now() - n * 864e5).toISOString().slice(0, 10) : "";
+}
 const keyOf = (it) => s(it.link) + "|" + s(it.person).toLowerCase();
 const FULL = "today's list was already full";
 const DUP = "already on your list";
@@ -539,6 +550,7 @@ async function roomFor(env, memberId, st, cands, add) {
   const L = await listState(env, memberId, st);
   const out = [];
   for (const c of cands) {
+    if (tooOld(c)) { add.dropped[OLD] = (add.dropped[OLD] || 0) + 1; continue; } // the one freshness rule (src/fresh.js)
     if (L.seen.has(keyOf(c))) { add.dropped[DUP] = (add.dropped[DUP] || 0) + 1; continue; }
     if (!fits(L, c)) { add.dropped[FULL] = (add.dropped[FULL] || 0) + 1; continue; }
     if (!isDm(c)) { L.total++; L.per[c.platform] = (L.per[c.platform] || 0) + 1; }
@@ -554,9 +566,10 @@ async function saveItems(env, memberId, st, items, runId = "") {
   const L = await listState(env, memberId, st);
   let max = L.max;
   const lines = [];
-  const out = { saved: 0, full: 0, dup: 0 };
+  const out = { saved: 0, full: 0, dup: 0, old: 0 };
   for (const it of items) {
     const card = it.status !== "info";
+    if (card && tooOld(it)) { out.old++; continue; } // last check before the list: no path can save a stale card
     if (card && L.seen.has(keyOf(it))) { out.dup++; continue; }
     if (card && !fits(L, it)) { out.full++; continue; }
     if (card && !isDm(it)) { L.total++; L.per[it.platform] = (L.per[it.platform] || 0) + 1; }
@@ -580,6 +593,8 @@ async function onList(env, memberId, runId, st) {
   const dayNow = today(st);
   return { total: mine.length, by, today: shown.filter((it) => !it.day || Math.round((Date.parse(dayNow) - Date.parse(it.day)) / 864e5) <= 0).length };
 }
+
+export const __saveItemsForTest = (...a) => saveItems(...a);
 
 async function appendDrafts(env, memberId, add) {
   const db = env.DB;
