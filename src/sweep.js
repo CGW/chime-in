@@ -54,7 +54,7 @@ export function sweepJobs(plan, st) {
   const dmOn = (p) => chans.has(p) && !(st && st.dms && st.dms[p] === false);
   if (dmOn("skool")) add({ kind: "fetch", url: "https://api2.skool.com/self/chat-channels?offset=0&limit=30&last=true&unread-only=false", meta: { ch: "skool", home: true, name: "Skool messages", step: "skool_dms" } });
   const INBOX = { instagram: "https://www.instagram.com/direct/inbox/", linkedin: "https://www.linkedin.com/messaging/", facebook: "https://www.facebook.com/messages/t/" };
-  for (const [p, u] of Object.entries(INBOX)) if (dmOn(p)) add({ kind: "page", url: u, visible: p !== "instagram", wait: 2500, scrolls: 1, links: true, meta: { ch: p, home: true, name: LABEL[p] + " messages", step: "dm_inbox" } });
+  for (const [p, u] of Object.entries(INBOX)) if (dmOn(p)) add({ kind: "page", url: u, visible: p !== "instagram", wait: p === "facebook" ? 7000 : 2500, scrolls: 1, links: true, meta: { ch: p, home: true, name: LABEL[p] + " messages", step: "dm_inbox" } });
   const feed = { instagram: "https://www.instagram.com/", linkedin: "https://www.linkedin.com/feed/", substack: "https://substack.com/notes" };
   for (const f of plan.feeds || []) {
     if (!chans.has(f) || !feed[f]) continue;
@@ -395,7 +395,12 @@ async function skoolDmThread(env, m, st, meta, r, add) {
 async function dmInbox(env, m, st, meta, job, r, add) {
   let pg; try { pg = JSON.parse(s(r.body)); } catch { pg = { text: s(r.body) }; }
   const text = s(pg.text).slice(0, 15000);
-  if (text.length < 100) { add.failed = 1; add.dropped[/log ?in|sign ?in/i.test(text) ? "not signed in" : "inbox didn't load"] = 1; return []; }
+  if (text.length < 100 || /enter your pin|restore (your )?chat|end-to-end encrypted chats?|create a pin/i.test(text)) {
+    add.failed = 1;
+    const why = /pin|restore|end-to-end/i.test(text) ? "Facebook asked for your chat PIN (Messenger's encrypted-chat lock), so the inbox couldn't be read" : /log ?in|sign ?in/i.test(text) ? "not signed in" : "inbox didn't load";
+    add.dropped[why + (text.trim() ? ` (page showed: "${text.trim().replace(/\s+/g, " ").slice(0, 80)}")` : " (empty page)")] = 1;
+    return [];
+  }
   add.read = 1;
   const links = (pg.links || []).filter((l) => /\/direct\/t\/|\/messaging\/thread\/|\/messages\/t\/|\/messages\/e2ee\/t\//.test(s(l[0]))).slice(0, 60).map((l, i) => `[L${i}] ${s(l[0]).replace(/\?.*$/, "")} ${s(l[1]).replace(/\s+/g, " ").slice(0, 80)}`);
   // Who they are on this site, so their own last messages aren't mistaken for the other person's.
@@ -602,7 +607,16 @@ async function maybeFinish(env, m, runId, st) {
   if (!run || run.status !== "running") return;
   const left = await db.prepare("SELECT COUNT(*) AS n FROM ext_jobs WHERE member_id=? AND batch=? AND status IN ('pending','sent')").bind(m.id, "sweep:" + runId).first();
   if (left && left.n > 0) return;
-  await db.prepare("UPDATE sweep_runs SET status='done', finished=? WHERE id=? AND status='running'").bind(now(), runId).run();
+  // Claim the finish (one caller only), do it, then mark done. A finish cut short (Worker time limit) stays
+  // "finishing" and dailySweeps finishes it again (9 Dec: a run's notes and email were lost when this was cut short).
+  const claim = await db.prepare("UPDATE sweep_runs SET status='finishing', finished=? WHERE id=? AND status='running'").bind(now(), runId).run();
+  if (!claim.meta || !claim.meta.changes) return;
+  try { await finishRun(env, m, run, st); }
+  catch (e) { console.warn("finish", e && e.message); await db.prepare("UPDATE sweep_runs SET stats=json_set(COALESCE(stats,'{}'),'$.finish_error',?) WHERE id=?").bind(s(e && e.message).slice(0, 300), runId).run().catch(() => {}); }
+  await db.prepare("UPDATE sweep_runs SET status='done', finished=? WHERE id=? AND status='finishing'").bind(now(), runId).run();
+}
+async function finishRun(env, m, run, st) {
+  const db = env.DB, runId = run.id;
   let stats; try { stats = JSON.parse(run.stats || "{}"); } catch { stats = {}; }
   const extra = [];
   // One Likes card for their own communities: Approve likes them all (on Skool, through the extension).
@@ -712,6 +726,15 @@ export function parseJson(t) {
 // Members with settings.app_run = true get their run started at their run time (run_days, timezone), once a day.
 // A run started with Clear and re-run doesn't replace the daily one.
 export async function dailySweeps(env, at = new Date()) {
+  // Finishes that were cut short: do them again (notes, curation, email).
+  try {
+    const stuck = (await env.DB.prepare("SELECT * FROM sweep_runs WHERE status='finishing' AND finished < ? LIMIT 5").bind(new Date(at.getTime() - 3 * 60e3).toISOString()).all()).results || [];
+    for (const run of stuck) {
+      const mm = await env.DB.prepare("SELECT * FROM members WHERE id=?").bind(run.member_id).first();
+      if (mm) { try { await finishRun(env, mm, run, await getSt(env, mm.id)); } catch (e) { console.warn("refinish", e && e.message); } }
+      await env.DB.prepare("UPDATE sweep_runs SET status='done', finished=? WHERE id=? AND status='finishing'").bind(new Date().toISOString(), run.id).run();
+    }
+  } catch (e) { console.warn("stuck finishes", e && e.message); }
   const db = env.DB;
   const { todayPlan } = await import("./beta.js");
   const rows = (await db.prepare("SELECT ms.member_id AS id, ms.json AS json FROM member_settings ms JOIN members m ON m.id=ms.member_id WHERE m.active=1").all()).results || [];
