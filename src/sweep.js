@@ -82,9 +82,9 @@ export async function startSweep(env, m, plan, st, kind = "rerun") {
   // Promos: groups whose rules allow a promo today (at most 3 a run), drafted when the reading is done.
   stats.promos = (plan.check_today || []).filter((g) => g.promo_today && on.includes(g.platform)).slice(0, 3).map((g) => ({ platform: g.platform, id: g.id, name: g.name, url: g.url || "", rules: typeof g.rules === "string" ? g.rules : JSON.stringify(g.rules || {}), quote: s(g.rule_quote).slice(0, 600) }));
   await db.prepare("INSERT INTO sweep_runs (id, member_id, started, status, total, stats, kind) VALUES (?,?,?,?,?,?,?)").bind(id, m.id, now(), "running", ids.length, JSON.stringify(stats), kind).run();
-  await appendDrafts(env, m.id, `\n## Sweep ${today(st)} (Chime In app ${kind === "daily" ? "daily run" : "re-run"}, run ${id}, started ${now().slice(11, 16)} UTC)`);
+  await appendDrafts(env, m.id, `\n## Sweep ${today(st)} (Chime In app ${kind === "daily" ? "daily run" : kind === "test" ? "test run" : "re-run"}, run ${id}, started ${now().slice(11, 16)} UTC)`);
   const notes = [];
-  if (!ext.connected) notes.push({ status: "info", platform: "", kind: "notice", action: "channels", original: "Your Chime In extension isn't connected in Chrome, so nothing could be read. Open the Channels page and connect this browser, then start the run again.", draft: "" });
+  if (!ext.connected && !skoolCloud) notes.push({ status: "info", platform: "", kind: "notice", action: "channels", original: "Your Chime In extension isn't connected in Chrome, so nothing could be read. Open the Channels page and connect this browser, then start the run again.", draft: "" });
   else if (off.length) notes.push({ status: "info", platform: "", kind: "notice", action: "channels", off, original: `Not read: ${off.map((c) => LABEL[c] || c).join(", ")}. ${off.length === 1 ? "It's" : "They're"} switched off in your Chime In extension in this browser. Go to Channels and click "Switch on and recheck all", then start the run again.`, draft: "" });
   if (notes.length) await saveItems(env, m.id, st, notes, id);
   if (!ids.length) await db.prepare("UPDATE sweep_runs SET status='done', finished=? WHERE id=?").bind(now(), id).run();
