@@ -110,6 +110,23 @@ async function handleAccount2(request, env, url, path, m) {
       const rows = (await env.DB.prepare("SELECT m.id, m.email, m.name, m.access, m.active, m.created, (SELECT MAX(last_seen) FROM devices d WHERE d.member_id=m.id) AS seen, (SELECT json FROM member_settings s WHERE s.member_id=m.id) AS st, (SELECT cost FROM member_credits c WHERE c.member_id=m.id AND c.month=strftime('%Y-%m','now')) AS cost FROM members m ORDER BY m.created DESC LIMIT 500").all()).results;
       return json({ members: rows.map((r) => { let st = {}; try { st = JSON.parse(r.st || "{}"); } catch {} return { id: r.id, email: r.email, name: r.name || "", access: r.access, active: !!r.active, created: s(r.created).slice(0, 10), extension: r.seen ? s(r.seen).slice(0, 10) : "", setup: st.setup === "complete" ? "done" : s(st.setup) || "not started", credits: Math.round((r.cost || 0) * 1000), ai_usd: Math.round((r.cost || 0) * 100) / 100 }; }) });
     }
+    // What a run did, per channel (owners, for troubleshooting): run notes plus today's cards by channel and status.
+    if (request.method === "GET" && path === "/account/admin/runlog") {
+      const id = s(url.searchParams.get("id")) || m.id;
+      const row = await env.DB.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='Drafts'").bind(id).first();
+      const runs = (await env.DB.prepare("SELECT id, kind, status, started, finished FROM sweep_runs WHERE member_id=? ORDER BY started DESC LIMIT 3").bind(id).all()).results;
+      const since = s(url.searchParams.get("since")) || new Date(Date.now() - 30 * 3600e3).toISOString();
+      const notes = [], cards = {};
+      for (const line of s(row && row.content).split("\n")) {
+        if (!line.startsWith("ITEM ")) continue;
+        let o; try { o = JSON.parse(line.slice(5)); } catch { continue; }
+        if (s(o.found) && s(o.found) < since.slice(0, 10)) continue;
+        if (o.status === "info") notes.push({ platform: o.platform, original: s(o.original).slice(0, 600), stats: o.stats, dropped: o.dropped, run: o.run });
+        else { const k = s(o.platform) + ":" + s(o.status); cards[k] = (cards[k] || 0) + 1; }
+      }
+      const jobs = (await env.DB.prepare("SELECT status, COUNT(*) AS n, substr(job,1,0) AS x FROM ext_jobs WHERE member_id=? AND created>? GROUP BY status").bind(id, since).all().catch(() => ({ results: [] }))).results;
+      return json({ runs, notes: notes.slice(-12), cards, jobs });
+    }
     if (request.method === "POST") {
       if (!sameOrigin(request, url) || request.headers.get("x-ci-csrf") !== (await csrfFor(m._setupTok))) return json({ error: "bad_token", message: "This page is out of date. Reload it and try again." }, 403);
       const b = await request.json().catch(() => ({}));
