@@ -138,6 +138,7 @@ async function recover(env, saveResult) {
 export async function cloudTick(env, budgetMs = 50_000, memberId = null, opts = {}) {
   if (!env.CHIMEIN_PARTNER_KEY) return 0;
   const t0 = Date.now();
+  const tr = (x) => { const line = `${Date.now() - t0}ms ${x}`; console.log("cloudTick", line); if (opts.trace) opts.trace.push(line); };
   const { saveResult } = await import("./work.js");
   if (!opts.only) await recover(env, saveResult).catch((e) => console.warn("cloud recover", e && e.message));
   // Skoolgrades isn't answering (or the shared key is wrong): whatever was waiting for the cloud goes to the extension.
@@ -149,25 +150,28 @@ export async function cloudTick(env, budgetMs = 50_000, memberId = null, opts = 
       ? env.DB.prepare(`SELECT id, member_id, batch, job, tries FROM ext_jobs WHERE status='pending' AND member_id=? AND job LIKE '%"via":"cloud"%' ORDER BY created LIMIT 30`).bind(memberId)
       : env.DB.prepare(`SELECT id, member_id, batch, job, tries FROM ext_jobs WHERE status='pending' AND job LIKE '%"via":"cloud"%' ORDER BY created LIMIT 60`);
     const rows = ((await q.all().catch(() => ({ results: [] }))).results || []).filter((r) => !skip.has(r.member_id) && (opts.only !== "post" || s(r.batch).startsWith("post:")));
+    tr(`rows ${rows.length} skip ${[...skip].join(",")}`);
     if (!rows.length) break;
     const mid = rows[0].member_id;
-    if (await cloudHold(env, mid)) { skip.add(mid); continue; }
+    tr(`member ${mid}`);
+    if (await cloudHold(env, mid)) { tr("hold"); skip.add(mid); continue; }
     // One at a time per member: if another tick sent calls for them in the last two minutes and hasn't finished, leave it to that one.
     const busy = await env.DB.prepare(`SELECT COUNT(*) AS n FROM ext_jobs WHERE member_id=? AND status='sent' AND sent_at>? AND job LIKE '%"via":"cloud"%'`).bind(mid, new Date(Date.now() - BUSY_MS).toISOString()).first().catch(() => null);
-    if (busy && busy.n) { skip.add(mid); continue; }
+    if (busy && busy.n) { tr("busy " + busy.n); skip.add(mid); continue; }
     // Approved items first (someone is waiting for "Posted"), then reading.
     const all = rows.filter((r) => r.member_id === mid);
     let mine = all.filter((r) => s(r.batch).startsWith("post:")).concat(all.filter((r) => !s(r.batch).startsWith("post:"))).slice(0, BATCH);
     const m = await env.DB.prepare("SELECT * FROM members WHERE id=?").bind(mid).first();
     if (!m) { await env.DB.batch(mine.map((r) => env.DB.prepare("UPDATE ext_jobs SET status='failed', done_at=? WHERE id=?").bind(now(), r.id))); continue; }
     // Switched off since these were queued (or no Skoolgrades session found meanwhile): the extension does them.
-    if (!(await skoolCloudOn(env, mid).catch(() => false))) { await handBack(env, "cloud switched off", mid); skip.add(mid); continue; }
+    if (!(await skoolCloudOn(env, mid).catch(() => false))) { tr("cloud off: hand back"); await handBack(env, "cloud switched off", mid); skip.add(mid); continue; }
     if (!first) await pause(); // a human pace between requests
     first = false;
     // Claim them: only the jobs this tick really took are sent, so two ticks at the same moment (the timer and an
     // Approve) can never send the same message or reply twice.
     const took = await env.DB.batch(mine.map((r) => env.DB.prepare("UPDATE ext_jobs SET status='sent', sent_at=?, tries=tries+1 WHERE id=? AND status='pending'").bind(now(), r.id)));
     mine = mine.filter((_, i) => took[i] && took[i].meta && took[i].meta.changes > 0);
+    tr(`claimed ${mine.length}`);
     if (!mine.length) { skip.add(mid); continue; }
     const jobs = mine.map((r) => { try { return JSON.parse(r.job); } catch { return {}; } });
     const ops = jobs.map((j) => { let body = j.body; if (typeof body === "string") { try { body = JSON.parse(body); } catch {} } return { method: j.method || "GET", url: j.url, ...(body !== undefined && body !== "" ? { body } : {}) }; });
@@ -219,12 +223,15 @@ export async function cloudTick(env, budgetMs = 50_000, memberId = null, opts = 
         continue;
       }
       const r = out.ok ? { id: mine[i].id, ok: true, status: out.status, body: s(out.body) } : { id: mine[i].id, ok: false, status: out.status || 0, error: err || "failed" };
-      try { await saveResult(menv, m, r); } catch (e) { console.warn("cloud save", e && e.message); }
+      const ts = Date.now();
+      try { await saveResult(menv, m, r); } catch (e) { console.warn("cloud save", e && e.message); tr("save error " + s(e && e.message).slice(0, 120)); }
+      tr(`saved ${s(jobs[i] && jobs[i].meta && jobs[i].meta.step)} ok=${!!out.ok} in ${Date.now() - ts}ms`);
       ran++;
     }
     await flushMeter(menv).catch(() => {});
     if (warned && memberId) break;
   }
+  tr(`end ran ${ran}`);
   return ran;
 }
 

@@ -123,6 +123,13 @@ async function handleAccount2(request, env, url, path, m) {
       const active = (await env.DB.prepare("SELECT COUNT(*) AS n FROM members WHERE active=1").first()).n;
       return json({ since, days: byDay, month: { month, total: r2(mon.reduce((t, r) => t + r.cost, 0)), members: mon.map((r) => ({ name: r.name || r.member_id, owner: r.access === "owner", cost: r2(r.cost), credits_left: r.access === "owner" ? null : Math.max(0, 5000 - Math.round(r.cost * 1000)) })) }, active_members: active, note: "Per-day figures start 9 Dec 2026; earlier days only exist in the month total." });
     }
+    // Cloud queue health (owners): pending cloud jobs per member, and optionally one traced tick for a member.
+    if (request.method === "GET" && path === "/account/admin/cloudq") {
+      const q = (await env.DB.prepare(`SELECT member_id, status, COUNT(*) AS n, MIN(created) AS oldest, MAX(sent_at) AS last_sent FROM ext_jobs WHERE job LIKE '%"via":"cloud"%' AND status IN ('pending','sent') GROUP BY member_id, status`).all()).results;
+      let trace = null;
+      if (url.searchParams.get("tick")) { const { cloudTick } = await import("./cloud.js"); trace = []; const t = Date.now(); let ran = 0; try { ran = await cloudTick(env, 20000, s(url.searchParams.get("id")) || null, { trace }); } catch (e) { trace.push("THREW " + s(e && e.message)); } trace.push(`total ${Date.now() - t}ms ran ${ran}`); }
+      return json({ queue: q, trace });
+    }
     // One member's setup and extension state (owners, for helping someone stuck in setup).
     if (request.method === "GET" && path === "/account/admin/member") {
       const id = s(url.searchParams.get("id"));
