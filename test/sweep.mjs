@@ -337,7 +337,7 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   let reqs = [];
   globalThis.fetch = async (url, init) => { const b = JSON.parse(init.body); reqs.push(b.ops.length); return new Response(JSON.stringify({ ok: true, results: b.ops.map(() => ({ ok: true, status: 200, body: "<html></html>" })) }), { status: 200 }); };
   let n = await cloud.cloudTick(envC, 20000);
-  ok("a human pace: 5 reads go out as 2 + 2 + 1, with a pause between requests", n === 5 && reqs.join("+") === "2+2+1" && pauses === 2, reqs.join("+") + " pauses " + pauses);
+  ok("a slow pace: 5 reads go out one per request, with a pause between each", n === 5 && reqs.join("+") === "1+1+1+1+1" && pauses === 4, reqs.join("+") + " pauses " + pauses);
   ok("the Channels status becomes Working", (await stOf("c1")).skool_cloud_state === "ok");
   await clear();
 

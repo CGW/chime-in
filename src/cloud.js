@@ -10,7 +10,7 @@
 // minute, and right after an approval) runs them and stores results exactly like the extension's.
 //
 // The same limits the extension keeps, whatever is queued (the promises in setup's account note):
-// - A human pace: two calls at a time, with a pause between (BATCH, PAUSE_MS), about what the extension does.
+// - A slow, human pace: one call at a time, 8-15 seconds apart (BATCH, PAUSE_MS), slower than the extension.
 // - It stops at the first warning: a "too many requests" or a firewall block from Skool stops every cloud call for
 //   that member for 30 minutes (HOLD_MS). Their jobs wait; they are not handed to the extension, so Skool isn't
 //   asked again from another place.
@@ -33,8 +33,8 @@ const CLOUD_RE = [
 ];
 export const cloudable = (job) => job && job.kind === "fetch" && CLOUD_RE.some((re) => re.test(s(job.url)));
 
-export const BATCH = 2;                    // Skool calls per request to Skoolgrades
-export const PAUSE_MS = [3000, 6000];      // pause between requests (random within the range): about the extension's pace
+export const BATCH = 1;                    // Skool calls per request to Skoolgrades (9 Dec, Christopher: go slower)
+export const PAUSE_MS = [8000, 15000];     // pause between requests (random): about 4-5 Skool calls a minute, slower than a person browsing
 export const HOLD_MS = 30 * 60 * 1000;     // after a warning from Skool: no cloud calls for this member
 export const DOWN_MS = 10 * 60 * 1000;     // Skoolgrades not answering, or the shared key is wrong: everyone uses the extension meanwhile
 const NO_SESSION_MS = 6 * 3600e3;          // no connected Skool session in Skoolgrades: look again in 6 hours
