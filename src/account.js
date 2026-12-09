@@ -110,6 +110,18 @@ async function handleAccount2(request, env, url, path, m) {
       const rows = (await env.DB.prepare("SELECT m.id, m.email, m.name, m.access, m.active, m.created, (SELECT MAX(last_seen) FROM devices d WHERE d.member_id=m.id) AS seen, (SELECT json FROM member_settings s WHERE s.member_id=m.id) AS st, (SELECT cost FROM member_credits c WHERE c.member_id=m.id AND c.month=strftime('%Y-%m','now')) AS cost FROM members m ORDER BY m.created DESC LIMIT 500").all()).results;
       return json({ members: rows.map((r) => { let st = {}; try { st = JSON.parse(r.st || "{}"); } catch {} return { id: r.id, email: r.email, name: r.name || "", access: r.access, active: !!r.active, created: s(r.created).slice(0, 10), extension: r.seen ? s(r.seen).slice(0, 10) : "", setup: st.setup === "complete" ? "done" : s(st.setup) || "not started", credits: Math.round((r.cost || 0) * 1000), ai_usd: Math.round((r.cost || 0) * 100) / 100 }; }) });
     }
+    // One member's setup and extension state (owners, for helping someone stuck in setup).
+    if (request.method === "GET" && path === "/account/admin/member") {
+      const id = s(url.searchParams.get("id"));
+      const mm = await env.DB.prepare("SELECT id, name, access, active FROM members WHERE id=?").bind(id).first();
+      if (!mm) return json({ error: "not_found" }, 404);
+      const { settings } = await getSettings(env, id);
+      const ext = await extStatus(env, mm).catch((e) => ({ error: s(e && e.message) }));
+      const devs = (await env.DB.prepare("SELECT d.id, d.browser, d.version, d.created, d.last_seen, (SELECT json_group_array(json_object('ch',channel,'on',enabled,'state',state)) FROM device_channels c WHERE c.device_id=d.id) AS chans FROM devices d WHERE d.member_id=? ORDER BY d.last_seen DESC LIMIT 3").bind(id).all()).results;
+      const groups = (await env.DB.prepare("SELECT channel, COUNT(*) AS n FROM member_groups WHERE member_id=? GROUP BY channel").bind(id).all().catch((e) => ({ results: [{ error: s(e && e.message) }] }))).results;
+      const jobs = (await env.DB.prepare("SELECT status, COUNT(*) AS n, MAX(created) AS last FROM ext_jobs WHERE member_id=? GROUP BY status").bind(id).all()).results;
+      return json({ member: mm, setup: settings.setup || "", step: settings.setup_step || settings.step || "", settings_keys: Object.keys(settings), ext, devices: devs, groups, jobs });
+    }
     // What a run did, per channel (owners, for troubleshooting): run notes plus today's cards by channel and status.
     if (request.method === "GET" && path === "/account/admin/runlog") {
       const id = s(url.searchParams.get("id")) || m.id;
