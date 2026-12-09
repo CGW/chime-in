@@ -485,7 +485,7 @@ async function itemAction(env, m, b) {
       const total = Math.min(50, (Array.isArray(it.o.liked) ? it.o.liked : it.o.like_targets).length);
       const r = await db.prepare("SELECT COUNT(*) AS c FROM ext_jobs WHERE member_id=? AND batch=? AND status IN ('pending','sent')").bind(m.id, "post:" + it.key).first().catch(() => null);
       const left = Math.min(total, +(r && r.c) || 0);
-      if (left) return { ok: true, status: st.split(/\s/)[0], done: false, slow: true, message: `Liked ${total - left} of ${total}. About ${Math.max(1, Math.round(left * 7.5 / 60))} min left: Skool gets one like every few seconds, so it looks like you. You can leave this page.` };
+      if (left) return { ok: true, status: st.split(/\s/)[0], done: false, slow: true, message: `Liked ${total - left} of ${total}. About ${Math.max(1, Math.round(left * 20 / 60))} min left: Skool gets one like every few seconds, so it looks like you. You can leave this page.` };
     }
     if (!job) return { ok: true, status: st.split(/\s/)[0], done: false, message: "Finishing up…" };
     return { ok: true, status: st.split(/\s/)[0], done: false, message: job && job.status === "sent" ? "Posting on Skool…" : held ? `Skool asked us to slow down. This goes out by itself in about ${Math.max(1, Math.round((held - Date.now()) / 60000))} minutes.` : viaCloud ? "Sending through your Skoolgrades connection…" : job ? "Waiting for the Chime In extension in Chrome…" : "" };
