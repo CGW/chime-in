@@ -77,7 +77,7 @@ export async function startSweep(env, m, plan, st, kind = "rerun") {
   const off = wanted.filter((c) => !on.includes(c));
   const jobs = sweepJobs({ ...plan, channels: on }, st);
   const ids = await queueJobs(env, m.id, jobs, "sweep:" + id);
-  const stats = { ch: {}, likes: [] };
+  const stats = { ch: {}, likes: [], ...(skoolCloud && on.includes("skool") ? { skool_cloud: true } : {}) };
   for (const c of plan.channels || []) stats.ch[c] = { read: 0, failed: 0, found: 0, kept: 0, dropped: {} };
   // Promos: groups whose rules allow a promo today (at most 3 a run), drafted when the reading is done.
   stats.promos = (plan.check_today || []).filter((g) => g.promo_today && on.includes(g.platform)).slice(0, 3).map((g) => ({ platform: g.platform, id: g.id, name: g.name, url: g.url || "", rules: typeof g.rules === "string" ? g.rules : JSON.stringify(g.rules || {}), quote: s(g.rule_quote).slice(0, 600) }));
@@ -657,6 +657,7 @@ async function finishRun(env, m, run, st) {
     if (aside[ch]) dropped["set aside: smaller opportunities than the ones kept"] = aside[ch];
     const why = Object.entries(dropped).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${v} ${k}`).join(", ");
     let t = `${LABEL[ch] || ch}: read ${c.read} page${c.read === 1 ? "" : "s"}, ${c.found} fresh, ${shown} kept` + (why ? ` (dropped: ${why})` : "") + (c.failed ? `. ${c.failed} couldn't be read` : "") + ".";
+    if (ch === "skool" && stats.skool_cloud) t += " Read through Skoolgrades (Chrome not needed).";
     const full = !shown && c.read > 0 && (dropped[FULL] || 0) > 0;
     if (!shown) t += " " + (c.read === 0 ? `Nothing was read on ${LABEL[ch] || ch}: check the channel is switched on and you're signed in there in Chrome (Channels page, Recheck).` : full ? "Today's list was already full, so nothing was added from here." : HOW_MORE[ch] || "");
     const off = c.read === 0 && Object.keys(dropped).some((k) => /switched off/i.test(k));
