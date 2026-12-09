@@ -127,6 +127,8 @@ export async function sweepResult(env, m, jobRow, r) {
   const isRead = !add.skipped && add.read && meta.id && !meta.home && (meta.step === "skool_feed" || (meta.step === "text" && meta.ch !== "instagram" && !/feed/i.test(s(meta.name))) || meta.step === "ig_profile");
   if (isRead)
     await env.DB.prepare("INSERT INTO member_sweeps (member_id,platform,group_id,last_swept,reads,found) VALUES (?,?,?,?,1,?) ON CONFLICT(member_id,platform,group_id) DO UPDATE SET last_swept=excluded.last_swept, reads=COALESCE(member_sweeps.reads,0)+1, found=COALESCE(member_sweeps.found,0)+excluded.found").bind(m.id, ch, s(meta.id), now(), worth).run().catch(() => {});
+  if (isRead && add.stale) // dead now: src/groupfit.js autoPick drops it at the next plan and picks the next-best group
+    await env.DB.prepare("UPDATE member_sweeps SET reads=MAX(COALESCE(reads,0),?), found=0 WHERE member_id=? AND platform=? AND group_id=?").bind(99, m.id, ch, s(meta.id)).run().catch(() => {});
   else if (worth && meta.id && !meta.home)
     await env.DB.prepare("UPDATE member_sweeps SET found=COALESCE(found,0)+? WHERE member_id=? AND platform=? AND group_id=?").bind(worth, m.id, ch, s(meta.id)).run().catch(() => {});
   await bump(env, runId, ch, add);
@@ -349,6 +351,8 @@ async function fromText(env, m, st, meta, job, r, add) {
   const out = await call(env, "haiku", sys, msg);
   const parsed = parseJson(out.text);
   add.found = (parsed.posts_read || 0);
+  // A Facebook group with nothing from the last 14 days is dead for us (9 Dec, Christopher): it makes room for the next group.
+  if (meta.ch === "facebook" && meta.id && !meta.home && (parsed.posts_read || 0) > 0 && +parsed.fresh_posts === 0 && +parsed.newest_days > 14) { add.stale = true; add.dropped["group quiet: newest post " + Math.round(+parsed.newest_days) + " days old, replaced next run"] = 1; }
   for (const [k, v] of Object.entries(parsed.dropped || {})) add.dropped[k] = (add.dropped[k] || 0) + (+v || 1);
   const items = [];
   for (const x of (parsed.items || []).slice(0, 3)) {
@@ -438,7 +442,7 @@ ${avoid}
 ${theirRules ? "Their own rules for what to keep or skip (follow them strictly; drop anything they rule out):\n" + theirRules : ""}
 
 Answer with JSON only, no other text:
-{"posts_read": <how many posts you saw>, "dropped": {"<short reason>": <count>}, "items": [{"post_title": "<first words or title of the post>", "post_author": "<who posted it>", "person": "<who you answer>", "kind": "comment|reply|DM", "link": "<L number from the links list for this post, else empty>", "post_date": "<YYYY-MM-DD if shown>", "original": "<their exact words, in full>", "context": "<1-2 bare facts: age, how many replies, what others already said>", "draft": "<the reply, following every rule above>", "tag": "[adds: ...] or [support]", "ai_risk": "low|medium|high - reason"}]}`;
+{"posts_read": <how many posts you saw>, "fresh_posts": <how many of them are 14 days old or newer>, "newest_days": <age in days of the newest post you saw, -1 if no dates are shown>, "dropped": {"<short reason>": <count>}, "items": [{"post_title": "<first words or title of the post>", "post_author": "<who posted it>", "person": "<who you answer>", "kind": "comment|reply|DM", "link": "<L number from the links list for this post, else empty>", "post_date": "<YYYY-MM-DD if shown>", "original": "<their exact words, in full>", "context": "<1-2 bare facts: age, how many replies, what others already said>", "draft": "<the reply, following every rule above>", "tag": "[adds: ...] or [support]", "ai_risk": "low|medium|high - reason"}]}`;
 }
 
 async function draftAll(env, m, st, cands, threadText, meta, add) {

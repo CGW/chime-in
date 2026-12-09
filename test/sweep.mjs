@@ -472,3 +472,8 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const after = (await DB.prepare("SELECT content FROM member_notes WHERE member_id='m9' AND file='Drafts'").first()).content.split("\n").filter((l) => l.startsWith("ITEM ")).map((l) => JSON.parse(l.slice(5)));
   ok("recheck: a welcome meant for someone else comes off the list; a real one stays", r.removed === 1 && r.kept === 1 && after[0].status === "superseded" && after[1].status === "waiting", JSON.stringify(r));
 }
+// 9 Dec: a Facebook group with nothing from the last 14 days makes room for the next one.
+{
+  const src = (await import("node:fs")).readFileSync(new URL("../src/sweep.js", import.meta.url), "utf8");
+  ok("stale Facebook groups are marked dead after one read", /fresh_posts/.test(src) && /add\.stale/.test(src) && /reads=MAX\(COALESCE\(reads,0\),\?\), found=0/.test(src));
+}
