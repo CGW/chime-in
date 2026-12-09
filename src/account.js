@@ -888,7 +888,7 @@ function likesBody(it) {
   const posts = rows.filter((r) => r.what === "post").length;
   const what = posts ? `${posts} post${posts === 1 ? "" : "s"} and ${n - posts} comment${n - posts === 1 ? "" : "s"}` : `${n} posts and comments`;
   return `<p class="likehead">We found ${posts ? what : n + " posts and comments"} from the last 7 days for you to like.</p>
-<details class="likes"><summary>See them all (untick any you don't want to like)</summary><ul class="likelist">${rows.map((r) => `<li><label><input type="checkbox" class="lk" value="${esc(r.id)}" checked> <b>${esc(r.who || "Someone")}</b>${r.what === "post" ? " (post)" : ""}: ${r.text.replace(/…$/, "").trim() ? esc(r.text) : "<i>a picture, link or reaction</i>"}</label></li>`).join("")}</ul></details>`;
+<details class="likes"><summary>See them all (untick any you don't want to like)</summary><ul class="likelist">${rows.map((r) => `<li><label><input type="checkbox" class="lk" value="${esc(r.id)}" checked><span><b>${esc(r.who || "Someone")}</b>${r.what === "post" ? " (post)" : ""}: ${r.text.replace(/…$/, "").trim() ? esc(r.text) : "<i>a picture, link or reaction</i>"}</span></label></li>`).join("")}</ul></details>`;
 }
 function listPage(drafts, tz, keys = new Set(), rr = { today: false, left: RERUN_PER_MONTH }) {
   let today;
@@ -1017,7 +1017,7 @@ main{flex:1;max-width:1040px;margin:0 auto;padding:28px 32px}
 .item.likescard details.likes summary{cursor:pointer;color:#9F1239;font-weight:600;font-size:14px}
 .item.likescard .likelist{list-style:none;margin:10px 0 0;padding:0;max-height:360px;overflow:auto}
 .item.likescard .likelist li{padding:6px 2px;border-top:1px solid #FDE4EA;font-size:14px;line-height:1.45}.item.likescard .likelist li:first-child{border-top:0}
-.item.likescard .likelist input{accent-color:#E11D48;margin-right:6px;vertical-align:-2px}
+.item.likescard .likelist label{display:flex!important;gap:10px;align-items:flex-start;margin:0;font-weight:400;font-size:14px;color:#1C1A17;cursor:pointer}.item.likescard .likelist label b{display:inline;font-weight:600}.item.likescard .likelist label span{display:block;flex:1}.item.likescard .likelist input{accent-color:#E11D48;width:16px!important;height:16px;min-width:16px;margin:2px 0 0!important;padding:0;flex:none}
 .item.likescard [data-do=approve]{background:#E11D48;border-color:#E11D48;color:#fff}.item.likescard [data-do=approve]:disabled{opacity:.5}
 .item.approved{border-color:#86efac;background:#FBFFFC}.item.posted{border-color:#16a34a;background:#F0FDF4}.item.approved .ihead .st{color:#166534;background:#ECFDF3;border-color:#BBF7D0}.item.skipped{opacity:.5}
 .usage{margin:6px 0 14px;padding:16px 18px;border:1px solid #F0EBE3;border-radius:12px}.usage>b{display:block;margin-bottom:10px}.seg{display:inline-flex;border:1px solid #DDD5C9;border-radius:999px;overflow:hidden;margin:0 0 10px}.usage .m{margin:0}.seg label{margin:0;flex-direction:row}.seg input{position:absolute;opacity:0}.seg span{padding:8px 18px;cursor:pointer;font-weight:600}.seg input:checked+span{background:#B54A22;color:#fff}
