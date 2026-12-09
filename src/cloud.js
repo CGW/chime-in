@@ -46,7 +46,7 @@ export const THREAD_REPLIES = true;
 // Start a reply under someone's comment with a real Skool mention of them, as Skool's own reply box does. Off: it
 // adds words the member didn't see on the card ("You see the exact text first"), so switch it on only together
 // with showing the mention on the card.
-export const MENTION_REPLIES = false;
+export const MENTION_REPLIES = true; // 9 Dec (Christopher): always tag the person (Skool's real @mention, they get notified)
 let pause = () => sleep(PAUSE_MS[0] + Math.floor(Math.random() * (PAUSE_MS[1] - PAUSE_MS[0])));
 export function setPauseForTests(fn) { pause = fn; }
 
@@ -256,7 +256,7 @@ export function replyJob(o, reply, fallbackUrl, opts = {}) {
   if (!HEX.test(gid) || !HEX.test(root) || !s(reply).trim()) return null;
   const thread = opts.thread != null ? opts.thread : THREAD_REPLIES, mention = opts.mention != null ? opts.mention : MENTION_REPLIES;
   const under = thread && HEX.test(s(o.parent_id)) && s(o.parent_id) !== root; // a reply under someone's comment
-  const content = replyContent(reply, { threaded: under && mention, person: o.person, person_id: o.person_id });
+  const content = replyContent(reply, { threaded: mention, person: o.person, person_id: o.person_id }); // the reply's person, or the post's author for a comment on the post
   return {
     kind: "fetch", method: "POST", url: REPLY_URL, headers: { "content-type": "application/json" },
     body: { post_type: "comment", group_id: gid, root_id: root, parent_id: under ? s(o.parent_id) : root, metadata: { title: "", content: content + "\n", attachments: "", action: 0, video_ids: "" } },

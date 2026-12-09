@@ -241,9 +241,13 @@ export function openComments(flat, me, nowMs = Date.now()) {
 async function judgeThread(env, m, cands, threadText, meta, add) {
   const sot = await note(env, m.id, "SOT");
   const opts = cands.map((c, i) => `${i + 1}. ${c.kind === "reply" ? `Reply to ${c.person}'s comment [${s(c.cid).slice(0, 8)}]` : c.kind === "top comment" ? `A comment on the post itself (to ${c.person})` : `A comment on this post (to ${c.person})`}`).join("\n");
+  const pk = (h) => { const i = sot.indexOf(h); if (i < 0) return ""; const j = sot.indexOf("\n## ", i + 3); return sot.slice(i, j < 0 ? undefined : j).slice(0, 2500); };
+  const themes = pk("## §2") || pk("## 2.");
   const sys = system(sot) + `
 
-You are also the judge. Decide like the member would, reading the whole thread before anything else:
+You are also the judge.
+- ON THEME ONLY: everything they answer must fit their themes below (their business and what they help people with). Skip anything off-theme, however friendly: cooking, recipes, family, travel, health, hobbies, holidays, general life chat. In their own community the same: a member's post about cooking is not theirs to answer unless it asks them something.
+${themes || "(No themes written yet: use their business and offers above.)"} Decide like the member would, reading the whole thread before anything else:
 - Answer only what is really waiting on THEM. Skip people talking to someone else (a thank-you or welcome meant for another person, two members chatting, someone answering someone else's question).
 - Skip anything their team (marked THEIR TEAM) or they themselves (THEM) already handled, unless the person asked them something new since.
 - ${meta.home ? "This is their own community: they run it with their team. Never ask how it works or where things go in it, and never write as if you were new here or the person being welcomed." : "This is someone else's community: only comment if they can add something real and specific; skip ads, classifieds, announcements and promo posts."}

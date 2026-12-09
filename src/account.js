@@ -8,7 +8,7 @@ import { ICON_LINKS } from "./icon.js";
 import { getSettings, cleanSettings, extStatus, linkFor, PLAN_ITEMS, maxItemsFor, nextRunText } from "./beta.js";
 import { communityKey } from "./v4.js";
 import { makeInstallLink } from "./ext.js";
-import { call as askClaude, judge, WARN_AT, humanize } from "./compare.js";
+import { call as askClaude, judge, WARN_AT, humanize, system as voiceSystem } from "./compare.js";
 import { queueJobs, skoolPostUrl } from "./work.js";
 import { startSweep, expandSweep } from "./sweep.js";
 import { todayPlan } from "./beta.js";
@@ -440,6 +440,14 @@ async function itemAction(env, m, b) {
     // "Fix this": rewrite until the AI detector scores 4/10 or lower, save it, and show it (nothing is posted).
     if (b.do === "fix") {
       if (!env.ANTHROPIC_API_KEY || !(o.draft || "")) return { error: "no_fix", message: "Couldn't rewrite this one. Edit it yourself, then Approve." };
+      // "What would you like this to say?" (9 Dec, Christopher): their own words, rough or spoken, become the reply.
+      const say = s(b.say).trim().slice(0, 2000);
+      if (say) {
+        const sotRow = await db.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='SOT'").bind(m.id).first();
+        const sys = voiceSystem(s(sotRow && sotRow.content)) + "\n\nThis time they told you what they want to say, in rough words (maybe dictated). Turn it into the reply: keep their meaning, every point and fact they gave, and nothing they didn't say; their voice, plain and short; written to " + s(o.person || "the person") + ". Answer with the reply text only.";
+        const r = await askClaude(env, "sonnet", sys, `Platform: ${s(o.platform)} · Community: ${s(o.community)} · Reply type: ${s(o.kind)} · Writing to: ${s(o.person)}\nWhat they are answering:\n"""${s(it.original).slice(0, 3000)}"""\n\nWhat they want to say:\n"""${say}"""`);
+        o.draft = s(r.text).replace(/^["“]|["”]$/g, "").trim() || o.draft;
+      }
       const f = await humanize(env, o.draft, it.original);
       o.draft = f.text; o.detector = f.score + "/10 - " + f.why; o.fixed = true;
       const j0 = text.lastIndexOf(it.raw);
@@ -1017,7 +1025,7 @@ details{border-top:1px solid #F0EBE3;padding:10px 0}summary{cursor:pointer}pre{w
 .bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #E9E3DA;display:flex;justify-content:flex-end;align-items:center;gap:16px;padding:12px 32px}
 a{color:#B54A22}
 @media (max-width:640px){header,main,.bar{padding-left:16px;padding-right:16px}h1{font-size:30px}}
-</style></head><body>${body}<script nonce="${nonce}">${CI_CLIENT}var CI_MIN='${MIN_EXT}';
+.rwbg{position:fixed;inset:0;background:rgba(30,20,10,.35);display:flex;align-items:center;justify-content:center;z-index:50;padding:16px}.rwbox{background:#fffdf9;border-radius:14px;max-width:520px;width:100%;padding:20px 22px;box-shadow:0 10px 40px rgba(0,0,0,.2)}.rwbox h3{margin:0 0 6px}.rwbox textarea{width:100%;box-sizing:border-box;margin:10px 0;font:inherit;padding:10px;border-radius:10px;border:1px solid #ddd}.rwact{text-align:right}</style></head><body>${body}<script nonce="${nonce}">${CI_CLIENT}var CI_MIN='${MIN_EXT}';
 (function(){
 var root=document.getElementById('acct'),save=document.getElementById('save'),msg=document.getElementById('msg'),dirty=false;
 // Usage switch: show what the chosen level means.
@@ -1090,8 +1098,10 @@ document.addEventListener('click',function(e){var b=e.target.closest&&e.target.c
 // Approve greys out from the click until it's posted (or cancelled, or the draft needs a look).
 function lock(on){var a=card.querySelector('[data-do=approve]');if(a)a.disabled=!!on;}
 function fix(){lock(true);send('fix');}
-[].forEach.call(card.querySelectorAll('.risk,[data-rw]'),function(x){x.style.cursor='pointer';if(!x.title)x.title='Click to rewrite so it sounds more like you';x.addEventListener('click',function(e){e.preventDefault();fix();});});
-function send(what,force){busy(out,what==='approve'?'Posting…':what==='skip'?'Skipping…':what==='fix'?'Rewriting so it sounds like you…':'Saving…');var body={n:+card.dataset.n,key:card.dataset.k,do:what,edited:!!(ta&&ta.value!==first),force:!!force};if(ta)body.draft=ta.value;
+var say='';function fix(){lock(true);send('fix');}
+function ask(){var bg=document.createElement('div');bg.className='rwbg';bg.innerHTML='<div class="rwbox" role="dialog" aria-modal="true"><h3>What would you like this to say?</h3><p class="mut">Say it however it comes out: rough notes or dictated. Chime In turns it into the reply, in your voice, with a low AI score. Leave it empty to just rewrite the draft.</p><textarea rows="5" placeholder="e.g. thank her, say the lead magnet builder is in the classroom, ask what she sells"></textarea><div class="rwact"><button type="button" class="btn3" data-x>Cancel</button> <button type="button" class="btn" data-go>Rewrite it</button></div></div>';document.body.appendChild(bg);var t=bg.querySelector('textarea');t.focus();function close(){bg.remove();}bg.querySelector('[data-x]').onclick=close;bg.addEventListener('click',function(e){if(e.target===bg)close();});bg.addEventListener('keydown',function(e){if(e.key==='Escape')close();if(e.key==='Enter'&&(e.metaKey||e.ctrlKey))bg.querySelector('[data-go]').click();});bg.querySelector('[data-go]').onclick=function(){say=t.value;close();fix();};}
+[].forEach.call(card.querySelectorAll('.risk,[data-rw]'),function(x){x.style.cursor='pointer';if(!x.title)x.title='Rewrite it: tell Chime In what you want to say';x.addEventListener('click',function(e){e.preventDefault();ask();});});
+function send(what,force){busy(out,what==='approve'?'Posting…':what==='skip'?'Skipping…':what==='fix'?'Rewriting it in your voice…':'Saving…');var body={n:+card.dataset.n,key:card.dataset.k,do:what,edited:!!(ta&&ta.value!==first),force:!!force};if(ta)body.draft=ta.value;if(what==='fix'&&say){body.say=say;say='';}
 fetch('/account/item',{method:'POST',headers:H(),body:JSON.stringify(body)}).then(function(r){return r.json()}).then(function(d){
 if(d.warn){lock(false);out.innerHTML='';var t=document.createElement('span');t.textContent='This draft may read as AI-written ('+d.score+'/10). ';var fx=document.createElement('button');fx.type='button';fx.className='btn3 addc';fx.textContent='Fix this';fx.onclick=function(){fix()};var b=document.createElement('button');b.type='button';b.className='btn3';b.textContent='Post anyway';b.onclick=function(){approveSoon(true)};out.appendChild(t);out.appendChild(fx);out.appendChild(document.createTextNode(' '));out.appendChild(b);return;}
 if(d.fixed){lock(false);if(ta){ta.value=d.draft;first=orig=d.draft;}if(d.score!=null){[].forEach.call(card.querySelectorAll('.risk'),function(p){if(/Detector/.test(p.textContent)){p.textContent='Detector '+d.score+'/10';p.className='risk '+(d.score>=6?'high':d.score>=4?'medium':'low');}});var w=card.querySelector('details.why');if(w){[].forEach.call(w.querySelectorAll('p'),function(q){if(/^Detector/.test(q.textContent))q.textContent='Detector: '+d.score+'/10 after the rewrite.';});}}say(out,d.message);return;}
