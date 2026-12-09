@@ -480,6 +480,13 @@ async function itemAction(env, m, b) {
     // Through the cloud (Skoolgrades) there is no Chrome to wait for; after a warning from Skool it waits out the pause.
     const viaCloud = !!job && /"via":"cloud"/.test(s(job.job));
     const held = viaCloud ? await (await import("./cloud.js")).cloudHold(env, m.id).catch(() => 0) : 0;
+    // Likes go out one at a time, a few seconds apart (to keep their Skool account safe): show how far along it is.
+    if (Array.isArray(it.o && it.o.like_targets) && it.o.like_targets.length) {
+      const total = Math.min(50, (Array.isArray(it.o.liked) ? it.o.liked : it.o.like_targets).length);
+      const r = await db.prepare("SELECT COUNT(*) AS c FROM ext_jobs WHERE member_id=? AND batch=? AND status IN ('pending','sent')").bind(m.id, "post:" + it.key).first().catch(() => null);
+      const left = Math.min(total, +(r && r.c) || 0);
+      if (left) return { ok: true, status: st.split(/\s/)[0], done: false, slow: true, message: `Liked ${total - left} of ${total}. About ${Math.max(1, Math.round(left * 7.5 / 60))} min left: Skool gets one like every few seconds, so it looks like you. You can leave this page.` };
+    }
     if (!job) return { ok: true, status: st.split(/\s/)[0], done: false, message: "Finishing up…" };
     return { ok: true, status: st.split(/\s/)[0], done: false, message: job && job.status === "sent" ? "Posting on Skool…" : held ? `Skool asked us to slow down. This goes out by itself in about ${Math.max(1, Math.round((held - Date.now()) / 60000))} minutes.` : viaCloud ? "Sending through your Skoolgrades connection…" : job ? "Waiting for the Chime In extension in Chrome…" : "" };
   }
@@ -1189,8 +1196,8 @@ if(what==='approve'&&(!d.ok||d.status!=='approved'))lock(false);
 out.textContent=d.message||d.error||'';if(d.ok){orig=ta?ta.value:orig;card.classList.toggle('approved',d.status==='approved');card.classList.toggle('skipped',d.status==='skipped');var st=card.querySelector('.st');if(st)st.textContent=d.status;if(d.posting)follow();if(d.copy){try{navigator.clipboard.writeText(d.copy.text)}catch(e){}out.textContent=(d.limit?d.limit+' ':'')+'Copied your reply. ';var a=document.createElement('a');a.href=d.copy.link;a.target='_blank';a.rel='noopener';a.className='btn3 addc';a.textContent='Open the post ↗';out.appendChild(a);out.appendChild(document.createTextNode(' and paste it there.'));}}}).catch(function(){lock(false);out.textContent='Not saved. Check your connection.';});}
 // Approved Skool replies: wake the extension now, then show how the post is going.
 function follow(){if(document.documentElement.getAttribute('data-chimein-ext')!=='1')out.textContent='Approved. The Chime In extension isn’t in this browser, so it posts from the browser where it is, within a minute or two.';
-try{window.dispatchEvent(new Event('chimein-work'));}catch(e){}var k=0;(function tick(){var ac=window.AbortController?new AbortController():null;var to=setTimeout(function(){if(ac)ac.abort();},10000);fetch('/account/item',{method:'POST',headers:H(),signal:ac?ac.signal:undefined,body:JSON.stringify({n:+card.dataset.n,key:card.dataset.k,do:'status'})}).finally(function(){clearTimeout(to);}).then(function(r){return r.json()}).then(function(d){if(d.message)say(out,d.message);var st=card.querySelector('.st');if(st&&d.status)st.textContent=d.status;if(d.status==='posted'){card.classList.add('posted');if(ta)ta.readOnly=true;card.querySelectorAll('[data-do]').forEach(function(b){b.disabled=true});}
-if(!d.done&&++k<45)setTimeout(tick,4000);else if(!d.done)gaveUp();}).catch(function(){if(++k<45)setTimeout(tick,4000);else gaveUp();});})();
+try{window.dispatchEvent(new Event('chimein-work'));}catch(e){}var k=0,lim=45;(function tick(){var ac=window.AbortController?new AbortController():null;var to=setTimeout(function(){if(ac)ac.abort();},10000);fetch('/account/item',{method:'POST',headers:H(),signal:ac?ac.signal:undefined,body:JSON.stringify({n:+card.dataset.n,key:card.dataset.k,do:'status'})}).finally(function(){clearTimeout(to);}).then(function(r){return r.json()}).then(function(d){if(d.message)say(out,d.message);var st=card.querySelector('.st');if(st&&d.status)st.textContent=d.status;if(d.status==='posted'){card.classList.add('posted');if(ta)ta.readOnly=true;card.querySelectorAll('[data-do]').forEach(function(b){b.disabled=true});}
+if(d.slow)lim=k+45;if(!d.done&&++k<lim)setTimeout(tick,4000);else if(!d.done)gaveUp();}).catch(function(){if(++k<lim)setTimeout(tick,4000);else gaveUp();});})();
 function gaveUp(){out.textContent='Taking longer than usual. Reload the page to see whether it posted.';}}
 // Approve waits 5 seconds with a Cancel button before anything is sent.
 var wait=null;function cancelWait(){clearInterval(wait);wait=null;lock(false);out.textContent='Cancelled. Nothing was posted.';}
