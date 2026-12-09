@@ -1177,7 +1177,8 @@ a.addEventListener('click',function(){if(on.hidden){w.hidden=false;n=0;setTimeou
 // Left menu: pages remembered in the address (#list, #channels, #settings, #targets, #claude).
 (function(){var pages=[].slice.call(document.querySelectorAll('.page')),links=[].slice.call(document.querySelectorAll('#side a')),bar=document.querySelector('.bar');
 function go(id){if(!pages.some(function(p){return p.dataset.page===id}))id='list';pages.forEach(function(p){p.hidden=p.dataset.page!==id});links.forEach(function(a){a.classList.toggle('on',a.dataset.go===id)});if(bar)bar.hidden=id==='list';}
-links.forEach(function(a){a.addEventListener('click',function(e){e.preventDefault();history.replaceState(null,'','#'+a.dataset.go);go(a.dataset.go);window.scrollTo(0,0);});});
+links.forEach(function(a){a.addEventListener('click',function(e){e.preventDefault();history.replaceState(null,'','#'+a.dataset.go);if(window.__ciStale&&!dirtyNow()){window.__ciStale=false;location.reload();return;}go(a.dataset.go);window.scrollTo(0,0);});});
+function dirtyNow(){var m=document.getElementById('msg');return !!(m&&/Unsaved/.test(m.textContent));}
 go((location.hash||'#list').slice(1));})();
 // Today's List filter: All | Home | Outreach | Promotions.
 // Two filters that combine: the kind (All, Home, Outreach…) and, by its icon, one channel (click it again for all).
@@ -1226,11 +1227,12 @@ function line(who,text){var d=document.createElement('div');d.className=who==='m
 try{hist=JSON.parse(localStorage.getItem(KEY)||'[]')||[];}catch(e){hist=[];}
 hist.forEach(function(m){line(m.who,m.text)});log.scrollTop=log.scrollHeight;
 function ask(){var t=(q.value||'').trim();if(!t)return;q.value='';line('me',t);var a=line('ci','');busy(a,'Thinking…');log.scrollTop=log.scrollHeight;
-fetch('/account/chat',{method:'POST',headers:H(),body:JSON.stringify({q:t,history:hist.slice(-12)})}).then(function(r){return r.json()}).then(function(d){a.textContent=(d.answer||d.message||'No answer.')+(d.done&&d.done.length?'\\n\\n'+d.done.map(function(x){return '✓ '+x;}).join('\\n')+(d.changed?'\\n(Used from your next run. The page refreshes to show it.)':''):'');a.style.whiteSpace='pre-line';hist.push({who:'me',text:t},{who:'ci',text:a.textContent});keep();log.scrollTop=log.scrollHeight;if(d.changed){setTimeout(function(){var f=document.activeElement;if(f&&f.closest&&f.closest('.item'))return;if([].some.call(document.querySelectorAll('.item [data-f=msg]'),function(o){return /Posting|Editing|Saving/.test(o.textContent);}))return;location.reload();},1500);}}).catch(function(){a.textContent='Something went wrong. Try again.';});}
+fetch('/account/chat',{method:'POST',headers:H(),body:JSON.stringify({q:t,history:hist.slice(-12)})}).then(function(r){return r.json()}).then(function(d){a.textContent=(d.answer||d.message||'No answer.')+(d.done&&d.done.length?'\\n\\n'+d.done.map(function(x){return '✓ '+x;}).join('\\n')+(d.other?'\\n(Used from your next run. Shown when you next open a page from the menu.)':''):'');a.style.whiteSpace='pre-line';hist.push({who:'me',text:t},{who:'ci',text:a.textContent});keep();log.scrollTop=log.scrollHeight;(d.cards||[]).forEach(function(c){var el=document.querySelector('.item[data-n="'+c.n+'"]');if(!el)return;if(c.skipped){el.classList.add('skipped');var st=el.querySelector('.st');if(st)st.textContent='skipped';return;}var ta=el.querySelector('textarea.draft');if(ta&&c.draft)ta.value=c.draft;});if(d.other)window.__ciStale=true;}).catch(function(){a.textContent='Something went wrong. Try again.';});}
 var clr=document.getElementById('chat-clear');if(clr)clr.addEventListener('click',function(){hist=[];keep();log.innerHTML='';});
 if(go){go.addEventListener('click',ask);q.addEventListener('keydown',function(e){if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();ask();}});}})();
 function mark(){dirty=true;save.disabled=false;msg.textContent='Unsaved changes.';}
-root.addEventListener('input',mark);root.addEventListener('change',mark);
+function markIf(e){var x=e.target,pg=x&&x.closest&&x.closest('.page');if(!pg||pg.dataset.page==='list'||pg.dataset.page==='admin'||x.id==='chat-q'||(x.closest&&x.closest('.item')))return;mark();}
+root.addEventListener('input',markIf);root.addEventListener('change',markIf);
 function q(sel){return Array.prototype.slice.call(root.querySelectorAll(sel));}
 q('.plist').forEach(function(box){
   var ul=box.querySelector('ul'),inp=box.querySelector('.add input'),sel=box.querySelector('.add select'),cnt=box.querySelector('[data-count]');

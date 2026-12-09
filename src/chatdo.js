@@ -82,7 +82,8 @@ ${items || "(empty)"}`;
   let out;
   try { const t = s(r.text); out = JSON.parse(t.slice(t.indexOf("{"), t.lastIndexOf("}") + 1)); } catch { return { answer: s(r.text) }; }
   const done = await applyActions(env, m, st, sot, Array.isArray(out.actions) ? out.actions.slice(0, 12) : [], { getSettings, itemAction, groups });
-  return { answer: s(out.answer) || (done.length ? "Done." : ""), done, changed: done.length > 0 };
+  const cards = done.cards || [];
+  return { answer: s(out.answer) || (done.length ? "Done." : ""), done: [...done], changed: done.length > 0, cards, other: done.length > cards.length };
 }
 
 export async function applyActions(env, m, st0, sot0, actions, { getSettings, itemAction, groups }) {
@@ -152,6 +153,7 @@ export async function applyActions(env, m, st0, sot0, actions, { getSettings, it
       if (!n) continue;
       const res = await itemAction(env, m, what === "skip_item" ? { n, do: "skip" } : { n, do: "save", draft: s(a.draft) });
       done.push(res && res.error ? `Item ${n}: ${res.message || "couldn't change it"}` : what === "skip_item" ? `Skipped item ${n}` : `Rewrote the draft for item ${n}`);
+      if (!(res && res.error)) (done.cards = done.cards || []).push(what === "skip_item" ? { n, skipped: true } : { n, draft: s(a.draft) }); // the page updates these cards in place
     }
   }
   if (sotChanged) {
