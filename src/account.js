@@ -114,7 +114,7 @@ async function handleAccount2(request, env, url, path, m) {
     if (request.method === "GET" && path === "/account/admin/runlog") {
       const id = s(url.searchParams.get("id")) || m.id;
       const row = await env.DB.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='Drafts'").bind(id).first();
-      const runs = (await env.DB.prepare("SELECT id, kind, status, started, finished FROM sweep_runs WHERE member_id=? ORDER BY started DESC LIMIT 3").bind(id).all()).results;
+      const runs = (await env.DB.prepare("SELECT id, kind, status, started, finished, substr(stats,1,4000) AS stats FROM sweep_runs WHERE member_id=? ORDER BY started DESC LIMIT 2").bind(id).all()).results;
       const since = s(url.searchParams.get("since")) || new Date(Date.now() - 30 * 3600e3).toISOString();
       const notes = [], cards = {};
       for (const line of s(row && row.content).split("\n")) {
