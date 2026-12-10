@@ -255,8 +255,10 @@ async function readPage(opts) {
     }
     if (o.wait) await sleep(Math.min(o.wait, 8000));
   }
+  // 0.8.1: the page's embedded data blocks only when the server asks (o.data). Instagram embeds megabytes of them, and
+  // Chrome returns the fields sorted by name (data before text), so a read cut at the size limit lost the page text.
   const data = [];
-  document.querySelectorAll('script[type="application/json"], script[type="application/ld+json"], script#__NEXT_DATA__').forEach((s) => { if (s.textContent && s.textContent.length < 800000) data.push(s.textContent); });
+  if (o.data) document.querySelectorAll('script[type="application/json"], script[type="application/ld+json"], script#__NEXT_DATA__').forEach((s) => { if (s.textContent && s.textContent.length < 800000) data.push(s.textContent); });
   const main = document.querySelector('[role="main"]') || document.body;
   return {
     url: location.href,
@@ -388,9 +390,18 @@ async function doPage(job, ch) {
   const visible = ch.id === "facebook" || !!job.visible;
   const maxMs = Math.min(job.max_ms || 60000, 120000);
   // posts (0.8.0): collect posts while scrolling, inside a budget that ends before the tab's own time limit.
-  const res = await harvestInTab(job.url, readPage, maxMs, visible, "ISOLATED", [{ scrolls: Math.min(job.scrolls || 0, 15), wait: job.wait || 0, html: !!job.html, links: !!job.links, pick: job.pick || null, posts: job.posts && typeof job.posts === "object" ? job.posts : null, budget: maxMs - 12000 }], !!job.wide);
-  const body = JSON.stringify(res || {});
-  return { ok: true, status: 200, url: (res && res.url) || job.url, body: body.slice(0, MAX_BYTES), cut: body.length > MAX_BYTES, channel: ch.id };
+  const res = await harvestInTab(job.url, readPage, maxMs, visible, "ISOLATED", [{ scrolls: Math.min(job.scrolls || 0, 15), wait: job.wait || 0, html: !!job.html, links: !!job.links, pick: job.pick || null, posts: job.posts && typeof job.posts === "object" ? job.posts : null, budget: maxMs - 12000, data: !!job.data }], !!job.wide);
+  // 0.8.1: too big to send whole? Drop what matters least first (data blocks, then HTML, then links), so the page text
+  // and the posts always arrive as readable JSON instead of being cut mid-way.
+  const r0 = res && typeof res === "object" && !Array.isArray(res) ? res : {};
+  let body = JSON.stringify(r0);
+  for (const k of ["data", "html", "links"]) {
+    if (body.length <= MAX_BYTES) break;
+    if (k === "links" && Array.isArray(r0.links)) r0.links = r0.links.slice(0, 300); else delete r0[k];
+    body = JSON.stringify(r0);
+  }
+  if (body.length > MAX_BYTES && typeof r0.text === "string") { r0.text = r0.text.slice(0, 200000); body = JSON.stringify(r0); }
+  return { ok: true, status: 200, url: r0.url || job.url, body: body.slice(0, MAX_BYTES), cut: body.length > MAX_BYTES, channel: ch.id };
 }
 
 // One round: get jobs, do them one at a time, send results back. Called from the background worker.

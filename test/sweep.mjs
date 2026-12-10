@@ -653,3 +653,11 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const js = S.sweepJobs({ channels: ["instagram"], home: [{ platform: "instagram", id: "@me" }], check_today: [{ platform: "instagram", id: "@them", name: "them" }], feeds: [] }, { dms: { instagram: true } });
   ok("Instagram profile, post and inbox reads are visible", js.length === 3 && js.every((j) => j.visible === true), JSON.stringify(js.map((j) => [j.url, j.visible])));
 }
+
+// 0.8.1: embedded page data only on request, and oversize reads drop data/html/links before text (Instagram, S755).
+{
+  const fs = await import("node:fs");
+  const wk = fs.readFileSync(process.cwd() + "/extension/work.js", "utf8");
+  ok("0.8.1: page data blocks only when asked; oversize reads keep the text", /if \(o\.data\) document\.querySelectorAll/.test(wk) && /for \(const k of \["data", "html", "links"\]\)/.test(wk) && /data: !!job\.data/.test(wk));
+  ok("server passes the data flag through", /data: !!j\.data/.test(fs.readFileSync(process.cwd() + "/src/work.js", "utf8")));
+}
