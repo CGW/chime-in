@@ -204,6 +204,25 @@ async function handleAccount2(request, env, url, path, m) {
         }
         return json({ ok: true, results: out });
       }
+      // Start a fresh run for a member now (10 Dec, Christopher: "rerun her list automatically for me"). Nothing on
+      // their list is cleared; a run still going is stopped first (its cards already found stay). Their extension reads.
+      if (path === "/account/admin/run") {
+        const id = s(b.id);
+        const mm2 = await env.DB.prepare("SELECT * FROM members WHERE id=? AND active=1").bind(id).first();
+        if (!mm2) return json({ error: "not_found" }, 404);
+        const t = new Date().toISOString();
+        const live = (await env.DB.prepare("SELECT id FROM sweep_runs WHERE member_id=? AND status='running'").bind(id).all().catch(() => ({ results: [] }))).results || [];
+        for (const r of live) {
+          await env.DB.prepare("UPDATE sweep_runs SET status='cleared', finished=? WHERE id=?").bind(t, r.id).run();
+          await env.DB.prepare("DELETE FROM ext_jobs WHERE member_id=? AND batch=? AND status IN ('pending','sent')").bind(id, "sweep:" + r.id).run();
+        }
+        await env.DB.prepare("DELETE FROM sweep_plans WHERE member_id=?").bind(id).run().catch(() => {});
+        const { settings: st } = await getSettings(env, id);
+        const plan = await todayPlan(env, mm2, { action: "plan" });
+        if (!plan || plan.ready === false) return json({ ok: false, message: "Couldn't start: " + s((plan && (plan.message || plan.error)) || "setup isn't finished") });
+        const run = await startSweep(env, mm2, plan, st, "rerun");
+        return json({ ok: true, run: run.id, jobs: run.jobs, off: run.off, stopped: live.length });
+      }
       // Set a member's Skool or Facebook targets (10 Dec, Christopher: "scan for what communities Ina should be in ...
       // and add those to her group for the next run"). Kept like their own ticks, so the AI picker won't undo them.
       if (path === "/account/admin/targets") {
