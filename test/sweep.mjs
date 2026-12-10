@@ -618,13 +618,15 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const fs = await import("node:fs");
   const ext = (f) => fs.readFileSync(process.cwd() + "/extension/" + f, "utf8");
   const bg = ext("background.js"), wk = ext("work.js"), chs = ext("channels.js"), man = JSON.parse(ext("manifest.json"));
-  ok("manifest is 0.8.0", man.version === "0.8.0");
+  ok("manifest is 0.8.1", man.version === "0.8.1");
   ok("#9: up to 2,000 joined groups are sent", /groups\.slice\(0, 2000\)/.test(bg) && !/slice\(0, 500\)/.test(bg) && /max: 2000/.test(chs));
   ok("#9: the group-list reader stops on its own budget inside the 240 s limit", /Date\.now\(\) - t0 < budget/.test(chs) && /FB_GROUPS_MS - 25000/.test(chs));
   ok("#7: a failed group-list read is reported (groups_error), a good one clears it", /extra\.groups_error = \{ \[id\]: groupsError \}/.test(bg) && /groupsError = "";/.test(bg));
   ok("#7: the old 'add them in Claude' advice is gone", !/add them in Claude/.test(bg) && /Targets → Add a community/.test(bg));
   ok("#8: readPage collects posts while scrolling, with link and age", /const collect = \(\) =>/.test(wk) && /posts\.push\(p\)/.test(wk) && /posts: posts\.slice\(0, 80\)/.test(wk) && /window\.scrollBy/.test(wk));
-  ok("#8: only read-only nudges (no clicks) while reading posts", !/\.click\(\)/.test(wk.slice(wk.indexOf("async function readPage"), wk.indexOf("async function postSkoolComment"))));
+  { const rp = wk.slice(wk.indexOf("async function readPage"), wk.indexOf("async function postSkoolComment"));
+    ok("#8: the only click while reading is See more (expands text)", (rp.match(/\.click\(\)/g) || []).length === 1 && /see more\|altro/.test(rp)); }
+  ok("0.8.1: Skool/API reads give up after 45 s, server calls after 30 s, stuck rounds restart after 6 min", /ctl\.abort\(\), job\.timeout_ms \|\| 45000/.test(wk) && /setTimeout\(\(\) => ctl\.abort\(\), 30000\)/.test(bg) && /6 \* 60 \* 1000/.test(bg));
 }
 {
   const S = await import(SRC + "/sweep.js");

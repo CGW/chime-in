@@ -66,8 +66,17 @@ async function doFetch(job, ch) {
     if (!/^(accept|content-type|csrf-token|x-[a-z0-9-]+)$/i.test(k)) continue;
     headers[k] = await fillCookie(String(v), origin);
   }
-  const r = await fetch(job.url, { method, headers, credentials: "include", body: method === "GET" ? undefined : typeof job.body === "string" ? job.body : JSON.stringify(job.body || {}) });
-  let text = await r.text();
+  // 0.8.1: a request that never answers (Skool on a heavy day, S755) used to block every read behind it. Give up after
+  // 45 s; the read is reported as failed and the rest carry on.
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), job.timeout_ms || 45000);
+  let r, text;
+  try {
+    r = await fetch(job.url, { method, headers, credentials: "include", signal: ctl.signal, body: method === "GET" ? undefined : typeof job.body === "string" ? job.body : JSON.stringify(job.body || {}) });
+    text = await r.text();
+  } catch (e) {
+    return { ok: false, error: ctl.signal.aborted ? "no answer from " + ch.label + " in 45 seconds" : String((e && e.message) || e).slice(0, 200), channel: ch.id };
+  } finally { clearTimeout(t); }
   const cut = text.length > (job.max || MAX_BYTES);
   if (cut) text = text.slice(0, job.max || MAX_BYTES);
   return { ok: r.ok, status: r.status, url: r.url, body: text, cut, channel: ch.id };
@@ -118,6 +127,17 @@ async function readPage(opts) {
       if (!nodes.length) { try { nodes = Array.from(document.querySelectorAll(itemSel)).filter((el) => !(el.parentElement && el.parentElement.closest(itemSel))); } catch (e) {} }
       let added = 0;
       for (const el of nodes) {
+        // 0.8.1: open "See more" so long posts and comments aren't cut off (it only expands text on the page). The
+        // longer text is picked up on the next pass (a post seen again keeps its longest text).
+        if (P.see_more !== false) {
+          for (const b of el.querySelectorAll('div[role="button"], span[role="button"]')) {
+            const bt = (b.innerText || "").trim();
+            if (bt.length < 20 && /^(see more|altro|mostra altro|voir plus|ver más|mehr anzeigen)…?$/i.test(bt) && !b.dataset.ciOpened) {
+              b.dataset.ciOpened = "1";
+              try { b.click(); } catch (e) {}
+            }
+          }
+        }
         const text = (el.innerText || "").trim();
         if (text.length < 40) continue;
         // Facebook fills a post's date link only when the mouse is over it: nudge short age-like links (read only).

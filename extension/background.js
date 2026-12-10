@@ -25,11 +25,14 @@ async function forgetEverything() {
 async function call(path, body) {
   const a = await account();
   if (!a) throw new Error("not_connected");
+  // 0.8.1: never wait forever on the Chime In server either.
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 30000);
   const r = await fetch(a.api + path, {
-    method: body === undefined ? "GET" : "POST",
+    method: body === undefined ? "GET" : "POST", signal: ctl.signal,
     headers: { authorization: "Bearer " + a.token, "content-type": "application/json", "x-ci-version": VERSION },
     body: body === undefined ? undefined : JSON.stringify({ version: VERSION, ...body }),
-  });
+  }).finally(() => clearTimeout(t));
   const data = await r.json().catch(() => ({}));
   if (r.status === 401) { await forgetEverything(); throw new Error("not_connected"); }
   if (!r.ok) throw new Error(data.message || data.error || "server_" + r.status);
@@ -217,10 +220,13 @@ chrome.runtime.onInstalled.addListener(async () => {
 chrome.runtime.onStartup.addListener(() => heartbeat());
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === "heartbeat") heartbeat(); if (a.name === "poll") poll(); });
 // 0.6.0: reading jobs from the Chime In server (see work.js). One round at a time.
-let working = false;
+let working = false, workingSince = 0;
 async function runWork() {
-  if (working) return;
-  working = true;
+  // 0.8.1 watchdog: a round stuck for more than 6 minutes (a read that never came back) no longer blocks all
+  // later work until Chrome restarts the extension (S755: 14 reads waited 15 minutes).
+  if (working && Date.now() - workingSince < 6 * 60 * 1000) return;
+  if (working) console.warn("[Chime In] work round stuck, starting a new one");
+  working = true; workingSince = Date.now();
   try { await workRound(call, await channelState()); } catch (e) { console.warn("[Chime In] work", e && e.message); }
   finally { working = false; }
 }
