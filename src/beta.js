@@ -700,7 +700,7 @@ export async function todayPlan(env, m, a) {
   const skip = wanted.filter((c) => ext.channels[c] && ext.channels[c].enabled && ext.channels[c].state !== "ready");
   const active = wanted.filter((c) => !skip.includes(c));
 
-  const groups = (await db.prepare("SELECT channel, group_id, name, url, members FROM member_groups WHERE member_id=?").bind(m.id).all()).results;
+  const groups = (await db.prepare("SELECT channel, group_id, name, url, members, fit FROM member_groups WHERE member_id=?").bind(m.id).all()).results;
   const byKey = new Map(groups.map((g) => [g.channel + "|" + g.group_id, g]));
   const swept = new Map((await db.prepare("SELECT platform, group_id, last_swept FROM member_sweeps WHERE member_id=?").bind(m.id).all()).results.map((r) => [r.platform + "|" + r.group_id, r.last_swept]));
 
@@ -717,8 +717,13 @@ export async function todayPlan(env, m, a) {
   for (const [p, ids] of Object.entries(st.watch || {})) if (active.includes(p)) for (const id of ids || []) if (!homeSet.has(p + "|" + id)) pool.push(entry(p, String(id)));
   // 8 Dec: nobody has picked Skool groups to watch yet (e.g. a new account): listen in every Skool community
   // they've joined (the old "Chime-In: Skool" task did the same). It's cheap (Skool's own data), rotated 25 a run.
+  // 10 Dec: once their groups are scored, "nothing picked" means none fit, so only the best-scoring few are read
+  // (a member's run read 26 general marketing groups, 563 posts, none on their themes).
   if (active.includes("skool") && !((st.watch || {}).skool || []).length) {
-    for (const g of groups) if (g.channel === "skool" && !homeSet.has("skool|" + g.group_id)) pool.push(entry("skool", String(g.group_id)));
+    const sk = groups.filter((g) => g.channel === "skool" && !homeSet.has("skool|" + g.group_id));
+    const scored = sk.some((g) => g.fit != null && g.fit >= 0);
+    const take = scored ? sk.filter((g) => g.fit >= 3).sort((x, y) => y.fit - x.fit || (y.members || 0) - (x.members || 0)).slice(0, 5) : sk;
+    for (const g of take) pool.push(entry("skool", String(g.group_id)));
   }
 
   // All the rules in one or two queries (it used to be one query per group, which is slow and can hit the per-request query limit).

@@ -252,7 +252,7 @@ async function saveChannels(env, d, m, b) {
     try { for (const r of (await env.DB.prepare("SELECT group_id, name, url, members, admin FROM member_groups WHERE member_id=? AND channel=?").bind(m.id, c).all()).results) existing.set(r.group_id, r); } catch (e) { /* treat as empty */ }
     const partial = existing.size >= 20 && groups[c].length < existing.size * 0.6;
     const seen = new Set();
-    for (const g of groups[c].slice(0, 500)) {
+    for (const g of groups[c].slice(0, 2000)) {
       const gid = s(g.id).slice(0, 120);
       if (!gid || seen.has(gid)) continue;
       seen.add(gid);
