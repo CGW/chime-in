@@ -383,3 +383,9 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   const okk = !/var say\s*=\s*''/.test(src) && !/[^.\w]say\s*=\s*t\.value/.test(src);
   console.log((okk ? "PASS " : "FAIL ") + "page script never shadows say()"); if (!okk) process.exitCode = 1;
 }
+// S755: card status names the card's own site; DMs on Instagram/Facebook are never sent to the comment poster.
+{
+  const src = (await import("node:fs")).readFileSync(process.cwd() + "/src/account.js", "utf8");
+  ok("posting status says the card's site, not always Skool", /"Posting on " \+ site \+ "…"/.test(src) && /"Posted on " \+ site \+/.test(src) && !/"Posting on Skool…"/.test(src));
+  ok("Instagram/Facebook DMs are copied and opened, never posted as comments", /!\/\^dm\$\/i\.test\(s\(o\.kind\)\)/.test(src) && /\\\/\(direct\|messages\)\\\//.test(src));
+}

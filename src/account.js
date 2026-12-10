@@ -614,7 +614,8 @@ async function itemAction(env, m, b) {
   // The page asks how a post is going: read the extension's job.
   if (b.do === "status") {
     const st = s(it.o && it.o.status) || it.status;
-    if (/^posted/i.test(st)) return { ok: true, status: "posted", done: true, message: "Posted on Skool" + (it.o.post_note ? " (" + it.o.post_note + ")" : "") + "." };
+    const site = LABEL[s(it.o && it.o.platform).toLowerCase()] || "Skool"; // S755: the card's own site, not always Skool
+    if (/^posted/i.test(st)) return { ok: true, status: "posted", done: true, message: "Posted on " + site + (it.o.post_note ? " (" + it.o.post_note + ")" : "") + "." };
     if (/^failed/i.test(st)) return { ok: true, status: "failed", done: true, message: "Not posted: " + (it.o.post_note || "something went wrong") + ". Your next daily run tries again, or post it yourself." };
     const job = it.o && it.o.post_job ? await db.prepare("SELECT status, job FROM ext_jobs WHERE id=? AND member_id=?").bind(it.o.post_job, m.id).first() : null;
     // Through the cloud (Skoolgrades) there is no Chrome to wait for; after a warning from Skool it waits out the pause.
@@ -628,7 +629,7 @@ async function itemAction(env, m, b) {
       if (left) return { ok: true, status: st.split(/\s/)[0], done: false, slow: true, message: `Liked ${total - left} of ${total}. About ${Math.max(1, Math.round(left * 20 / 60))} min left: Skool gets one like every few seconds, so it looks like you. You can leave this page.` };
     }
     if (!job) return { ok: true, status: st.split(/\s/)[0], done: !/^approved/i.test(st), message: /^approved/i.test(st) ? "Finishing up…" : "" };
-    return { ok: true, status: st.split(/\s/)[0], done: false, message: job && job.status === "sent" ? "Posting on Skool…" : held ? `Skool asked us to slow down. This goes out by itself in about ${Math.max(1, Math.round((held - Date.now()) / 60000))} minutes.` : viaCloud ? "Sending through your Skoolgrades connection…" : job ? "Waiting for the Chime In extension in Chrome…" : "" };
+    return { ok: true, status: st.split(/\s/)[0], done: false, message: job && job.status === "sent" ? "Posting on " + site + "…" : held ? `Skool asked us to slow down. This goes out by itself in about ${Math.max(1, Math.round((held - Date.now()) / 60000))} minutes.` : viaCloud ? "Sending through your Skoolgrades connection…" : job ? "Waiting for the Chime In extension in Chrome…" : "" };
   }
   if (it.json) {
     if (text.lastIndexOf(it.raw) < 0) return { error: "changed", message: "Your list changed meanwhile. Reload the page." };
@@ -680,7 +681,9 @@ async function itemAction(env, m, b) {
     }
     // Facebook and Instagram (extension 0.7.1+, only with "Post for me" switched on for that site): the extension
     // types the approved reply into the post's comment box. Otherwise it's copied and the post opened.
-    else if (to2 === "approved" && POST_RECIPES[s(o.platform).toLowerCase()] && reply && /^https:\/\//.test(s(o.link)) && !isLike && !isNewPost && (limitHit = await canPostFor(env, m, s(o.platform).toLowerCase())) === true) {
+    // S755: never for a DM (Instagram/Facebook messages): the extension only posts comments, so a DM is copied and its
+    // conversation opened (an Instagram DM card sent to the comment poster failed "couldn't find the comment box").
+    else if (to2 === "approved" && POST_RECIPES[s(o.platform).toLowerCase()] && reply && /^https:\/\//.test(s(o.link)) && !isLike && !isNewPost && !/^dm$/i.test(s(o.kind)) && !/messages$/i.test(s(o.community)) && !/\/(direct|messages)\//.test(s(o.link)) && (limitHit = await canPostFor(env, m, s(o.platform).toLowerCase())) === true) {
       const p = s(o.platform).toLowerCase(), rc = POST_RECIPES[p];
       const text = p === "instagram" && /reply/i.test(s(o.kind)) && o.person && !/^@/.test(reply) && !/\s/.test(s(o.person)) ? "@" + s(o.person).replace(/^@/, "") + " " + reply : reply;
       const [id] = await queueJobs(env, m.id, [{ kind: "comment", url: o.link, text, ...rc, approved_item: String(o.n) }], "post:" + it.key);
