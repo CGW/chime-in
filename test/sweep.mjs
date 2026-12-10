@@ -504,3 +504,30 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
     ok("fresh: saveItems keeps the fresh card and refuses the stale one", out.saved === 1 && out.old === 1 && /"New"/.test(drafts) && !/"Stale"/.test(drafts), JSON.stringify(out));
   } else ok("fresh: saveItems test hook exists", false);
 }
+
+// A switched-on Facebook with no joined-groups list (10 Dec, Kate): the run notes say why nothing was read there,
+// instead of "check you're signed in", and the extension is asked to read the group list again.
+{
+  const t = new Date().toISOString();
+  await DB.prepare("INSERT INTO members (id,key,email,access,active,created) VALUES ('mg','kg','g@example.com','member',1,?)").bind(t).run();
+  await DB.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES ('mg',?,?)").bind(JSON.stringify({ timezone: "UTC" }), t).run();
+  await DB.prepare("INSERT INTO member_notes (member_id,file,content,updated) VALUES ('mg','SOT','## §2 Themes\\n- Claude for small business',?)").bind(t).run();
+  await DB.prepare("INSERT INTO devices (id,member_id,token_hash,browser,version,created,last_seen) VALUES ('dg','mg','hg','Chrome','0.7.1',?,?)").bind(t, t).run();
+  await DB.prepare("INSERT INTO device_channels (device_id,channel,enabled,state) VALUES ('dg','skool',1,'ready')").run();
+  await DB.prepare("INSERT INTO device_channels (device_id,channel,enabled,state) VALUES ('dg','facebook',1,'ready')").run();
+  await DB.prepare("INSERT INTO member_groups (member_id,channel,group_id,name,url,members,imported_at,admin,about) VALUES ('mg','skool','club','Club','',10,?,0,'')").bind(t).run();
+  const S = await import(SRC + "/sweep.js");
+  ok("groupless: Facebook with no groups is found, Skool with groups isn't", JSON.stringify(await S.groupless(env, "mg", ["skool", "facebook", "instagram"])) === '["facebook"]');
+  const mg = { id: "mg", email: "g@example.com" };
+  const run = await startSweep(env, mg, { channels: ["skool", "facebook"], home: [], check_today: [{ platform: "skool", id: "club", name: "Club", rules: "help only" }], feeds: [] }, { timezone: "UTC", dms: { skool: false, facebook: false } });
+  const dev = await DB.prepare("SELECT recheck FROM devices WHERE id='dg'").first();
+  const rq = JSON.parse(dev.recheck || "{}");
+  ok("the extension is asked to re-read the Facebook group list", rq.groups === true && JSON.stringify(rq.channels) === '["facebook"]', dev.recheck);
+  ok("a recheck already waiting isn't replaced", (await S.askGroupList(env, "mg", ["skool"])) === false && (await DB.prepare("SELECT recheck FROM devices WHERE id='dg'").first()).recheck === dev.recheck);
+  const take = async () => (await handleWork(env, new Request("https://t.test/ext/work"), mg, {})).jobs;
+  const give = (id, out) => handleWork(env, new Request("https://t.test/ext/work", { method: "POST" }), mg, { results: [{ id, ...out }] });
+  for (let i = 0; i < 4; i++) { const js = await take(); if (!js.length) break; for (const j of js) await give(j.id, { ok: true, status: 200, body: "<html></html>" }); }
+  const items = (await DB.prepare("SELECT content FROM member_notes WHERE member_id='mg' AND file='Drafts'").first()).content.split("\n").filter((l) => l.startsWith("ITEM ")).map((l) => JSON.parse(l.slice(5)));
+  const fb = items.find((x) => x.run === run.id && x.kind === "summary" && x.platform === "facebook");
+  ok("Facebook's run note says it has no group list, not 'check you're signed in'", fb && /doesn't have the list of Facebook groups/.test(fb.original) && !/signed in there/.test(fb.original) && /Recheck next to Facebook/.test(fb.advice), fb && fb.original);
+}

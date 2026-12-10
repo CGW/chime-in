@@ -75,10 +75,16 @@ export async function startSweep(env, m, plan, st, kind = "rerun") {
   const skoolCloud = wanted.includes("skool") && await (await import("./cloud.js")).skoolCloudOn(env, m.id).catch(() => false);
   const on = wanted.filter((c) => (c === "skool" && skoolCloud) || (ext.channels && ext.channels[c] && ext.channels[c].enabled));
   const off = wanted.filter((c) => !on.includes(c));
+  // A switched-on Facebook or Skool with no groups known (10 Dec, Kate: Facebook on, its joined-groups list never
+  // came back from the extension, so there was nothing to auto-pick, the run read nothing and the note blamed the
+  // sign-in): say so in the run notes, and ask the extension to read the list again now.
+  const noGroups = await groupless(env, m.id, on);
   const jobs = sweepJobs({ ...plan, channels: on }, st);
   const ids = await queueJobs(env, m.id, jobs, "sweep:" + id);
   const stats = { ch: {}, likes: [], ...(skoolCloud && on.includes("skool") ? { skool_cloud: true } : {}) };
   for (const c of plan.channels || []) stats.ch[c] = { read: 0, failed: 0, found: 0, kept: 0, dropped: {} };
+  for (const c of noGroups) if (stats.ch[c]) stats.ch[c].nogroups = 1;
+  if (noGroups.length) await askGroupList(env, m.id, noGroups).catch(() => {});
   // Promos: groups whose rules allow a promo today (at most 3 a run), drafted when the reading is done.
   stats.promos = (plan.check_today || []).filter((g) => g.promo_today && on.includes(g.platform)).slice(0, 3).map((g) => ({ platform: g.platform, id: g.id, name: g.name, url: g.url || "", rules: typeof g.rules === "string" ? g.rules : JSON.stringify(g.rules || {}), quote: s(g.rule_quote).slice(0, 600) }));
   await db.prepare("INSERT INTO sweep_runs (id, member_id, started, status, total, stats, kind) VALUES (?,?,?,?,?,?,?)").bind(id, m.id, now(), "running", ids.length, JSON.stringify(stats), kind).run();
@@ -90,6 +96,27 @@ export async function startSweep(env, m, plan, st, kind = "rerun") {
   if (!ids.length) await db.prepare("UPDATE sweep_runs SET status='done', finished=? WHERE id=?").bind(now(), id).run();
   return { id, jobs: ids.length, off };
 }
+
+// Channels whose joined-groups list we don't have (groups come from the extension reading the member's own list).
+export const GROUP_CHANNELS = ["facebook", "skool"];
+export async function groupless(env, memberId, on) {
+  const out = [];
+  for (const c of on) {
+    if (!GROUP_CHANNELS.includes(c)) continue;
+    const r = await env.DB.prepare("SELECT COUNT(*) AS n FROM member_groups WHERE member_id=? AND channel=?").bind(memberId, c).first().catch(() => null);
+    if (r && !r.n) out.push(c);
+  }
+  return out;
+}
+// Ask the member's newest browser to re-read these group lists at its next check-in (once a minute). Never replaces
+// a recheck already waiting.
+export async function askGroupList(env, memberId, channels) {
+  const d = await env.DB.prepare("SELECT id, recheck FROM devices WHERE member_id=? ORDER BY last_seen DESC LIMIT 1").bind(memberId).first();
+  if (!d || s(d.recheck)) return false;
+  await env.DB.prepare("UPDATE devices SET recheck=? WHERE id=? AND COALESCE(recheck,'')=''").bind(JSON.stringify({ channels, groups: true, disable: [], at: now() }), d.id).run();
+  return true;
+}
+export const NO_GROUPS = (ch) => `Chime In doesn't have the list of ${LABEL[ch] || ch} groups you've joined yet, so it had no groups to pick or read. It has asked your extension to read the list again. If this note is back tomorrow: open Channels, click Recheck next to ${LABEL[ch] || ch}, and leave the small ${LABEL[ch] || ch} window open until it closes by itself.`;
 
 // ---------- 2-3. a result came back ----------
 export async function sweepResult(env, m, jobRow, r) {
@@ -659,9 +686,10 @@ async function finishRun(env, m, run, st) {
     let t = `${LABEL[ch] || ch}: read ${c.read} page${c.read === 1 ? "" : "s"}, ${c.found} fresh, ${shown} kept` + (why ? ` (dropped: ${why})` : "") + (c.failed ? `. ${c.failed} couldn't be read` : "") + ".";
     if (ch === "skool" && stats.skool_cloud) t += " Read through Skoolgrades (Chrome not needed).";
     const full = !shown && c.read > 0 && (dropped[FULL] || 0) > 0;
-    if (!shown) t += " " + (c.read === 0 ? `Nothing was read on ${LABEL[ch] || ch}: check the channel is switched on and you're signed in there in Chrome (Channels page, Recheck).` : full ? "Today's list was already full, so nothing was added from here." : HOW_MORE[ch] || "");
+    if (c.nogroups) t += " " + NO_GROUPS(ch);
+    else if (!shown) t += " " + (c.read === 0 ? `Nothing was read on ${LABEL[ch] || ch}: check the channel is switched on and you're signed in there in Chrome (Channels page, Recheck).` : full ? "Today's list was already full, so nothing was added from here." : HOW_MORE[ch] || "");
     const off = c.read === 0 && Object.keys(dropped).some((k) => /switched off/i.test(k));
-    lines.push({ status: "info", run: runId, platform: ch, kind: "summary", stats: { read: c.read, found: c.found, kept: shown, failed: c.failed }, dropped, state: off ? "off" : c.read === 0 ? "unread" : shown ? "ok" : "empty", advice: shown ? "" : c.read === 0 ? (off ? "" : "Check you're signed in to " + (LABEL[ch] || ch) + " in Chrome, then Recheck on the Channels page.") : full ? "Today's list was already full, so nothing was added from here. Tomorrow's run starts a new list." : (HOW_MORE[ch] || ""), original: t, draft: "" });
+    lines.push({ status: "info", run: runId, platform: ch, kind: "summary", stats: { read: c.read, found: c.found, kept: shown, failed: c.failed }, dropped, state: off ? "off" : c.read === 0 ? "unread" : shown ? "ok" : "empty", advice: c.nogroups ? NO_GROUPS(ch) : shown ? "" : c.read === 0 ? (off ? "" : "Check you're signed in to " + (LABEL[ch] || ch) + " in Chrome, then Recheck on the Channels page.") : full ? "Today's list was already full, so nothing was added from here. Tomorrow's run starts a new list." : (HOW_MORE[ch] || ""), original: t, draft: "" });
   }
   if (lines.length) await saveItems(env, m.id, st, lines, runId);
   // A daily run with nothing new stays quiet; a run they started always gets its email.
