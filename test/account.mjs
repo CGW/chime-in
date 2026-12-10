@@ -389,3 +389,7 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   ok("posting status says the card's site, not always Skool", /"Posting on " \+ site \+ "…"/.test(src) && /"Posted on " \+ site \+/.test(src) && !/"Posting on Skool…"/.test(src));
   ok("Instagram/Facebook DMs are copied and opened, never posted as comments", /!\/\^dm\$\/i\.test\(s\(o\.kind\)\)/.test(src) && /\\\/\(direct\|messages\)\\\//.test(src));
 }
+{
+  const { DM_COPY } = await import(process.cwd() + "/src/account.js");
+  ok("approving an Instagram DM explains why it's copied, not sent", /Instagram's security watches for messages sent by apps and can restrict your account/.test(DM_COPY("instagram")) && /Open the conversation/.test(DM_COPY("facebook")));
+}
