@@ -237,6 +237,20 @@ async function handleAccount2(request, env, url, path, m) {
         const run = await startSweep(env, mm2, plan, st, "rerun");
         return json({ ok: true, run: run.id, jobs: run.jobs, off: run.off, stopped: live.length });
       }
+      // Skip a member's daily run today (10 Dec: an owner sent them an update instead). Stops any run still going and
+      // marks today's daily run as done, so the cron doesn't start one; tomorrow's runs as usual.
+      if (path === "/account/admin/skiptoday") {
+        const id = s(b.id);
+        const t = new Date().toISOString();
+        const live = (await env.DB.prepare("SELECT id FROM sweep_runs WHERE member_id=? AND status='running'").bind(id).all().catch(() => ({ results: [] }))).results || [];
+        for (const r of live) {
+          await env.DB.prepare("UPDATE sweep_runs SET status='cleared', finished=? WHERE id=?").bind(t, r.id).run();
+          await env.DB.prepare("DELETE FROM ext_jobs WHERE member_id=? AND batch=? AND status IN ('pending','sent')").bind(id, "sweep:" + r.id).run();
+        }
+        const rid = "r_skip_" + Date.now().toString(36);
+        await env.DB.prepare("INSERT INTO sweep_runs (id, member_id, started, finished, status, total, stats, kind) VALUES (?,?,?,?,?,?,?,?)").bind(rid, id, t, t, "done", 0, JSON.stringify({ ch: {}, skipped: "owner" }), "daily").run();
+        return json({ ok: true, stopped: live.length, skipped_run: rid });
+      }
       // Set a member's Skool or Facebook targets (10 Dec, Christopher: "scan for what communities Ina should be in ...
       // and add those to her group for the next run"). Kept like their own ticks, so the AI picker won't undo them.
       if (path === "/account/admin/targets") {
