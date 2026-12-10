@@ -447,6 +447,17 @@ async function fromText(env, m, st, meta, job, r, add) {
     // A single post or video page: the card links to that page itself (the links on it point at OTHER posts).
     const onePost = /instagram\.com\/(?:[^/]+\/)?(p|reel)\/|youtube\.com\/(watch|shorts)|\/posts\/|\/permalink\//.test(s(job.url));
     const li = /^\[?L(\d+)\]?$/.exec(s(x.link).trim()); const link = onePost ? s(job.url) : li && links[+li[1]] ? links[+li[1]].split(" ")[1] : s(x.link);
+    // The post's own link age from Facebook is exact; the AI's ages can be rounded to whole days (S755: a 15-hour-old
+    // comment came back as 0 days, so the card said it happened when it was found). For the post itself, its age is
+    // the item's age too.
+    { const la = linkAge.get(s(link).replace(/\?.*$/, ""));
+      if (la != null) {
+        const self = /^post$/i.test(s(x.kind)) || (s(x.person) && s(x.person).trim().toLowerCase() === s(x.post_author).trim().toLowerCase());
+        // Never younger than what the AI read: a wrong L number must not make an old post look fresh.
+        const ai = parseFloat(x.post_days);
+        x.post_days = isFinite(ai) ? Math.max(ai, la) : la;
+        if (self || !isFinite(parseFloat(x.item_days)) || parseFloat(x.item_days) > x.post_days) x.item_days = x.post_days;
+      } }
     if (!isFinite(parseFloat(x.post_days)) && !/^\d{4}-\d{2}-\d{2}/.test(s(x.post_date)) && linkAge.has(s(link).replace(/\?.*$/, ""))) { x.post_days = linkAge.get(s(link).replace(/\?.*$/, "")); if (!isFinite(parseFloat(x.item_days))) x.item_days = x.post_days; }
     items.push({ platform: meta.ch, community: meta.name, post_title: s(x.post_title).slice(0, 140), post_author: s(x.post_author), kind: s(x.kind) || "comment", person: s(x.person), link: /^https:\/\//.test(link) ? link : job.url, post_date: dateOf(x.post_date, x.post_days), ...(isFinite(parseFloat(x.item_days)) ? { event_at: new Date(Date.now() - parseFloat(x.item_days) * 864e5).toISOString() } : {}), original: s(x.original).slice(0, 3000), context: s(x.context).slice(0, 400), draft: s(x.draft), tag: s(x.tag), bucket: meta.home ? "home" : "outreach", rule: meta.home ? "home" : "outside", ai_risk: s(x.ai_risk) || "low" });
   }
@@ -540,7 +551,7 @@ ${avoid}
 ${theirRules ? "Their own rules for what to keep or skip (follow them strictly; drop anything they rule out):\n" + theirRules : ""}
 
 Answer with JSON only, no other text:
-{"posts_read": <how many posts you saw>, "fresh_posts": <how many of them are ${FRESH_DAYS} days old or newer>, "newest_days": <age in days of the newest post you saw, -1 if no dates are shown>, "dropped": {"<short reason>": <count>}, "items": [{"post_title": "<first words or title of the post>", "post_author": "<who posted it>", "person": "<who you answer>", "kind": "comment|reply|DM", "link": "<L number from the links list for this post, else empty>", "post_date": "<YYYY-MM-DD if shown>", "post_days": <age of the post in days, a number>, "item_days": <age in days of the comment you'd answer, a number; same as post_days for the post itself>, "original": "<their exact words, in full>", "context": "<1-2 bare facts: age, how many replies, what others already said>", "draft": "<the reply, following every rule above>", "tag": "[adds: ...] or [support]", "ai_risk": "low|medium|high - reason"}]}`;
+{"posts_read": <how many posts you saw>, "fresh_posts": <how many of them are ${FRESH_DAYS} days old or newer>, "newest_days": <age in days of the newest post you saw, -1 if no dates are shown>, "dropped": {"<short reason>": <count>}, "items": [{"post_title": "<first words or title of the post>", "post_author": "<who posted it>", "person": "<who you answer>", "kind": "comment|reply|DM", "link": "<L number from the links list for this post, else empty>", "post_date": "<YYYY-MM-DD if shown>", "post_days": <age of the post in days, a number, fractions for hours (15h = 0.6)>, "item_days": <age in days of the comment you'd answer, a number, fractions for hours (3h = 0.13); same as post_days for the post itself>, "original": "<their exact words, in full>", "context": "<1-2 bare facts: age, how many replies, what others already said>", "draft": "<the reply, following every rule above>", "tag": "[adds: ...] or [support]", "ai_risk": "low|medium|high - reason"}]}`;
 }
 
 async function draftAll(env, m, st, cands, threadText, meta, add) {

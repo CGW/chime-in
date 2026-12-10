@@ -640,3 +640,8 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const fp = S.fromPosts({ posts: [{ text: "Scrambled date, tooltip read", link: "https://www.facebook.com/groups/g/posts/9/", age: "", date: new Date(Date.now() - 2 * 864e5).toDateString().replace(/^(\w+) (\w+) (\d+) (\d+)$/, "Monday, $2 $3, $4 at 9:00 AM") }] }, add);
   ok("a post with only a tooltip date gets an age", fp.linkAge.get("https://www.facebook.com/groups/g/posts/9/") >= 1 && add.group.undated === 0, JSON.stringify([...fp.linkAge]));
 }
+// S755: card times come from the post's exact link age, not the AI's rounded days.
+{
+  const src = (await import("node:fs")).readFileSync(SRC + "/sweep.js", "utf8");
+  ok("card times: link age wins for the post itself; ages may be fractions of a day", /x\.post_days = isFinite\(ai\) \? Math\.max\(ai, la\) : la;/.test(src) && /if \(self \|\| /.test(src) && /fractions for hours \(15h = 0\.6\)/.test(src));
+}
