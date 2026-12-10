@@ -618,13 +618,7 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const fs = await import("node:fs");
   const ext = (f) => fs.readFileSync(process.cwd() + "/extension/" + f, "utf8");
   const bg = ext("background.js"), wk = ext("work.js"), chs = ext("channels.js"), man = JSON.parse(ext("manifest.json"));
-  ok("manifest is 0.8.1 (dev build for the cloud pilot; 0.8.0 in store review)", man.version === "0.8.1");
-  {
-    const dev = ext("devtest.js"), pop = ext("popup.html");
-    ok("S756: cloud-test sign-in button shows only in an unpacked copy (no update_url)", /!\('update_url' in chrome\.runtime\.getManifest\(\)\)/.test(dev) && /id="devtest" hidden/.test(pop));
-    ok("S756: the cloud-test sign-in is saved to a local file, never sent (no fetch, no server URL)", !/fetch\(|workers\.dev|XMLHttpRequest|sendMessage/.test(dev) && /a\.download = /.test(dev));
-    ok("S756: no new manifest permissions for the dev button", JSON.stringify(man.permissions) === JSON.stringify(["storage", "alarms", "scripting", "cookies"]));
-  }
+  ok("manifest is 0.8.0", man.version === "0.8.0");
   ok("#9: up to 2,000 joined groups are sent", /groups\.slice\(0, 2000\)/.test(bg) && !/slice\(0, 500\)/.test(bg) && /max: 2000/.test(chs));
   ok("#9: the group-list reader stops on its own budget inside the 240 s limit", /Date\.now\(\) - t0 < budget/.test(chs) && /FB_GROUPS_MS - 25000/.test(chs));
   ok("#7: a failed group-list read is reported (groups_error), a good one clears it", /extra\.groups_error = \{ \[id\]: groupsError \}/.test(bg) && /groupsError = "";/.test(bg));
@@ -645,19 +639,4 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const add = { dropped: {} };
   const fp = S.fromPosts({ posts: [{ text: "Scrambled date, tooltip read", link: "https://www.facebook.com/groups/g/posts/9/", age: "", date: new Date(Date.now() - 2 * 864e5).toDateString().replace(/^(\w+) (\w+) (\d+) (\d+)$/, "Monday, $2 $3, $4 at 9:00 AM") }] }, add);
   ok("a post with only a tooltip date gets an age", fp.linkAge.get("https://www.facebook.com/groups/g/posts/9/") >= 1 && add.group.undated === 0, JSON.stringify([...fp.linkAge]));
-}
-{
-  // S756 cloud pilot: the cloud reader runs the extension's own readPage, with the server's Facebook settings.
-  const C = await import(new URL("../cloud/read.mjs", import.meta.url).href);
-  const S = await import(SRC + "/sweep.js");
-  const { readFileSync } = await import("node:fs");
-  const wk = readFileSync(new URL("../extension/work.js", import.meta.url), "utf8");
-  const src = C.readPageSource(wk);
-  ok("S756 cloud: readPage is taken from the extension, whole (one code path)", src.startsWith("async function readPage(") && src.endsWith("}") && typeof new Function("return " + src)() === "function");
-  ok("S756 cloud: Facebook post settings match the server's FB_POSTS", JSON.stringify(C.FB_POSTS) === JSON.stringify(S.FB_POSTS), JSON.stringify([C.FB_POSTS, S.FB_POSTS]));
-  ok("S756 cloud: newest-first URL matches the server", C.fbNewest("https://www.facebook.com/groups/claudeaicommunity/") === S.fbNewest("https://www.facebook.com/groups/claudeaicommunity/"));
-  ok("S756 cloud: sign-in checks and blocks stop the reader", !!C.warningOf("https://www.facebook.com/checkpoint/1501092823525282/", "", "") && !!C.warningOf("https://www.facebook.com/", "Facebook", "Was this you? We noticed a login") && !!C.warningOf("https://www.instagram.com/accounts/login/", "", "") && !C.warningOf("https://www.facebook.com/groups/x/", "Claude AI Community | Facebook", "Write something... Ana: how do I use projects?"));
-  const rd = readFileSync(new URL("../cloud/read.mjs", import.meta.url), "utf8");
-  ok("S756 cloud: read only (no click, type, fill, keyboard or POST in the reader)", !/\.click\(|\.fill\(|\.type\(|keyboard\.|method:\s*["']POST/.test(rd));
-  ok("S756 cloud: images, video and fonts are blocked", /\["image", "media", "font"\]\.includes/.test(rd));
 }
