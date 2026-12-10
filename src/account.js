@@ -151,8 +151,15 @@ async function handleAccount2(request, env, url, path, m) {
         picks[ch] = { joined: rows.length, watched: watch.size, auto: ((settings.auto_watch || {})[ch] || []).length, unticked: ((settings.unwatch || {})[ch] || []).length, kept: ((settings.keep_watch || {})[ch] || []).length, dropped_quiet: ((settings.auto_dropped || {})[ch] || []).length, by_score: by,
           top: rows.filter((g) => !g.admin).slice(0, 40).map((g) => `${g.fit == null ? "?" : g.fit} ${watch.has(String(g.group_id)) ? "✓" : "·"} ${s(g.name).slice(0, 60)}`) };
       }
+      // ?full=1: their notes (SOT) and every joined group with its score, tick and read history, for an owner choosing targets.
+      let full = null;
+      if (url.searchParams.get("full") === "1") {
+        const sotRow = await env.DB.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='SOT'").bind(id).first().catch(() => null);
+        const sw = new Map(((await env.DB.prepare("SELECT platform, group_id, reads, found FROM member_sweeps WHERE member_id=?").bind(id).all().catch(() => ({ results: [] }))).results || []).map((r) => [r.platform + ":" + r.group_id, r]));
+        full = { sot: s(sotRow && sotRow.content).slice(0, 6000), groups: fits.map((g) => { const r = sw.get(g.channel + ":" + g.group_id) || {}; return { ch: g.channel, id: g.group_id, name: g.name, fit: g.fit, members: g.members, theirs: !!g.admin, watched: ((settings.watch || {})[g.channel] || []).map(String).includes(String(g.group_id)), reads: r.reads || 0, found: r.found || 0 }; }) };
+      }
       const schedule = { app_run: !!settings.app_run, run_time: settings.run_time || "05:30", run_days: settings.run_days || [], timezone: settings.timezone || "" };
-      return json({ member: mm, setup: settings.setup || "", step: settings.setup_step || settings.step || "", settings_keys: Object.keys(settings), schedule, ext, devices: devs, groups, picks, jobs });
+      return json({ member: mm, setup: settings.setup || "", step: settings.setup_step || settings.step || "", settings_keys: Object.keys(settings), schedule, ext, devices: devs, groups, picks, jobs, ...(full ? { full } : {}) });
     }
     // What a run did, per channel (owners, for troubleshooting): run notes plus today's cards by channel and status.
     if (request.method === "GET" && path === "/account/admin/runlog") {
@@ -181,6 +188,22 @@ async function handleAccount2(request, env, url, path, m) {
         const out = [];
         for (const id of ids.filter(Boolean)) out.push({ id, ...(await recheckCards(env, id, { team: (b.team || []).map(s).slice(0, 10) })) });
         return json({ ok: true, results: out });
+      }
+      // Set a member's Skool or Facebook targets (10 Dec, Christopher: "scan for what communities Ina should be in ...
+      // and add those to her group for the next run"). Kept like their own ticks, so the AI picker won't undo them.
+      if (path === "/account/admin/targets") {
+        const id = s(b.id), ch = s(b.channel);
+        if (!["skool", "facebook"].includes(ch)) return json({ error: "bad_channel" }, 400);
+        const known = new Set(((await env.DB.prepare("SELECT group_id FROM member_groups WHERE member_id=? AND channel=?").bind(id, ch).all()).results || []).map((r) => String(r.group_id)));
+        const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map(String))].filter((x) => known.has(x)).slice(0, 80);
+        if (!ids.length) return json({ error: "no_known_groups", message: "None of those ids are groups this member has joined." }, 400);
+        const { settings: cur } = await getSettings(env, id);
+        const st = JSON.parse(JSON.stringify(cur || {}));
+        for (const k of ["watch", "keep_watch", "auto_watch", "unwatch"]) st[k] = st[k] || {};
+        st.watch[ch] = ids; st.keep_watch[ch] = ids; st.auto_watch[ch] = [];
+        st.unwatch[ch] = (st.unwatch[ch] || []).map(String).filter((x) => !ids.includes(x));
+        await env.DB.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(id, JSON.stringify(st), new Date().toISOString()).run();
+        return json({ ok: true, channel: ch, watched: ids.length, ignored: (b.ids || []).length - ids.length });
       }
       const email = s(b.email).trim().toLowerCase();
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: "bad_email", message: "That doesn't look like an email address." }, 400);
