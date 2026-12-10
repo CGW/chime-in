@@ -342,15 +342,70 @@ async function postComment(o) {
   await sleep(1500);
   if (norm(document.body.innerText).includes(snip)) return { posted: true, already: true };
   const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-  for (const sel of o.open || []) { const b = Array.from(document.querySelectorAll(sel)).find(visible); if (b) { b.click(); await sleep(800); break; } }
-  let ed = null;
+  let ed = null, note = "";
+  // 0.8.1 (EXT-BACKLOG #1): a reply to someone's comment goes UNDER that comment, tagged. Facebook labels comments
+  // "Comment by <name> …" / "Reply by <name> to …"; its Reply button opens a box that already tags the person.
+  const rt = o.reply_to && o.reply_to.name ? o.reply_to : null;
+  if (rt) {
+    const nm = norm(rt.name), first = nm.split(" ")[0], words = norm(rt.text).slice(0, 30);
+    const findTarget = () => {
+      const arts = Array.from(document.querySelectorAll('[role="article"]')).filter(visible);
+      const lab = (a) => norm(a.getAttribute("aria-label"));
+      let c = arts.filter((a) => lab(a).startsWith("comment by " + nm) || lab(a).startsWith("reply by " + nm) || lab(a).startsWith("commento di " + nm) || lab(a).startsWith("risposta di " + nm));
+      if (!c.length) c = arts.filter((a) => lab(a) && lab(a).includes(nm));
+      return c.find((a) => words && norm(a.innerText).includes(words)) || c[0] || null;
+    };
+    let target = findTarget();
+    // Not on screen yet: open more comments (only expands the list), up to 3 times.
+    for (let i = 0; i < 3 && !target; i++) {
+      const more = Array.from(document.querySelectorAll('[role="button"]')).filter(visible).find((b) => /^(view more comments|view all \d+ replies|view \d+ more comments|altri commenti|visualizza altri commenti)/i.test((b.innerText || "").trim()));
+      if (!more) break;
+      more.click(); await sleep(1500);
+      target = findTarget();
+    }
+    const replyBtn = target && Array.from(target.querySelectorAll('[role="button"]')).find((b) => /^(reply|rispondi|responder|répondre|antworten)$/i.test((b.innerText || "").trim()));
+    if (replyBtn) {
+      const before = new Set(document.querySelectorAll('div[role="textbox"][contenteditable="true"]'));
+      target.scrollIntoView({ block: "center" });
+      replyBtn.click();
+      for (let i = 0; i < 12 && !ed; i++) {
+        await sleep(400);
+        const a = document.activeElement;
+        if (a && a.getAttribute && a.getAttribute("role") === "textbox" && a.isContentEditable) ed = a;
+        else ed = Array.from(document.querySelectorAll('div[role="textbox"][contenteditable="true"]')).find((b) => !before.has(b) && visible(b)) || null;
+      }
+      if (ed && !norm(ed.innerText).includes(first)) {
+        // Not tagged by Facebook: type @first-name and pick the person from Facebook's own suggestions.
+        ed.focus();
+        document.execCommand("insertText", false, "@" + rt.name.split(" ")[0]);
+        let opt = null;
+        for (let i = 0; i < 10 && !opt; i++) {
+          await sleep(300);
+          opt = Array.from(document.querySelectorAll('[role="listbox"] [role="option"], ul[role="listbox"] li')).filter(visible).find((x) => norm(x.innerText).includes(nm)) || null;
+        }
+        if (opt) { for (const t of ["mousedown", "mouseup", "click"]) opt.dispatchEvent(new MouseEvent(t, { bubbles: true })); await sleep(500); }
+        else {
+          // Remove the typed "@First" in one go (Facebook's editor ignores most single deletes in a row).
+          try { const sl = window.getSelection(); for (let k = 0; k < rt.name.split(" ")[0].length + 1; k++) sl.modify("extend", "backward", "character"); document.execCommand("delete", false); } catch (e) {}
+          note = "posted without a tag (Facebook didn't suggest " + rt.name + ")";
+        }
+      }
+      if (ed) {
+        // Put the cursor at the end, after the tag.
+        try { const rg = document.createRange(); rg.selectNodeContents(ed); rg.collapse(false); const sl = window.getSelection(); sl.removeAllRanges(); sl.addRange(rg); } catch (e) {}
+      }
+    }
+    if (!ed) note = "posted as a comment on the post: couldn't find " + rt.name + "'s comment to reply under";
+  }
+  for (const sel of ed ? [] : o.open || []) { const b = Array.from(document.querySelectorAll(sel)).find(visible); if (b) { b.click(); await sleep(800); break; } }
   for (let i = 0; i < 40 && !ed; i++) {
     for (const sel of o.editors || []) { const f = Array.from(document.querySelectorAll(sel)).filter(visible); if (f.length) { ed = f[0]; break; } }
     if (!ed) await sleep(500);
   }
   if (!ed) return { posted: false, error: /log ?in|sign ?in|accedi/i.test(document.body.innerText.slice(0, 3000)) ? "not signed in in this browser" : "couldn't find the comment box" };
   ed.scrollIntoView({ block: "center" });
-  ed.focus(); ed.click();
+  if (!rt || note) { ed.focus(); ed.click(); }
+  else ed.focus();
   await sleep(500);
   document.execCommand("insertText", false, text);
   await sleep(700);
@@ -371,7 +426,7 @@ async function postComment(o) {
   for (let i = 0; i < 30; i++) {
     await sleep(500);
     const box = norm(ed.isConnected ? (ed.tagName === "TEXTAREA" ? ed.value : ed.innerText) : "");
-    if (!box.includes(snip.slice(0, 30)) && norm(document.body.innerText).includes(snip)) return { posted: true };
+    if (!box.includes(snip.slice(0, 30)) && norm(document.body.innerText).includes(snip)) return { posted: true, note: note || undefined };
   }
   return { posted: false, error: "submitted but couldn't see the reply appear; check the post before trying again" };
 }
@@ -380,9 +435,9 @@ const COMMENT_CHANNELS = ["facebook", "instagram", "skool"];
 async function doComment(job, ch) {
   if (!COMMENT_CHANNELS.includes(ch.id)) return { ok: false, error: "posting isn't allowed on " + ch.label };
   if (!job.approved_item) return { ok: false, error: "posting needs an approved item" };
-  const res = await harvestInTab(job.url, postComment, 60000, true, "ISOLATED", [{ text: job.text, editors: job.editors || [], open: job.open || [], submit: job.submit || "", submit_text: job.submit_text || [] }]);
+  const res = await harvestInTab(job.url, postComment, 60000, true, "ISOLATED", [{ text: job.text, editors: job.editors || [], open: job.open || [], submit: job.submit || "", submit_text: job.submit_text || [], reply_to: job.reply_to && typeof job.reply_to === "object" ? job.reply_to : null }]);
   const r = res && typeof res === "object" && !Array.isArray(res) ? res : { posted: false, error: "no answer from the page" };
-  return { ok: !!r.posted, posted: !!r.posted, already: !!r.already, error: r.error || undefined, status: 200, url: job.url, channel: ch.id };
+  return { ok: !!r.posted, posted: !!r.posted, already: !!r.already, note: r.note || undefined, error: r.error || undefined, status: 200, url: job.url, channel: ch.id };
 }
 
 async function doPage(job, ch) {

@@ -661,3 +661,11 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   ok("0.8.1: page data blocks only when asked; oversize reads keep the text", /if \(o\.data\) document\.querySelectorAll/.test(wk) && /for \(const k of \["data", "html", "links"\]\)/.test(wk) && /data: !!job\.data/.test(wk));
   ok("server passes the data flag through", /data: !!j\.data/.test(fs.readFileSync(process.cwd() + "/src/work.js", "utf8")));
 }
+
+// 0.8.1 (EXT-BACKLOG #1): Facebook replies go under the comment, tagged.
+{
+  const fs = await import("node:fs");
+  const wk = fs.readFileSync(process.cwd() + "/extension/work.js", "utf8"), acc = fs.readFileSync(process.cwd() + "/src/account.js", "utf8"), wj = fs.readFileSync(process.cwd() + "/src/work.js", "utf8");
+  ok("Facebook reply: finds 'Comment by <name>', clicks its Reply, types after Facebook's tag, falls back to @-suggestion", /startsWith\("comment by " \+ nm\)/.test(wk) && /replyBtn\.click\(\)/.test(wk) && /"@" \+ rt\.name\.split\(" "\)\[0\]/.test(wk) && /role="listbox"\] \[role="option"\]/.test(wk));
+  ok("server sends reply_to for Facebook comment replies (not the post's own author) and passes it to the extension; the note reaches the card", /reply_to: replyTo/.test(acc) && /reply_to: j\.reply_to/.test(wj) && /s\(r\.note\)\.slice\(0, 200\)/.test(wj));
+}

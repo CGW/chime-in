@@ -686,7 +686,10 @@ async function itemAction(env, m, b) {
     else if (to2 === "approved" && POST_RECIPES[s(o.platform).toLowerCase()] && reply && /^https:\/\//.test(s(o.link)) && !isLike && !isNewPost && !/^dm$/i.test(s(o.kind)) && !/messages$/i.test(s(o.community)) && !/\/(direct|messages)\//.test(s(o.link)) && (limitHit = await canPostFor(env, m, s(o.platform).toLowerCase())) === true) {
       const p = s(o.platform).toLowerCase(), rc = POST_RECIPES[p];
       const text = p === "instagram" && /reply/i.test(s(o.kind)) && o.person && !/^@/.test(reply) && !/\s/.test(s(o.person)) ? "@" + s(o.person).replace(/^@/, "") + " " + reply : reply;
-      const [id] = await queueJobs(env, m.id, [{ kind: "comment", url: o.link, text, ...rc, approved_item: String(o.n) }], "post:" + it.key);
+      // S755 (EXT-BACKLOG #1): on Facebook, a reply to someone's comment goes under that comment, tagged (0.8.1+;
+      // older extensions ignore reply_to and post a comment as before). Not for the post's own author.
+      const replyTo = p === "facebook" && o.person && s(o.person).trim().toLowerCase() !== s(o.post_author).trim().toLowerCase() && !/^post$/i.test(s(o.kind)) ? { name: s(o.person), text: s(o.original).slice(0, 200) } : null;
+      const [id] = await queueJobs(env, m.id, [{ kind: "comment", url: o.link, text, ...rc, ...(replyTo ? { reply_to: replyTo } : {}), approved_item: String(o.n) }], "post:" + it.key);
       if (id) { o.post_job = id; posting = true; }
     }
     else if (to2 === "approved" && isSkool && url && reply && !isLike && !isNewPost) {
