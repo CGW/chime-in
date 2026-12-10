@@ -531,3 +531,18 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const fb = items.find((x) => x.run === run.id && x.kind === "summary" && x.platform === "facebook");
   ok("Facebook's run note says it has no group list, not 'check you're signed in'", fb && /doesn't have the list of Facebook groups/.test(fb.original) && !/signed in there/.test(fb.original) && /Recheck next to Facebook/.test(fb.advice), fb && fb.original);
 }
+
+// A daily run with no cards still emails, and says why per channel (10 Dec, Christopher: "Yes").
+{
+  const mg = { id: "mg", email: "g@example.com" };
+  const envR = { ...env, RESEND_API_KEY: "re_test" };
+  const inner = globalThis.fetch; let mail = null;
+  globalThis.fetch = async (url, init) => { if (String(url).includes("resend.com")) { mail = JSON.parse(init.body); return new Response("{}", { status: 200 }); } return inner(url, init); };
+  await DB.prepare("UPDATE devices SET recheck='' WHERE id='dg'").run();
+  await startSweep(envR, mg, { channels: ["skool", "facebook"], home: [], check_today: [{ platform: "skool", id: "club", name: "Club", rules: "help only" }], feeds: [] }, { timezone: "UTC", dms: { skool: false, facebook: false } }, "daily");
+  const take = async () => (await handleWork(envR, new Request("https://t.test/ext/work"), mg, {})).jobs;
+  const give = (id, out) => handleWork(envR, new Request("https://t.test/ext/work", { method: "POST" }), mg, { results: [{ id, ...out }] });
+  for (let i = 0; i < 4; i++) { const js = await take(); if (!js.length) break; for (const j of js) await give(j.id, { ok: true, status: 200, body: "<html></html>" }); }
+  ok("an empty daily run emails, with each channel's reason", mail && /nothing new this time/.test(mail.subject) && /Facebook: read 0 pages/.test(mail.text) && /Skool: read/.test(mail.text) && /<li>/.test(mail.html), mail ? mail.subject + " / " + mail.text.slice(0, 300) : "no email");
+  globalThis.fetch = inner;
+}

@@ -692,11 +692,12 @@ async function finishRun(env, m, run, st) {
     lines.push({ status: "info", run: runId, platform: ch, kind: "summary", stats: { read: c.read, found: c.found, kept: shown, failed: c.failed }, dropped, state: off ? "off" : c.read === 0 ? "unread" : shown ? "ok" : "empty", advice: c.nogroups ? NO_GROUPS(ch) : shown ? "" : c.read === 0 ? (off ? "" : "Check you're signed in to " + (LABEL[ch] || ch) + " in Chrome, then Recheck on the Channels page.") : full ? "Today's list was already full, so nothing was added from here. Tomorrow's run starts a new list." : (HOW_MORE[ch] || ""), original: t, draft: "" });
   }
   if (lines.length) await saveItems(env, m.id, st, lines, runId);
-  // A daily run with nothing new stays quiet; a run they started always gets its email.
-  if (on.total || run.kind !== "daily") await readyEmail(env, m, on.total, on.today).catch(() => {});
+  // Every run gets its email (10 Dec, Christopher, after Kate's silent empty day: "Should a daily run with no cards
+  // email members an explanation?" "Yes"). An empty run's email says, per channel, why nothing came up.
+  await readyEmail(env, m, on.total, on.today, on.total ? [] : lines.map((l) => l.original)).catch(() => {});
 }
 // "Your list is ready": so they can close the tab and come back.
-async function readyEmail(env, m, kept, onToday = 0) {
+async function readyEmail(env, m, kept, onToday = 0, why = []) {
   if (!env.RESEND_API_KEY) return;
   let email = m.email;
   if (!email) { const r = await env.DB.prepare("SELECT email FROM members WHERE id=?").bind(m.id).first().catch(() => null); email = r && r.email; }
@@ -704,11 +705,14 @@ async function readyEmail(env, m, kept, onToday = 0) {
   const url = (env.PUBLIC_ORIGIN || "https://chime-in-beta.christopher-ee2.workers.dev") + "/account#list";
   const head = kept ? `Your Chime In list is ready: ${kept} new card${kept === 1 ? "" : "s"}` : "Your Chime In run is done: nothing new this time";
   const more = kept && onToday > kept ? ` With the cards still waiting from earlier, there are ${onToday} on today's list.` : "";
-  const body = kept ? "Each card has a draft reply waiting for you. Nothing is posted until you click Approve." + more : "Chime In read your channels and found nothing worth your time right now. The run notes at the bottom of your list say what was read and how to find more.";
+  const body = kept ? "Each card has a draft reply waiting for you. Nothing is posted until you click Approve." + more : "Chime In read your channels and found nothing new worth answering this time. Here's what happened on each one:";
+  const whyTxt = why.length ? "\n\n" + why.map((w) => "- " + w).join("\n") : "";
+  const escH = (x) => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const whyHtml = why.length ? "<ul>" + why.map((w) => "<li>" + escH(w) + "</li>").join("") + "</ul>" : "";
   await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json" },
-    body: JSON.stringify({ from: env.MAIL_FROM || "Chime In <onboarding@resend.dev>", to: [email], subject: head, text: `${head}.\n\n${body}\n\nOpen your list: ${url}\n\nChime In by Dreamtech`, html: `<p style="font-size:17px"><b>${head}.</b></p><p>${body}</p><p><a href="${url}" style="display:inline-block;background:#C2410C;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:700">Open today's list</a></p><p style="color:#888">Chime In by Dreamtech</p>` }),
+    body: JSON.stringify({ from: env.MAIL_FROM || "Chime In <onboarding@resend.dev>", to: [email], subject: head, text: `${head}.\n\n${body}${whyTxt}\n\nOpen your list: ${url}\n\nChime In by Dreamtech`, html: `<p style="font-size:17px"><b>${head}.</b></p><p>${body}</p>${whyHtml}<p><a href="${url}" style="display:inline-block;background:#C2410C;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:700">Open today's list</a></p><p style="color:#888">Chime In by Dreamtech</p>` }),
   });
 }
 const HOW_MORE = {
