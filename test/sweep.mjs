@@ -645,3 +645,9 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const src = (await import("node:fs")).readFileSync(SRC + "/sweep.js", "utf8");
   ok("card times: link age wins for the post itself; ages may be fractions of a day", /x\.post_days = isFinite\(ai\) \? Math\.max\(ai, la\) : la;/.test(src) && /if \(self \|\| /.test(src) && /fractions for hours \(15h = 0\.6\)/.test(src));
 }
+// S755: Instagram pages are read in a visible window (a background tab gave only raw page code).
+{
+  const S = await import(SRC + "/sweep.js");
+  const js = S.sweepJobs({ channels: ["instagram"], home: [{ platform: "instagram", id: "@me" }], check_today: [{ platform: "instagram", id: "@them", name: "them" }], feeds: [] }, { dms: { instagram: true } });
+  ok("Instagram profile, post and inbox reads are visible", js.length === 3 && js.every((j) => j.visible === true), JSON.stringify(js.map((j) => [j.url, j.visible])));
+}

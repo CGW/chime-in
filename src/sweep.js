@@ -42,7 +42,7 @@ export function sweepJobs(plan, st) {
     if (!chans.has(h.platform)) continue;
     const meta = { ch: h.platform, home: true, name: h.name || h.id, id: h.id };
     if (h.platform === "skool") add({ kind: "fetch", url: "https://www.skool.com/" + h.id, meta: { ...meta, step: "skool_feed" } });
-    else if (h.platform === "instagram") add({ kind: "page", url: h.url || "https://www.instagram.com/" + String(h.id).replace(/^@/, "") + "/", links: true, wait: 2500, meta: { ...meta, step: "ig_profile" } });
+    else if (h.platform === "instagram") add({ kind: "page", url: h.url || "https://www.instagram.com/" + String(h.id).replace(/^@/, "") + "/", links: true, visible: true, wait: 2500, meta: { ...meta, step: "ig_profile" } });
     else if (h.platform === "linkedin") add({ kind: "page", url: "https://www.linkedin.com/notifications/", visible: true, scrolls: 3, wait: 2000, links: true, meta: { ...meta, step: "text", what: "notifications: comments, replies and mentions on their own LinkedIn posts" } });
     else if (h.platform === "youtube") add({ kind: "page", url: (h.url || "https://www.youtube.com/" + h.id).replace(/\/$/, "") + "/videos", links: true, wait: 2000, meta: { ...meta, step: "yt_videos" } });
     else if (h.platform === "facebook" || h.platform === "substack") add({ kind: "page", url: h.url, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "their own page: comments waiting on their recent posts" } });
@@ -55,7 +55,7 @@ export function sweepJobs(plan, st) {
     // older extensions keep the "Most relevant" view, which still gives them ~5 posts a group.
     else if (g.platform === "facebook" && plan.fb_posts) add({ kind: "page", url: fbNewest(g.url), visible: true, max_ms: 110000, wait: 2500, links: true, posts: FB_POSTS, min_version: "0.8.0", meta: { ...meta, step: "text", what: "a Facebook group feed, newest first: posts up to " + FRESH_DAYS + " days old" } });
     else if (g.platform === "facebook") add({ kind: "page", url: g.url, scrolls: 4, links: true, wait: 1500, meta: { ...meta, step: "text", what: "a Facebook group feed: posts up to " + FRESH_DAYS + " days old" } });
-    else if (g.platform === "instagram") add({ kind: "page", url: g.url || "https://www.instagram.com/" + String(g.id).replace(/^@/, "") + "/", links: true, wait: 2500, meta: { ...meta, step: "ig_profile" } });
+    else if (g.platform === "instagram") add({ kind: "page", url: g.url || "https://www.instagram.com/" + String(g.id).replace(/^@/, "") + "/", links: true, visible: true, wait: 2500, meta: { ...meta, step: "ig_profile" } });
     else if (g.platform === "substack" && !/^https:\/\/([a-z0-9-]+\.)?substack\.com\//i.test(s(g.url))) continue; // own-domain newsletters: not readable by the extension yet
     else add({ kind: "page", url: g.url, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "recent posts from an account they follow: up to " + FRESH_DAYS + " days old" } });
   }
@@ -63,7 +63,7 @@ export function sweepJobs(plan, st) {
   const dmOn = (p) => chans.has(p) && !(st && st.dms && st.dms[p] === false);
   if (dmOn("skool")) add({ kind: "fetch", url: "https://api2.skool.com/self/chat-channels?offset=0&limit=30&last=true&unread-only=false", meta: { ch: "skool", home: true, name: "Skool messages", step: "skool_dms" } });
   const INBOX = { instagram: "https://www.instagram.com/direct/inbox/", linkedin: "https://www.linkedin.com/messaging/", facebook: "https://www.facebook.com/messages/t/" };
-  for (const [p, u] of Object.entries(INBOX)) if (dmOn(p)) add({ kind: "page", url: u, visible: p !== "instagram", wait: p === "facebook" ? 7000 : 2500, scrolls: 1, links: true, meta: { ch: p, home: true, name: LABEL[p] + " messages", step: "dm_inbox" } });
+  for (const [p, u] of Object.entries(INBOX)) if (dmOn(p)) add({ kind: "page", url: u, visible: true, wait: p === "facebook" ? 7000 : 2500, scrolls: 1, links: true, meta: { ch: p, home: true, name: LABEL[p] + " messages", step: "dm_inbox" } });
   const feed = { instagram: "https://www.instagram.com/", linkedin: "https://www.linkedin.com/feed/", substack: "https://substack.com/notes" };
   for (const f of plan.feeds || []) {
     if (!chans.has(f) || !feed[f]) continue;
@@ -357,7 +357,9 @@ async function igProfile(env, m, runId, meta, r, add) {
   const posts = (pg.links || []).map((l) => l[0]).filter((u) => /instagram\.com\/(?:[^/]+\/)?(p|reel)\/[A-Za-z0-9_-]+/.test(u)).map((u) => u.replace(/\?.*$/, "")).filter((u) => (seen.has(u) ? false : seen.add(u)));
   const pick = posts.slice(0, meta.home ? 3 : 2);
   if (!pick.length) { add.dropped["no posts visible on the profile"] = 1; return; }
-  const jobs = pick.map((u) => ({ kind: "page", url: u, wait: 2500, scrolls: 1, links: true, meta: { ...meta, step: "text", what: meta.home ? "one of their own Instagram posts: comments waiting for their answer" : "one Instagram post from an account they follow: only if posted in the last " + FRESH_DAYS + " days" } }));
+  // Instagram builds its page only in a visible window: a background tab gave the reader raw page code (S755, in
+  // Chrome and Brave alike, EXT-BACKLOG #10).
+  const jobs = pick.map((u) => ({ kind: "page", url: u, visible: true, wait: 2500, scrolls: 1, links: true, meta: { ...meta, step: "text", what: meta.home ? "one of their own Instagram posts: comments waiting for their answer" : "one Instagram post from an account they follow: only if posted in the last " + FRESH_DAYS + " days" } }));
   await queueJobs(env, m.id, jobs, "sweep:" + runId);
   await env.DB.prepare("UPDATE sweep_runs SET total=total+? WHERE id=?").bind(jobs.length, runId).run();
 }
