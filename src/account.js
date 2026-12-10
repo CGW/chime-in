@@ -189,6 +189,21 @@ async function handleAccount2(request, env, url, path, m) {
         for (const id of ids.filter(Boolean)) out.push({ id, ...(await recheckCards(env, id, { team: (b.team || []).map(s).slice(0, 10) })) });
         return json({ ok: true, results: out });
       }
+      // Score every joined group again with the current picker and re-pick (10 Dec: the picker learned who the
+      // customers are and to skip closed/past-event/alumni groups). Their own ticks and untick stay.
+      if (path === "/account/admin/rescore") {
+        const ids = b.all ? ((await env.DB.prepare("SELECT id FROM members WHERE active=1").all()).results || []).map((r) => r.id) : [s(b.id)];
+        const gf = await import("./groupfit.js");
+        const out = [];
+        for (const id of ids.filter(Boolean)) {
+          await env.DB.prepare("UPDATE member_groups SET fit=NULL WHERE member_id=? AND channel IN ('skool','facebook')").bind(id).run();
+          const scored = await gf.scoreGroups(env, { id }).catch(() => 0);
+          const { settings: st0 } = await getSettings(env, id);
+          const st = await gf.autoPick(env, { id }, st0);
+          out.push({ id, scored, skool: ((st.watch || {}).skool || []).length, facebook: ((st.watch || {}).facebook || []).length });
+        }
+        return json({ ok: true, results: out });
+      }
       // Set a member's Skool or Facebook targets (10 Dec, Christopher: "scan for what communities Ina should be in ...
       // and add those to her group for the next run"). Kept like their own ticks, so the AI picker won't undo them.
       if (path === "/account/admin/targets") {

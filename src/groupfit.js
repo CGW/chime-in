@@ -41,7 +41,7 @@ export async function scoreGroups(env, m) {
   for (let i = 0; i < rows.length; i += 80) {
     const part = rows.slice(i, i + 80);
     const list = part.map((g, n) => `${n + 1}. ${s(g.name).slice(0, 120)}${g.about ? " — " + s(g.about).slice(0, 160) : ""}`).join("\n");
-    const sys = "You decide which online groups a business owner should spend time in, answering people's questions and occasionally mentioning their offer. Score each group 0-10 for how likely its members ask about things this person can genuinely help with. 8-10: squarely on their themes or full of their ideal clients. 5-7: related audience. 0-4: unrelated, local buy/sell, family, school, hobby, fan or meme groups. Judge from the name (and description if given). Answer one line per group, exactly '<number>|<score>', nothing else.";
+    const sys = "You decide which online groups a business owner should spend time in, answering people's questions and occasionally mentioning their offer. First work out from their notes WHO their customers are (e.g. a coach for pet photographers: the customers are photographers, beginners included). Score each group 0-10 for how likely its members are those customers AND post questions this person can genuinely help with. 8-10: open, active discussion groups full of their customers asking for help (big general groups of their customers count, even when the name doesn't match their niche word for word). 5-7: related audience or a narrower slice. 0-3: groups that are closed, archived or paused; one-off events, conferences, summits, challenges or socials (especially with a past year in the name); course, program or premium-member alumni groups; vendor, product, award or contest groups; local buy/sell, family, school, hobby, fan or meme groups; groups run by direct competitors to promote themselves. Judge from the name (and description if given). Answer one line per group, exactly '<number>|<score>', nothing else.";
     let text = "";
     try { text = (await call(env, "haiku", sys, `THE PERSON (their notes):\n${notes}\n\nGROUPS:\n${list}`)).text; } catch (e) { console.warn("scoreGroups", e && e.message); break; }
     const scores = new Map();
@@ -53,13 +53,23 @@ export async function scoreGroups(env, m) {
   return done;
 }
 
+// Names that say the group is over: never auto-picked (10 Dec, Ina's picks included "Pet Photographers Mastermind
+// (closed)" and "2023 Pet Photographers Conference"). Their own ticks still win.
+export function deadName(name) {
+  const n = s(name).toLowerCase();
+  if (/\b(closed|archived|inactive|paused|no longer active|old group|moved to)\b/.test(n)) return true;
+  const yr = (n.match(/\b20\d\d\b/g) || []).map(Number);
+  const event = /(conference|summit|challenge|bootcamp|boot camp|event|workshop|masterclass|social|launch|cohort|round|intake|live)\b/.test(n);
+  return event && yr.length > 0 && Math.max(...yr) < new Date().getFullYear();
+}
+
 // Set the Skool and Facebook ticks from the scores. Saves and returns the settings.
 export async function autoPick(env, m, st) {
   const db = env.DB;
   const next = JSON.parse(JSON.stringify(st || {}));
   for (const k of ["watch", "auto_watch", "unwatch", "auto_dropped", "keep_watch"]) next[k] = next[k] || {};
   for (const p of AUTO_CHANNELS) {
-    const groups = (await db.prepare("SELECT group_id, fit FROM member_groups WHERE member_id=? AND channel=? AND COALESCE(admin,0)=0 ORDER BY fit DESC, members DESC, name").bind(m.id, p).all().catch(() => ({ results: [] }))).results || [];
+    const groups = (await db.prepare("SELECT group_id, name, fit FROM member_groups WHERE member_id=? AND channel=? AND COALESCE(admin,0)=0 ORDER BY fit DESC, members DESC, name").bind(m.id, p).all().catch(() => ({ results: [] }))).results || [];
     if (!groups.some((g) => g.fit != null && g.fit >= 0)) continue; // nothing scored yet: leave their ticks as they are
     const known = new Set(groups.map((g) => String(g.group_id)));
     const keep = ((next.keep_watch[p] || []).map(String));
@@ -71,7 +81,7 @@ export async function autoPick(env, m, st) {
     for (const id of oldAuto) if (dead.has(id) && !keep.includes(id)) dropped.add(id);
     next.auto_dropped[p] = [...dropped].slice(-300);
     const room = Math.max(0, CAP[p] - keep.filter((id) => known.has(id)).length);
-    const picks = groups.filter((g) => g.fit >= MIN[p]).map((g) => String(g.group_id)).filter((id) => !no.has(id) && !dropped.has(id) && !keep.includes(id)).slice(0, room);
+    const picks = groups.filter((g) => g.fit >= MIN[p] && !deadName(g.name)).map((g) => String(g.group_id)).filter((id) => !no.has(id) && !dropped.has(id) && !keep.includes(id)).slice(0, room);
     const typed = (next.watch[p] || []).map(String).filter((id) => !known.has(id) && !no.has(id));
     next.watch[p] = [...new Set(keep.filter((id) => !no.has(id)).concat(picks, typed))];
     next.auto_watch[p] = picks;

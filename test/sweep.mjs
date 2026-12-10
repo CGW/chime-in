@@ -546,3 +546,9 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   ok("an empty daily run emails, with each channel's reason", mail && /nothing new this time/.test(mail.subject) && /Facebook: read 0 pages/.test(mail.text) && /Skool: read/.test(mail.text) && /<li>/.test(mail.html), mail ? mail.subject + " / " + mail.text.slice(0, 300) : "no email");
   globalThis.fetch = inner;
 }
+
+// The picker skips groups whose names say they're over (10 Dec, Ina).
+{
+  const { deadName } = await import(SRC + "/groupfit.js");
+  ok("dead group names are never auto-picked", deadName("Pet Photographers Mastermind (closed)") && deadName("2023 Pet Photographers Conference") && !deadName("Beginners Photography Group") && !deadName(`Email Summit ${new Date().getFullYear()}`));
+}
