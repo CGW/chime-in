@@ -626,7 +626,7 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   ok("#8: readPage collects posts while scrolling, with link and age", /const collect = \(\) =>/.test(wk) && /posts\.push\(p\)/.test(wk) && /posts: posts\.slice\(0, 80\)/.test(wk) && /window\.scrollBy/.test(wk));
   { const rp = wk.slice(wk.indexOf("async function readPage"), wk.indexOf("async function postSkoolComment"));
     ok("#8: the only click while reading is See more (expands text)", (rp.match(/\.click\(\)/g) || []).length === 1 && /see more\|altro/.test(rp)); }
-  ok("0.8.1: Skool/API reads give up after 45 s, server calls after 30 s, stuck rounds restart after 6 min", /ctl\.abort\(\), job\.timeout_ms \|\| 45000/.test(wk) && /setTimeout\(\(\) => ctl\.abort\(\), 30000\)/.test(bg) && /6 \* 60 \* 1000/.test(bg));
+  ok("0.8.1: Skool/API reads give up after 45 s, server calls after 30 s, stuck rounds restart after 6 min", /ctl\.abort\(\), job\.timeout_ms \|\| 45000/.test(wk) && /ctl\.abort\(\), body === undefined \? 30000 : 120000/.test(bg) && /Date\.now\(\) - beat < 6 \* 60 \* 1000/.test(bg) && /lastWork && lastWork\.at/.test(bg));
 }
 {
   const S = await import(SRC + "/sweep.js");

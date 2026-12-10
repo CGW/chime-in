@@ -25,9 +25,10 @@ async function forgetEverything() {
 async function call(path, body) {
   const a = await account();
   if (!a) throw new Error("not_connected");
-  // 0.8.1: never wait forever on the Chime In server either.
+  // 0.8.1: never wait forever on the Chime In server either: 30 s to ask, 2 minutes to send results (a page can be
+  // up to 1.5 MB on a slow connection).
   const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), 30000);
+  const t = setTimeout(() => ctl.abort(), body === undefined ? 30000 : 120000);
   const r = await fetch(a.api + path, {
     method: body === undefined ? "GET" : "POST", signal: ctl.signal,
     headers: { authorization: "Bearer " + a.token, "content-type": "application/json", "x-ci-version": VERSION },
@@ -222,10 +223,15 @@ chrome.alarms.onAlarm.addListener((a) => { if (a.name === "heartbeat") heartbeat
 // 0.6.0: reading jobs from the Chime In server (see work.js). One round at a time.
 let working = false, workingSince = 0;
 async function runWork() {
-  // 0.8.1 watchdog: a round stuck for more than 6 minutes (a read that never came back) no longer blocks all
-  // later work until Chrome restarts the extension (S755: 14 reads waited 15 minutes).
-  if (working && Date.now() - workingSince < 6 * 60 * 1000) return;
-  if (working) console.warn("[Chime In] work round stuck, starting a new one");
+  // 0.8.1 watchdog: a round where nothing has finished for 6 minutes (a read that never came back) no longer blocks
+  // all later work until Chrome restarts the extension (S755: 14 reads waited 15 minutes). A long round that keeps
+  // finishing reads (7 Facebook groups take ~14 minutes) is left alone: lastWork.at moves after every read.
+  if (working) {
+    const { lastWork } = await get("lastWork");
+    const beat = Math.max(workingSince, (lastWork && lastWork.at) || 0);
+    if (Date.now() - beat < 6 * 60 * 1000) return;
+    console.warn("[Chime In] nothing finished for 6 minutes, starting a new work round");
+  }
   working = true; workingSince = Date.now();
   try { await workRound(call, await channelState()); } catch (e) { console.warn("[Chime In] work", e && e.message); }
   finally { working = false; }
