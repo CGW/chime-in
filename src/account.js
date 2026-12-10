@@ -164,6 +164,12 @@ async function handleAccount2(request, env, url, path, m) {
       return json({ member: mm, setup: settings.setup || "", step: settings.setup_step || settings.step || "", settings_keys: Object.keys(settings), schedule, ext, devices: devs, groups, picks, jobs, ...(full ? { full } : {}) });
     }
     // What a run did, per channel (owners, for troubleshooting): run notes plus today's cards by channel and status.
+    // S755: the jobs still waiting on a member's browser (which page, since when, tries), to find a read that hangs.
+    if (request.method === "GET" && path === "/account/admin/jobs") {
+      const id = s(url.searchParams.get("id")) || m.id;
+      const rows = (await env.DB.prepare("SELECT id, status, tries, created, sent_at, substr(job,1,600) AS job FROM ext_jobs WHERE member_id=? AND status IN ('pending','sent') ORDER BY created LIMIT 50").bind(id).all()).results || [];
+      return json({ jobs: rows.map((r) => { let j = {}; try { j = JSON.parse(r.job); } catch { j = {}; } return { id: r.id, status: r.status, tries: r.tries, created: r.created, sent_at: r.sent_at, kind: j.kind || "", url: s(j.url).replace(/\?.*$/, "").slice(0, 140), step: j.meta && j.meta.step, visible: !!j.visible, posts: !!j.posts, via: j.via || "" }; }) });
+    }
     if (request.method === "GET" && path === "/account/admin/runlog") {
       const id = s(url.searchParams.get("id")) || m.id;
       const row = await env.DB.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='Drafts'").bind(id).first();
