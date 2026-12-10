@@ -76,7 +76,10 @@ export async function saveResult(env, m, r) {
       // A posting job: mark the item in today's list posted (or say why it wasn't).
       const row = await db.prepare("SELECT batch, job FROM ext_jobs WHERE id=? AND member_id=?").bind(s(r.id), m.id).first();
       // Sweep pages are read right here, so only a short trace is stored (they can be over 1 MB).
-      const keep = row && /^(sweep|find):/.test(s(row.batch)) ? JSON.stringify({ ...r, body: s(r.body).slice(0, 2000) }) : JSON.stringify(r).slice(0, 1_800_000);
+      // S755: for pages, keep a readable summary (address, title, start of the text, counts) instead of the first 2,000
+      // raw characters, which on Instagram were all embedded page data.
+      const trace = (b) => { try { const pg = JSON.parse(s(b)); if (pg && typeof pg === "object" && !Array.isArray(pg) && ("text" in pg || "links" in pg)) return JSON.stringify({ url: s(pg.url).slice(0, 300), title: s(pg.title).slice(0, 200), text_len: s(pg.text).length, text: s(pg.text).slice(0, 1500), links: (pg.links || []).length, posts: Array.isArray(pg.posts) ? pg.posts.length : undefined, data_blocks: (pg.data || []).length }); } catch (e) { /* not page JSON */ } return s(b).slice(0, 2000); };
+      const keep = row && /^(sweep|find):/.test(s(row.batch)) ? JSON.stringify({ ...r, body: trace(r.body) }) : JSON.stringify(r).slice(0, 1_800_000);
       await db.prepare("UPDATE ext_jobs SET status=?, result=?, done_at=? WHERE id=? AND member_id=?").bind(ok ? "done" : "failed", keep, now(), s(r.id), m.id).run();
       // A reading job of an app sweep: Chime In reads it, picks and drafts (src/sweep.js).
       if (row && s(row.batch).startsWith("sweep:")) { try { await sweepResult(env, m, row, r); } catch (e) { console.warn("sweep", e && e.message); } return; }
