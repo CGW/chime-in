@@ -223,17 +223,6 @@ async function handleAccount2(request, env, url, path, m) {
         }
         return json({ ok: true, results: out });
       }
-      // S755: queue a few read-only test reads for a member's browser (batch "test:<time>"), e.g. to prove a read
-      // that gives up doesn't stall the rest. Reads only (GET); results in /account/admin/jobs?recent=<site>.
-      if (path === "/account/admin/testjobs") {
-        const id = s(b.id);
-        const jobs = (Array.isArray(b.jobs) ? b.jobs : []).slice(0, 10).map((j) => ({ kind: j.kind === "page" ? "page" : "fetch", url: s(j.url), method: "GET", headers: j.headers && typeof j.headers === "object" ? j.headers : {}, timeout_ms: j.timeout_ms, visible: !!j.visible, links: !!j.links })).filter((j) => /^https:\/\//.test(j.url));
-        if (!jobs.length) return json({ error: "no_jobs" }, 400);
-        const { queueJobs } = await import("./work.js");
-        const batch = "test:" + new Date().toISOString();
-        const ids = await queueJobs(env, id, jobs, batch);
-        return json({ ok: true, batch, ids });
-      }
       // S755: clear a member's "quiet group" marks on one channel and re-pick (groups dropped by the old Facebook reader
       // gave 142 fresh posts with 0.8.0). Reads and finds for groups that never gave anything go back to zero; their own
       // ticks and unticks stay.
