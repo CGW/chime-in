@@ -212,6 +212,21 @@ async function handleAccount2(request, env, url, path, m) {
         }
         return json({ ok: true, results: out });
       }
+      // S755: clear a member's "quiet group" marks on one channel and re-pick (groups dropped by the old Facebook reader
+      // gave 142 fresh posts with 0.8.0). Reads and finds for groups that never gave anything go back to zero; their own
+      // ticks and unticks stay.
+      if (path === "/account/admin/unquiet") {
+        const id = s(b.id), ch = s(b.channel || "facebook");
+        if (!["skool", "facebook"].includes(ch)) return json({ error: "bad_channel" }, 400);
+        const gf = await import("./groupfit.js");
+        const cleared = (await env.DB.prepare("UPDATE member_sweeps SET reads=0 WHERE member_id=? AND platform=? AND COALESCE(found,0)=0 AND COALESCE(reads,0)>0").bind(id, ch).run()).meta?.changes || 0;
+        const { settings: st0 } = await getSettings(env, id);
+        const before = ((st0.watch || {})[ch] || []).length, dropped = ((st0.auto_dropped || {})[ch] || []).length;
+        const st1 = { ...st0, auto_dropped: { ...(st0.auto_dropped || {}), [ch]: [] } };
+        await env.DB.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(id, JSON.stringify(st1), new Date().toISOString()).run();
+        const st = await gf.autoPick(env, { id }, st1);
+        return json({ ok: true, channel: ch, cleared_reads: cleared, was_dropped: dropped, watched_before: before, watched_now: ((st.watch || {})[ch] || []).length, picks: ((st.auto_watch || {})[ch] || []).slice(0, 20) });
+      }
       // Start a fresh run for a member now (10 Dec, Christopher: "rerun her list automatically for me"). Nothing on
       // their list is cleared; a run still going is stopped first (its cards already found stay). Their extension reads.
       if (path === "/account/admin/run") {
