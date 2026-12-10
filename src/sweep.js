@@ -153,8 +153,10 @@ export async function sweepResult(env, m, jobRow, r) {
   // already full (add.skipped) isn't held against the place and stays first in line for the next run.
   const worth = add.worth != null ? add.worth : add.kept;
   const isRead = !add.skipped && add.read && meta.id && !meta.home && (meta.step === "skool_feed" || (meta.step === "text" && meta.ch !== "instagram" && !/feed/i.test(s(meta.name))) || meta.step === "ig_profile");
+  // Reads count once per day, so a few re-runs on one day don't mark a group quiet (10 Dec, Ina: Booked Solid
+  // Photographers was dropped after 3 reads in an hour).
   if (isRead)
-    await env.DB.prepare("INSERT INTO member_sweeps (member_id,platform,group_id,last_swept,reads,found) VALUES (?,?,?,?,1,?) ON CONFLICT(member_id,platform,group_id) DO UPDATE SET last_swept=excluded.last_swept, reads=COALESCE(member_sweeps.reads,0)+1, found=COALESCE(member_sweeps.found,0)+excluded.found").bind(m.id, ch, s(meta.id), now(), worth).run().catch(() => {});
+    await env.DB.prepare("INSERT INTO member_sweeps (member_id,platform,group_id,last_swept,reads,found) VALUES (?,?,?,?,1,?) ON CONFLICT(member_id,platform,group_id) DO UPDATE SET last_swept=excluded.last_swept, reads=COALESCE(member_sweeps.reads,0)+(CASE WHEN substr(COALESCE(member_sweeps.last_swept,''),1,10)=substr(excluded.last_swept,1,10) THEN 0 ELSE 1 END), found=COALESCE(member_sweeps.found,0)+excluded.found").bind(m.id, ch, s(meta.id), now(), worth).run().catch(() => {});
   if (isRead && add.stale) // dead now: src/groupfit.js autoPick drops it at the next plan and picks the next-best group
     await env.DB.prepare("UPDATE member_sweeps SET reads=MAX(COALESCE(reads,0),?), found=0 WHERE member_id=? AND platform=? AND group_id=?").bind(99, m.id, ch, s(meta.id)).run().catch(() => {});
   else if (worth && meta.id && !meta.home)
