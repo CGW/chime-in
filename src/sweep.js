@@ -67,7 +67,7 @@ export function sweepJobs(plan, st) {
   const feed = { instagram: "https://www.instagram.com/", linkedin: "https://www.linkedin.com/feed/", substack: "https://substack.com/notes" };
   for (const f of plan.feeds || []) {
     if (!chans.has(f) || !feed[f]) continue;
-    add({ kind: "page", url: feed[f], visible: f === "linkedin", scrolls: plan.deep ? 12 : 5, wait: 1500, links: true, meta: { ch: f, home: false, name: LABEL[f] + " feed", step: "text", what: "their " + LABEL[f] + " feed: posts up to " + FRESH_DAYS + " days old" } });
+    add({ kind: "page", url: feed[f], visible: f === "linkedin" || f === "instagram", scrolls: plan.deep ? 12 : 5, wait: 1500, links: true, meta: { ch: f, home: false, name: LABEL[f] + " feed", step: "text", what: "their " + LABEL[f] + " feed: posts up to " + FRESH_DAYS + " days old" } });
   }
   return jobs;
 }

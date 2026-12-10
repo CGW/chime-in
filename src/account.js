@@ -175,7 +175,7 @@ async function handleAccount2(request, env, url, path, m) {
           const u = (/"url":"([^"]*)"/.exec(r.job) || [])[1] || "";
           let body = ""; try { body = JSON.parse(r.result).body || ""; } catch { body = s(r.result); }
           const text = (/"text":"((?:[^"\\]|\\.)*)/.exec(body) || [])[1] || "";
-          return { status: r.status, done: r.done_at, url: u.replace(/\?.*$/, ""), visible: /"visible":true/.test(r.job), title: (/"title":"([^"]*)"/.exec(body) || [])[1] || "", text_start: text.slice(0, 300), body_start: body.slice(0, 200) };
+          return { status: r.status, done: r.done_at, url: u.replace(/\?.*$/, ""), visible: /"visible":true/.test(r.job), title: (/"title":"([^"]*)"/.exec(body) || [])[1] || "", text_start: text.slice(0, 300), body_start: body.slice(0, 2000) };
         }) });
       }
       const rows = (await env.DB.prepare("SELECT id, status, tries, created, sent_at, substr(job,1,600) AS job FROM ext_jobs WHERE member_id=? AND status IN ('pending','sent') ORDER BY created LIMIT 50").bind(id).all()).results || [];
