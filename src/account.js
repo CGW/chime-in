@@ -141,7 +141,18 @@ async function handleAccount2(request, env, url, path, m) {
       const devs = (await env.DB.prepare("SELECT d.id, d.browser, d.version, d.created, d.last_seen, (SELECT json_group_array(json_object('ch',channel,'on',enabled,'state',state)) FROM device_channels c WHERE c.device_id=d.id) AS chans FROM devices d WHERE d.member_id=? ORDER BY d.last_seen DESC LIMIT 3").bind(id).all()).results;
       const groups = (await env.DB.prepare("SELECT channel, COUNT(*) AS n FROM member_groups WHERE member_id=? GROUP BY channel").bind(id).all().catch((e) => ({ results: [{ error: s(e && e.message) }] }))).results;
       const jobs = (await env.DB.prepare("SELECT status, COUNT(*) AS n, MAX(created) AS last FROM ext_jobs WHERE member_id=? GROUP BY status").bind(id).all()).results;
-      return json({ member: mm, setup: settings.setup || "", step: settings.setup_step || settings.step || "", settings_keys: Object.keys(settings), ext, devices: devs, groups, jobs });
+      // Group picks (10 Dec): how each joined group scored for this member and which are watched, plus their schedule.
+      const fits = (await env.DB.prepare("SELECT channel, group_id, name, fit, members, COALESCE(admin,0) AS admin FROM member_groups WHERE member_id=? AND channel IN ('skool','facebook') ORDER BY channel, fit DESC, members DESC LIMIT 1200").bind(id).all().catch(() => ({ results: [] }))).results || [];
+      const picks = {};
+      for (const ch of ["skool", "facebook"]) {
+        const rows = fits.filter((g) => g.channel === ch);
+        const watch = new Set(((settings.watch || {})[ch] || []).map(String));
+        const by = {}; for (const g of rows) { const k = g.admin ? "theirs" : g.fit == null || g.fit < 0 ? "unscored" : String(g.fit); by[k] = (by[k] || 0) + 1; }
+        picks[ch] = { joined: rows.length, watched: watch.size, auto: ((settings.auto_watch || {})[ch] || []).length, unticked: ((settings.unwatch || {})[ch] || []).length, kept: ((settings.keep_watch || {})[ch] || []).length, dropped_quiet: ((settings.auto_dropped || {})[ch] || []).length, by_score: by,
+          top: rows.filter((g) => !g.admin).slice(0, 40).map((g) => `${g.fit == null ? "?" : g.fit} ${watch.has(String(g.group_id)) ? "✓" : "·"} ${s(g.name).slice(0, 60)}`) };
+      }
+      const schedule = { app_run: !!settings.app_run, run_time: settings.run_time || "05:30", run_days: settings.run_days || [], timezone: settings.timezone || "" };
+      return json({ member: mm, setup: settings.setup || "", step: settings.setup_step || settings.step || "", settings_keys: Object.keys(settings), schedule, ext, devices: devs, groups, picks, jobs });
     }
     // What a run did, per channel (owners, for troubleshooting): run notes plus today's cards by channel and status.
     if (request.method === "GET" && path === "/account/admin/runlog") {
