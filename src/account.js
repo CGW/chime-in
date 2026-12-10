@@ -167,6 +167,17 @@ async function handleAccount2(request, env, url, path, m) {
     // S755: the jobs still waiting on a member's browser (which page, since when, tries), to find a read that hangs.
     if (request.method === "GET" && path === "/account/admin/jobs") {
       const id = s(url.searchParams.get("id")) || m.id;
+      // ?recent=instagram.com: the last finished reads for one site, with the start of what the page gave (S755).
+      const recent = s(url.searchParams.get("recent")).slice(0, 40);
+      if (recent) {
+        const rows = (await env.DB.prepare("SELECT status, done_at, substr(job,1,400) AS job, substr(result,1,2000) AS result FROM ext_jobs WHERE member_id=? AND status IN ('done','failed') AND instr(job, ?) > 0 ORDER BY done_at DESC LIMIT 20").bind(id, recent).all()).results || [];
+        return json({ jobs: rows.map((r) => {
+          const u = (/"url":"([^"]*)"/.exec(r.job) || [])[1] || "";
+          let body = ""; try { body = JSON.parse(r.result).body || ""; } catch { body = s(r.result); }
+          const text = (/"text":"((?:[^"\\]|\\.)*)/.exec(body) || [])[1] || "";
+          return { status: r.status, done: r.done_at, url: u.replace(/\?.*$/, ""), visible: /"visible":true/.test(r.job), title: (/"title":"([^"]*)"/.exec(body) || [])[1] || "", text_start: text.slice(0, 300), body_start: body.slice(0, 200) };
+        }) });
+      }
       const rows = (await env.DB.prepare("SELECT id, status, tries, created, sent_at, substr(job,1,600) AS job FROM ext_jobs WHERE member_id=? AND status IN ('pending','sent') ORDER BY created LIMIT 50").bind(id).all()).results || [];
       return json({ jobs: rows.map((r) => { let j = {}; try { j = JSON.parse(r.job); } catch { j = {}; } const g = (k) => (new RegExp('"' + k + '":"([^"]*)"').exec(r.job) || [])[1] || ""; return { id: r.id, status: r.status, tries: r.tries, created: r.created, sent_at: r.sent_at, kind: j.kind || g("kind"), url: s(j.url || g("url")).replace(/\?.*$/, "").slice(0, 140), step: (j.meta && j.meta.step) || g("step"), visible: /"visible":true/.test(r.job), posts: /"posts":\{/.test(r.job), via: j.via || g("via") }; }) });
     }
