@@ -48,7 +48,7 @@ function statusOf(ch,c){
   if(!c.enabled)return {t:c.state==='no_permission'?'Chrome didn’t get your OK. Switch on to try again.':'Off',cls:c.state==='no_permission'?'warn':''};
   if(c.state==='signed_out')return {t:'You’re not signed in to '+ch.label+' in this browser.',cls:'warn',signIn:true};
   if(c.state==='ready'){var who=c.account?' as '+c.account:'';
-    if(c.error)return {t:'Ready'+who+' · '+c.error,cls:'ok',ready:true};
+    if(c.error)return {t:'Ready'+who+' · '+c.error,cls:/^Couldn/.test(c.error)?'warn':'ok',ready:true};
     if(c.needsRecheck)return {t:'Ready'+who+' · press Recheck to read your '+ch.groupWord,cls:'warn',ready:true};
     if(ch.groupWord)return {t:'Ready'+who+' · found '+(c.groups||0)+' '+ch.groupWord+' you’re in',cls:'ok',ready:true};
     return {t:'Ready'+who,cls:'ok',ready:true};}

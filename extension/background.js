@@ -98,7 +98,7 @@ async function check(id, withGroups) {
   const channels = await channelState();
   const state = await checkSignIn(ch);
   const c = { ...channels[id], enabled: state !== "no_permission", state, checked: Date.now(), error: "", needsRecheck: false };
-  let groups;
+  let groups, groupsError;
   if (state === "ready") {
     const who = await whoAmI(id);
     // Facebook's name only comes with the group list: keep the last known one on a quick recheck.
@@ -114,8 +114,10 @@ async function check(id, withGroups) {
       c.partial = res.target && groups.length < res.target ? res.target : 0;
       if (c.partial) c.error = "Read " + groups.length + " of your " + res.target + " " + ch.groupWord + ". Click Recheck and leave the Facebook window open until it closes by itself.";
       if (!c.account && res.account) c.account = accountLabel(ch, res.account);
+      groupsError = "";
     } catch (e) {
-      c.error = "Couldn't read your " + ch.groupWord + " list (" + (e.message || e) + "). You can add them in Claude instead.";
+      c.error = "Couldn't read your " + ch.groupWord + " list (" + (e.message || e) + "). Click Recheck to try again, or add them yourself on the Chime In site: Targets → Add a community.";
+      groupsError = c.error;
       console.warn("[Chime In]", c.error);
     }
   }
@@ -124,7 +126,11 @@ async function check(id, withGroups) {
   const fresh = await channelState();
   fresh[id] = c;
   await set({ channels: fresh });
-  await report(groups ? { groups: { [id]: groups.slice(0, 500) } } : {});
+  // 0.8.0: up to 2,000 groups (the server keeps 2,000), and whether reading the list failed (EXT-BACKLOG #7, #9).
+  const extra = {};
+  if (groups) extra.groups = { [id]: groups.slice(0, 2000) };
+  if (groupsError !== undefined) extra.groups_error = { [id]: groupsError };
+  await report(extra);
   return { ok: true, channel: c };
 }
 

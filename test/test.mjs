@@ -277,6 +277,22 @@ ok("a jump of 200 groups is taken as the baseline, not offered", !p3.new_groups.
 p3 = await callBeta(env, origin, m, "chimein_today", { action: "plan" });
 ok("and stays quiet on the next plan", !p3.new_groups.some((g) => /^flood/.test(g.id)));
 
+// 9b. EXT-BACKLOG #7 (extension 0.8.0): a failed group-list read reaches the server and shows on Channels.
+{
+  const { extStatus } = await import(process.cwd() + "/src/beta.js");
+  const { stateLine } = await import(process.cwd() + "/src/account.js");
+  rr = await post({ channels: { facebook: { enabled: true, state: "ready", account: "Chris" } }, groups_error: { facebook: "Couldn't read your groups list (facebook: no groups found (the page showed no groups))." } });
+  let es = await extStatus(env, m);
+  ok("#7: the group-list error is stored per browser", rr.status === 200 && /no groups found/.test(es.channels.facebook.groups_error || "") && !!es.channels.facebook.groups_error_at, JSON.stringify(es.channels.facebook));
+  const sl = stateLine(es.channels.facebook);
+  ok("#7: Channels shows it as a warning", sl.cls === "warn" && /Couldn't read your groups list/.test(sl.text), JSON.stringify(sl));
+  rr = await post({ channels: { facebook: { enabled: true, state: "ready", account: "Chris" } }, groups_error: { facebook: "" } });
+  es = await extStatus(env, m);
+  ok("#7: a good read clears it", !es.channels.facebook.groups_error && stateLine(es.channels.facebook).cls === "ok", JSON.stringify(es.channels.facebook));
+  rr = await post({ channels: { facebook: { enabled: true, state: "ready", account: "Chris" } } });
+  ok("#7: old extensions (no groups_error) still report fine", rr.status === 200);
+}
+
 // 10. Rules check on a promo: allowed where rules are on file, blocked where they aren't.
 const promoText = "Sharing how we cut our weekly admin in half with a simple welcome flow. Details: https://www.skool.com/tech-mastery-for-entrepreneurs";
 let c1 = await callBeta(env, origin, m, "chimein_check_draft", { text: promoText, platform: "skool", community_url: "https://www.skool.com/communityhub", kind: "promo post" });

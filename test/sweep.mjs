@@ -563,3 +563,66 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   ok("ageDays reads long ages", ageDays("7 minutes ago") < 0.01 && ageDays("3 days ago") === 3 && ageDays("a week ago") === 7 && ageDays("2 hours ago") < 0.1);
   ok("fbNewest builds a newest-first group link", fbNewest("https://www.facebook.com/groups/abc/") === "https://www.facebook.com/groups/abc/?sorting_setting=CHRONOLOGICAL" && fbNewest("https://www.facebook.com/groups/abc/posts/1/") === "https://www.facebook.com/groups/abc/posts/1/" && fbNewest("https://www.facebook.com/groups/abc/?sorting_setting=RECENT_ACTIVITY").endsWith("RECENT_ACTIVITY"));
 }
+
+// S755, extension 0.8.0 (EXT-BACKLOG #8): Facebook groups read newest first, posts collected while scrolling.
+{
+  const S = await import(SRC + "/sweep.js");
+  ok("verAtLeast compares versions", S.verAtLeast("0.8.0", "0.8.0") && S.verAtLeast("0.10.1", "0.8.0") && !S.verAtLeast("0.7.1", "0.8.0") && !S.verAtLeast("", "0.8.0"));
+  const p = { channels: ["facebook"], home: [], check_today: [{ platform: "facebook", id: "g1", name: "G1", url: "https://www.facebook.com/groups/g1/" }], feeds: [] };
+  const newJ = S.sweepJobs({ ...p, fb_posts: true }, {})[0], oldJ = S.sweepJobs(p, {})[0];
+  ok("0.8.0+: a Facebook group job is newest first and asks for posts", /sorting_setting=CHRONOLOGICAL/.test(newJ.url) && newJ.posts && newJ.posts.stop_days === S.FB_POSTS.stop_days && newJ.max_ms <= 120000 && newJ.visible, JSON.stringify(newJ));
+  ok("older extensions keep the old Facebook job (no posts, Most relevant)", !/sorting_setting/.test(oldJ.url) && !oldJ.posts && oldJ.scrolls === 4, JSON.stringify(oldJ));
+  const add = { dropped: {} };
+  const fp = S.fromPosts({ posts: [{ text: "How do I find my first clients?", link: "https://www.facebook.com/groups/g1/posts/11/?__cft__[0]=x", age: "3d" }, { text: "Old pricing thread", link: "https://www.facebook.com/groups/g1/posts/12/", age: "3w" }, { text: "Undated post with words", link: "", age: "" }, { text: "Same link again", link: "https://www.facebook.com/groups/g1/posts/11/", age: "3d" }] }, add);
+  ok("fromPosts: L numbers and ages from each post's own link, old posts left out before the AI", fp.links.length === 1 && /^\[L0\] https:\/\/www\.facebook\.com\/groups\/g1\/posts\/11\/ 3d$/.test(fp.links[0]) && /=== POST \[L0\] · age: 3d ===/.test(fp.text) && !/Old pricing/.test(fp.text) && /Undated post/.test(fp.text) && add.dropped["older than 14 days"] === 1 && fp.linkAge.get("https://www.facebook.com/groups/g1/posts/11/") === 3, JSON.stringify({ links: fp.links, add }));
+  ok("fromPosts: per-group counts for the run log", add.group && add.group.total === 4 && add.group.old === 1 && add.group.undated === 1, JSON.stringify(add.group));
+  ok("fromPosts: no posts → the page text is used as before", S.fromPosts({ text: "x" }, { dropped: {} }) === null && S.fromPosts({ posts: [] }, { dropped: {} }) === null);
+
+  // End to end: a 0.8.0 browser, one Facebook group, posts come back → newest-first job, card from the post's link.
+  const t = new Date().toISOString();
+  await DB.prepare("INSERT INTO members (id,key,email,access,active,created) VALUES ('m80','k80','p80@example.com','owner',1,?)").bind(t).run();
+  await DB.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES ('m80',?,?)").bind(JSON.stringify({ timezone: "UTC" }), t).run();
+  await DB.prepare("INSERT INTO member_notes (member_id,file,content,updated) VALUES ('m80','SOT','## §2 Themes\\n- Claude for small business',?)").bind(t).run();
+  await DB.prepare("INSERT INTO devices (id,member_id,token_hash,browser,version,created,last_seen) VALUES ('d80','m80','h80','Chrome','0.8.0',?,?)").bind(t, t).run();
+  await DB.prepare("INSERT INTO device_channels (device_id,channel,enabled,state) VALUES ('d80','facebook',1,'ready')").run();
+  await DB.prepare("INSERT INTO member_groups (member_id,channel,group_id,name,url,members,imported_at) VALUES ('m80','facebook','g1','G1','https://www.facebook.com/groups/g1/',100,?)").bind(t).run();
+  const m80 = { id: "m80", email: "p80@example.com" };
+  let seenMsg = "";
+  const inner = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { if (String(url).includes("anthropic") && /Answer with JSON only/.test(JSON.stringify(JSON.parse(init.body).system))) seenMsg = JSON.stringify(JSON.parse(init.body).messages); return inner(url, init); };
+  const r80 = await startSweep(env, m80, p, { timezone: "UTC", dms: { facebook: false } });
+  const take = async (v) => (await handleWork(env, new Request("https://t.test/ext/work", { headers: { "x-ci-version": v } }), m80, {})).jobs;
+  const give = (id, out) => handleWork(env, new Request("https://t.test/ext/work", { method: "POST" }), m80, { results: [{ id, ...out }] });
+  ok("an older browser on the same account doesn't take the newest-first job", (await take("0.7.1")).length === 0);
+  const js = await take("0.8.0");
+  ok("a 0.8.0 browser gets the newest-first Facebook job", js.length === 1 && /CHRONOLOGICAL/.test(js[0].url) && js[0].posts && js[0].posts.feed, js.map((j) => j.url).join(" "));
+  const posts = [{ text: "Mia Rossi\nHow do I use Claude for invoices? I run a small bakery and spend hours on this every week.", link: "https://www.facebook.com/groups/g1/posts/777/?__cft__[0]=abc", age: "2d" }, ...Array.from({ length: 4 }, (_, i) => ({ text: "Older post number " + i + " with some words in it", link: "https://www.facebook.com/groups/g1/posts/" + (800 + i) + "/", age: (3 + i) + "w" }))];
+  await give(js[0].id, { ok: true, status: 200, body: JSON.stringify({ url: js[0].url, text: "scrambled page text ".repeat(30), links: [], posts }) });
+  globalThis.fetch = inner;
+  ok("the reader got the posts one by one with their ages, not the page text", /=== POST \[L0\] · age: 2d ===/.test(seenMsg) && /How this page was read: post by post/.test(seenMsg) && !/scrambled page text/.test(seenMsg) && !/Older post number/.test(seenMsg), seenMsg.slice(0, 400));
+  const its = (await DB.prepare("SELECT content FROM member_notes WHERE member_id='m80' AND file='Drafts'").first()).content.split("\n").filter((l) => l.startsWith("ITEM ")).map((l) => JSON.parse(l.slice(5)));
+  ok("the card links to the post it came from (L0)", its.some((x) => x.platform === "facebook" && x.status === "waiting" && x.link === "https://www.facebook.com/groups/g1/posts/777/"), JSON.stringify(its.map((x) => [x.status, x.link])));
+  const runRow = await DB.prepare("SELECT stats FROM sweep_runs WHERE id=?").bind(r80.id).first();
+  const g = (JSON.parse(runRow.stats).ch.facebook.groups || [])[0];
+  ok("the run log has posts found per group, old and undated counts", g && g.name === "G1" && g.total === 5 && g.old === 4 && g.undated === 0, JSON.stringify(g));
+}
+
+// EXT-BACKLOG #7: the run note quotes the extension's last group-list error.
+{
+  const S = await import(SRC + "/sweep.js");
+  ok("the no-group-list note quotes what the extension said", /last try said: "Couldn't read your groups list \(facebook: no groups found\)"/.test(S.NO_GROUPS("facebook", "Couldn't read your groups list (facebook: no groups found)")) && !/last try/.test(S.NO_GROUPS("facebook")));
+}
+
+// Extension 0.8.0 source checks (#7, #8, #9).
+{
+  const fs = await import("node:fs");
+  const ext = (f) => fs.readFileSync(process.cwd() + "/extension/" + f, "utf8");
+  const bg = ext("background.js"), wk = ext("work.js"), chs = ext("channels.js"), man = JSON.parse(ext("manifest.json"));
+  ok("manifest is 0.8.0", man.version === "0.8.0");
+  ok("#9: up to 2,000 joined groups are sent", /groups\.slice\(0, 2000\)/.test(bg) && !/slice\(0, 500\)/.test(bg) && /max: 2000/.test(chs));
+  ok("#9: the group-list reader stops on its own budget inside the 240 s limit", /Date\.now\(\) - t0 < budget/.test(chs) && /FB_GROUPS_MS - 25000/.test(chs));
+  ok("#7: a failed group-list read is reported (groups_error), a good one clears it", /extra\.groups_error = \{ \[id\]: groupsError \}/.test(bg) && /groupsError = "";/.test(bg));
+  ok("#7: the old 'add them in Claude' advice is gone", !/add them in Claude/.test(bg) && /Targets → Add a community/.test(bg));
+  ok("#8: readPage collects posts while scrolling, with link and age", /const collect = \(\) =>/.test(wk) && /posts\.push\(p\)/.test(wk) && /posts: posts\.slice\(0, 80\)/.test(wk) && /window\.scrollBy/.test(wk));
+  ok("#8: only read-only nudges (no clicks) while reading posts", !/\.click\(\)/.test(wk.slice(wk.indexOf("async function readPage"), wk.indexOf("async function postSkoolComment"))));
+}

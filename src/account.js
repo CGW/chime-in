@@ -49,6 +49,8 @@ export function stateLine(c) {
   const r = (c && c.row) || {};
   const st = r.status || "Off";
   if (st === "Off") return { text: "Off", cls: "off" };
+  // 0.8.0: the extension tells the server when reading the joined-groups list failed (EXT-BACKLOG #7).
+  if (st === "Ready" && c.groups_error) return { text: [r.account, r.found].filter(Boolean).join(" · ") + (r.account || r.found ? " · " : "") + c.groups_error, cls: "warn" };
   if (st === "Ready") return { text: [r.account, r.found].filter(Boolean).join(" · ") || "Connected", cls: "ok" };
   return { text: st + (r.account ? " (" + r.account + ")" : "") + (st === "Signed out" ? ": sign in on the site, then Recheck" : ""), cls: "warn" };
 }
@@ -138,7 +140,7 @@ async function handleAccount2(request, env, url, path, m) {
       if (!mm) return json({ error: "not_found" }, 404);
       const { settings } = await getSettings(env, id);
       const ext = await extStatus(env, mm).catch((e) => ({ error: s(e && e.message) }));
-      const devs = (await env.DB.prepare("SELECT d.id, d.browser, d.version, d.created, d.last_seen, (SELECT json_group_array(json_object('ch',channel,'on',enabled,'state',state)) FROM device_channels c WHERE c.device_id=d.id) AS chans FROM devices d WHERE d.member_id=? ORDER BY d.last_seen DESC LIMIT 3").bind(id).all()).results;
+      const devs = (await env.DB.prepare("SELECT d.id, d.browser, d.version, d.created, d.last_seen, (SELECT json_group_array(json_object('ch',channel,'on',enabled,'state',state,'groups_error',groups_error,'groups_error_at',groups_error_at)) FROM device_channels c WHERE c.device_id=d.id) AS chans FROM devices d WHERE d.member_id=? ORDER BY d.last_seen DESC LIMIT 3").bind(id).all()).results;
       const groups = (await env.DB.prepare("SELECT channel, COUNT(*) AS n FROM member_groups WHERE member_id=? GROUP BY channel").bind(id).all().catch((e) => ({ results: [{ error: s(e && e.message) }] }))).results;
       const jobs = (await env.DB.prepare("SELECT status, COUNT(*) AS n, MAX(created) AS last FROM ext_jobs WHERE member_id=? GROUP BY status").bind(id).all()).results;
       // Group picks (10 Dec): how each joined group scored for this member and which are watched, plus their schedule.
@@ -165,7 +167,7 @@ async function handleAccount2(request, env, url, path, m) {
     if (request.method === "GET" && path === "/account/admin/runlog") {
       const id = s(url.searchParams.get("id")) || m.id;
       const row = await env.DB.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='Drafts'").bind(id).first();
-      const runs = (await env.DB.prepare("SELECT id, kind, status, started, finished, substr(stats,1,4000) AS stats FROM sweep_runs WHERE member_id=? ORDER BY started DESC LIMIT 2").bind(id).all()).results;
+      const runs = (await env.DB.prepare("SELECT id, kind, status, started, finished, substr(stats,1,12000) AS stats FROM sweep_runs WHERE member_id=? ORDER BY started DESC LIMIT 2").bind(id).all()).results;
       const since = s(url.searchParams.get("since")) || new Date(Date.now() - 30 * 3600e3).toISOString();
       const notes = [], cards = {};
       for (const line of s(row && row.content).split("\n")) {
@@ -1350,7 +1352,7 @@ function hdr(){return {'content-type':'application/json','x-ci-csrf':root.datase
 function paint(st){var ch=(st&&st.channels)||{};
   Array.prototype.forEach.call(chBody.rows,function(tr){var c=ch[tr.dataset.ch]||{},r=c.row||{};
     var stt=r.status||'Off',txt,cls;
-    if(stt==='Off'){txt='Off';cls='off';}else if(stt==='Ready'){txt=[r.account,r.found].filter(Boolean).join(' \u00b7 ')||'Connected';cls='ok';}else{txt=stt+(r.account?' ('+r.account+')':'')+(stt==='Signed out'?': sign in on the site, then Recheck':'');cls='warn';}
+    if(stt==='Off'){txt='Off';cls='off';}else if(stt==='Ready'&&c.groups_error){txt=[r.account,r.found,c.groups_error].filter(Boolean).join(' \u00b7 ');cls='warn';}else if(stt==='Ready'){txt=[r.account,r.found].filter(Boolean).join(' \u00b7 ')||'Connected';cls='ok';}else{txt=stt+(r.account?' ('+r.account+')':'')+(stt==='Signed out'?': sign in on the site, then Recheck':'');cls='warn';}
     var s=tr.querySelector('[data-f=state]');s.textContent=txt;s.className='state '+cls;
     Array.prototype.forEach.call(s.parentNode.children,function(el){el.hidden=false;});tr.querySelector('[data-f=id]').textContent=c.home_id||'';
     var acts=tr.querySelector('.acts');if(panelOn&&acts&&tr.querySelector('.swc iframe')){acts.innerHTML=c.enabled?'<button type="button" class="btn3" data-act="recheck">Recheck</button>':'';}

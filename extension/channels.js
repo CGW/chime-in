@@ -225,10 +225,18 @@ function findKey(obj, key, depth = 0) {
 
 // Facebook: no data to fetch, so we open "Your groups" in a background tab for a few seconds,
 // read the group links, and close it.
+// 0.8.0: the reader inside the page stops itself before the 240 s limit and returns what it has (before, a big
+// list could run past the limit and nothing at all came back), reads up to 2,000 groups, and when it finds none it
+// says what the page showed, so the reason reaches the server (EXT-BACKLOG #7, #9).
+const FB_GROUPS_MS = 240000;
 async function facebookGroups() {
-  const res = await harvestInTab("https://www.facebook.com/groups/joins/?nav_source=tab&ordering=viewer_added", harvestFacebookGroups, 240000, true);
+  const res = await harvestInTab("https://www.facebook.com/groups/joins/?nav_source=tab&ordering=viewer_added", harvestFacebookGroups, FB_GROUPS_MS, true, "ISOLATED", [{ budget: FB_GROUPS_MS - 25000, max: 2000 }]);
   const list = (res && res.groups) || [];
-  if (!list.length) throw new Error("facebook: no groups found on the page");
+  if (!list.length) {
+    const d = (res && res.diag) || {};
+    const why = /login|checkpoint/.test(d.url || "") ? "Facebook asked you to sign in or check your account" : d.links ? "the page had " + d.links + " group links but none in the list" : "the page showed no groups";
+    throw new Error("facebook: no groups found (" + why + (d.title ? "; page: " + String(d.title).slice(0, 60) : "") + ")");
+  }
   return { groups: list, target: res.target || 0, account: res.me ? { name: res.me, handle: "" } : null };
 }
 
@@ -243,12 +251,15 @@ export function waitForLoad(tabId, ms) {
 }
 
 // Runs inside the Facebook tab. Must be self-contained.
-async function harvestFacebookGroups() {
+async function harvestFacebookGroups(opts) {
+  const o = opts || {};
+  const t0 = Date.now(), budget = +o.budget || 215000, max = +o.max || 2000;
   const skip = new Set(["joins", "feed", "discover", "create", "notifications", "search", "your_groups", "categories", "membership"]);
   const seen = new Map();
   const target = (() => { const m = document.body.innerText.match(/groups you.ve joined \((\d[\d,.]*)\)/i); return m ? parseInt(m[1].replace(/[,.]/g, ""), 10) : 0; })();
   let still = 0, last = -1;
-  for (let i = 0; i < 220 && still < (target && seen.size < target ? 12 : 5) && !(target && seen.size >= target); i++) {
+  // 0.8.0: stops at its own time budget (inside the tab's 240 s) and at 2,000 groups, so a long list comes back.
+  for (let i = 0; i < 400 && seen.size < max && Date.now() - t0 < budget && still < (target && seen.size < target ? 12 : 5) && !(target && seen.size >= target); i++) {
     // Only the main list: the notifications panel also links to groups.
     (document.querySelector('[role="main"]') || document).querySelectorAll('a[href*="/groups/"]').forEach((a) => {
       const m = a.href.match(/facebook\.com\/groups\/([^/?#]+)\/?(?:[?#].*)?$/);
@@ -272,7 +283,8 @@ async function harvestFacebookGroups() {
   const m = html.match(/"NAME":"((?:[^"\\]|\\.)+)","SHORT_NAME"/) || html.match(/"USER_ID":"\d+","NAME":"((?:[^"\\]|\\.)+)"/);
   if (m) { try { me = JSON.parse('"' + m[1] + '"'); } catch { me = m[1]; } }
   if (!me) { const el = document.querySelector('[aria-label="Your profile"] image, [aria-label="Your profile"] img'); me = el ? (el.getAttribute("alt") || "") : ""; }
-  return { groups: Array.from(seen.values()), me, target };
+  const diag = { url: location.href.slice(0, 200), title: document.title.slice(0, 100), links: document.querySelectorAll('a[href*="/groups/"]').length, secs: Math.round((Date.now() - t0) / 1000) };
+  return { groups: Array.from(seen.values()).slice(0, max), me, target, diag };
 }
 
 // Always returns { groups, account } (account may be null).

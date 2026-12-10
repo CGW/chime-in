@@ -75,13 +75,106 @@ async function doFetch(job, ch) {
 
 // Runs inside the opened page (self-contained). Scrolls a little to load more, then returns the page text,
 // the page's embedded data blocks, and, if asked, the HTML. The server picks out the posts.
+// 0.8.0: with o.posts (Facebook groups), posts are collected WHILE scrolling, one screen at a time: Facebook's
+// feed drops posts scrolled past, so reading the page once at the end only saw the last few. Each post comes back
+// as {text, link, age}: its permalink and that link's own text, which is the post's age ("3d", "48m"); Facebook
+// scrambles the date inside the post text. The server names the selectors, so a site change is fixed there.
 async function readPage(opts) {
   const o = opts || {};
-  for (let i = 0; i < (o.scrolls || 0); i++) {
-    window.scrollTo(0, document.body.scrollHeight);
-    await new Promise((r) => setTimeout(r, 1200));
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const P = o.posts && typeof o.posts === "object" ? o.posts : null;
+  const posts = [];
+  if (P) {
+    const t0 = Date.now();
+    const budget = Math.min(Math.max(+o.budget || 90000, 10000), 110000);
+    const itemSel = String(P.item || '[role="article"]');
+    const linkSel = String(P.link || 'a[href*="/posts/"], a[href*="/permalink/"]');
+    const maxPosts = Math.min(+P.max || 40, 80);
+    const steps = Math.min(+P.steps || 30, 60);
+    const ageRe = /^(just now|now|yesterday|\d+\s*(s|m|h|d|w|y|mo|min|mins|hr|hrs|day|days|wk|wks|week|weeks|month|months|yr|yrs|year|years)( ago)?)$/i;
+    const days = (t) => {
+      const x = String(t || "").trim().toLowerCase().replace(/\s+ago$/, "");
+      if (/^(just now|now)$/.test(x)) return 0;
+      if (x === "yesterday") return 1;
+      const m = /^(\d+)\s*([a-z]+)$/.exec(x);
+      if (!m) return null;
+      const n = +m[1], u = m[2];
+      return u === "m" || /^min/.test(u) || /^s/.test(u) ? 0 : /^h/.test(u) ? n / 24 : /^d/.test(u) ? n : /^w/.test(u) ? n * 7 : /^mo/.test(u) ? n * 30 : /^y/.test(u) ? n * 365 : null;
+    };
+    const byKey = new Map();
+    let oldRun = 0, still = 0;
+    const keyOf = (el, text) => {
+      for (const a of el.querySelectorAll('a[href*="/posts/"], a[href*="/permalink/"]')) {
+        const m = /\/(?:posts|permalink)\/(\d+)/.exec(a.href || "");
+        if (m && !/comment_id=/.test(a.href)) return "id:" + m[1];
+      }
+      const lines = text.split("\n").map((l) => l.trim()).filter((l) => l.length > 25).slice(0, 15);
+      const longest = lines.sort((a, b) => b.length - a.length)[0] || text;
+      return "tx:" + longest.replace(/\s+/g, " ").slice(0, 150);
+    };
+    const collect = () => {
+      let nodes = [];
+      try { const feed = document.querySelector(String(P.feed || '[role="feed"]')); if (feed) nodes = Array.from(feed.children); } catch (e) {}
+      if (!nodes.length) { try { nodes = Array.from(document.querySelectorAll(itemSel)).filter((el) => !(el.parentElement && el.parentElement.closest(itemSel))); } catch (e) {} }
+      let added = 0;
+      for (const el of nodes) {
+        const text = (el.innerText || "").trim();
+        if (text.length < 40) continue;
+        // Facebook fills a post's date link only when the mouse is over it: nudge short age-like links (read only).
+        for (const a of el.querySelectorAll("a")) {
+          const t = (a.innerText || a.getAttribute("aria-label") || "").trim();
+          if (t.length < 20 && ageRe.test(t) && !/\/(posts|permalink)\//.test(a.getAttribute("href") || "")) {
+            try { a.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); a.dispatchEvent(new FocusEvent("focus")); } catch (e) {}
+          }
+        }
+        let link = "", age = "";
+        let anchors = [];
+        try { anchors = Array.from(el.querySelectorAll(linkSel)); } catch (e) {}
+        const own = anchors.filter((a) => !/comment_id=/.test(a.href || ""));
+        for (const a of own.length ? own : anchors) {
+          const t = (a.innerText || a.getAttribute("aria-label") || "").trim();
+          if (!link) link = a.href || "";
+          if (t && t.length < 40 && ageRe.test(t)) { link = a.href || link; age = t; break; }
+        }
+        const key = keyOf(el, text);
+        const prev = byKey.get(key);
+        if (prev) {
+          // Seen before: keep the longer text, and fill in a link or age that wasn't there yet.
+          if (text.length > prev.text.length) prev.text = text.slice(0, 4000);
+          if (!prev.link && link) prev.link = link.slice(0, 400);
+          if (!prev.age && age) prev.age = age;
+          continue;
+        }
+        const p = { text: text.slice(0, 4000), link: link.slice(0, 400), age };
+        byKey.set(key, p);
+        posts.push(p);
+        added++;
+        const d = days(age);
+        oldRun = d != null && P.stop_days && d > +P.stop_days ? oldRun + 1 : d != null ? 0 : oldRun;
+      }
+      return added;
+    };
+    if (o.wait) await sleep(Math.min(o.wait, 8000));
+    collect();
+    for (let i = 0; i < steps && posts.length < maxPosts && Date.now() - t0 < budget; i++) {
+      window.scrollBy(0, Math.round(window.innerHeight * 0.8));
+      await sleep(+P.pause || 1300);
+      const n = collect();
+      still = n ? 0 : still + 1;
+      // Newest first: a few older-than-wanted posts in a row means the rest are older too (pinned posts sit on top).
+      if (P.stop_days && oldRun >= 4) break;
+      if (still >= 5) break;
+    }
+    // One last pass for date links filled in by the nudge above.
+    await sleep(600);
+    collect();
+  } else {
+    for (let i = 0; i < (o.scrolls || 0); i++) {
+      window.scrollTo(0, document.body.scrollHeight);
+      await sleep(1200);
+    }
+    if (o.wait) await sleep(Math.min(o.wait, 8000));
   }
-  if (o.wait) await new Promise((r) => setTimeout(r, Math.min(o.wait, 8000)));
   const data = [];
   document.querySelectorAll('script[type="application/json"], script[type="application/ld+json"], script#__NEXT_DATA__').forEach((s) => { if (s.textContent && s.textContent.length < 800000) data.push(s.textContent); });
   const main = document.querySelector('[role="main"]') || document.body;
@@ -92,6 +185,7 @@ async function readPage(opts) {
     data: data.slice(0, 40),
     html: o.html ? document.documentElement.outerHTML.slice(0, 1200000) : "",
     links: o.links ? Array.from(main.querySelectorAll("a[href]")).slice(0, 2000).map((a) => [a.href, (a.innerText || "").slice(0, 200)]) : [],
+    ...(P ? { posts: posts.slice(0, 80) } : {}),
     // 0.7.0: the server can name exactly what to pull ({name: {sel, attr}}), so a site change is fixed on the
     // server: e.g. {groups: {sel: "a[href*='/groups/']", attr: "href"}}. Read-only: text or attributes.
     picked: (() => {
@@ -212,7 +306,9 @@ async function doComment(job, ch) {
 async function doPage(job, ch) {
   // Facebook (and LinkedIn's feed) only load posts in a visible window; the server can ask for one per job.
   const visible = ch.id === "facebook" || !!job.visible;
-  const res = await harvestInTab(job.url, readPage, Math.min(job.max_ms || 60000, 120000), visible, "ISOLATED", [{ scrolls: Math.min(job.scrolls || 0, 15), wait: job.wait || 0, html: !!job.html, links: !!job.links, pick: job.pick || null }], !!job.wide);
+  const maxMs = Math.min(job.max_ms || 60000, 120000);
+  // posts (0.8.0): collect posts while scrolling, inside a budget that ends before the tab's own time limit.
+  const res = await harvestInTab(job.url, readPage, maxMs, visible, "ISOLATED", [{ scrolls: Math.min(job.scrolls || 0, 15), wait: job.wait || 0, html: !!job.html, links: !!job.links, pick: job.pick || null, posts: job.posts && typeof job.posts === "object" ? job.posts : null, budget: maxMs - 12000 }], !!job.wide);
   const body = JSON.stringify(res || {});
   return { ok: true, status: 200, url: (res && res.url) || job.url, body: body.slice(0, MAX_BYTES), cut: body.length > MAX_BYTES, channel: ch.id };
 }

@@ -186,8 +186,8 @@ export async function extStatus(env, m) {
   const devices = (await env.DB.prepare("SELECT id,browser,version,created,last_seen FROM devices WHERE member_id=? ORDER BY last_seen DESC").bind(m.id).all()).results;
   const channels = {};
   if (devices.length) {
-    const rows = (await env.DB.prepare("SELECT channel,enabled,state,account,checked_at,home_id FROM device_channels WHERE device_id=?").bind(devices[0].id).all()).results;
-    for (const r of rows) channels[r.channel] = { enabled: !!r.enabled, state: r.state, account: r.account || "", checked_at: r.checked_at, ...(r.home_id ? { home_id: r.home_id } : {}) };
+    const rows = (await env.DB.prepare("SELECT channel,enabled,state,account,checked_at,home_id,groups_error,groups_error_at FROM device_channels WHERE device_id=?").bind(devices[0].id).all()).results;
+    for (const r of rows) channels[r.channel] = { enabled: !!r.enabled, state: r.state, account: r.account || "", checked_at: r.checked_at, ...(r.home_id ? { home_id: r.home_id } : {}), ...(r.groups_error ? { groups_error: r.groups_error, groups_error_at: r.groups_error_at } : {}) };
   }
   const counts = (await env.DB.prepare("SELECT channel, COUNT(*) AS n FROM member_groups WHERE member_id=? GROUP BY channel").bind(m.id).all()).results;
   for (const c of counts) (channels[c.channel] = channels[c.channel] || { enabled: false, state: "off" }).groups = c.n;

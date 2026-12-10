@@ -29,6 +29,10 @@ export const EXT_MIGRATIONS = [
   `ALTER TABLE device_channels ADD COLUMN account TEXT DEFAULT ''`,
   `ALTER TABLE ext_links ADD COLUMN reusable INTEGER DEFAULT 0`,
   `ALTER TABLE device_channels ADD COLUMN home_id TEXT DEFAULT ''`,
+  // 0.8.0 (EXT-BACKLOG #7): the extension says when reading the joined-groups list failed, so the server can tell
+  // "failed" from "never asked". Kept per browser; an empty string clears it (the list was read).
+  `ALTER TABLE device_channels ADD COLUMN groups_error TEXT DEFAULT ''`,
+  `ALTER TABLE device_channels ADD COLUMN groups_error_at TEXT`,
   `ALTER TABLE devices ADD COLUMN recheck TEXT DEFAULT ''`,
   `CREATE TABLE IF NOT EXISTS member_groups (member_id TEXT NOT NULL, channel TEXT NOT NULL, group_id TEXT NOT NULL, name TEXT DEFAULT '', url TEXT DEFAULT '', members INTEGER DEFAULT 0, imported_at TEXT, PRIMARY KEY (member_id, channel, group_id))`,
 ];
@@ -242,6 +246,14 @@ async function saveChannels(env, d, m, b) {
     stmts.push(env.DB.prepare("INSERT INTO device_channels (device_id,channel,enabled,state,checked_at,account,home_id) VALUES (?,?,?,?,?,?,?) ON CONFLICT(device_id,channel) DO UPDATE SET enabled=excluded.enabled, state=excluded.state, checked_at=excluded.checked_at, account=excluded.account, home_id=excluded.home_id")
       .bind(d.id, c, ch[c].enabled ? 1 : 0, state, now(), s(ch[c].account).slice(0, 120), s(ch[c].home_id).slice(0, 120)));
   }
+  // Optional (0.8.0+): { groups_error: { facebook: "<message>" } }; "" means the list was read fine.
+  const gerr = (b && b.groups_error && typeof b.groups_error === "object") ? b.groups_error : {};
+  for (const c of CHANNELS) {
+    if (!(c in gerr)) continue;
+    const msg = s(gerr[c]).slice(0, 400);
+    stmts.push(env.DB.prepare("INSERT INTO device_channels (device_id,channel,groups_error,groups_error_at) VALUES (?,?,?,?) ON CONFLICT(device_id,channel) DO UPDATE SET groups_error=excluded.groups_error, groups_error_at=excluded.groups_error_at")
+      .bind(d.id, c, msg, msg ? now() : null));
+  }
   const groups = (b && b.groups) || {};
   for (const c of CHANNELS) {
     if (!Array.isArray(groups[c])) continue;
@@ -386,7 +398,7 @@ export async function callExtAdmin(env, origin, m, name, a) {
   }
   if (a.action === "status") {
     const devices = (await env.DB.prepare("SELECT id,browser,version,created,last_seen FROM devices WHERE member_id=? ORDER BY created DESC").bind(target.id).all()).results;
-    for (const d of devices) d.channels = (await env.DB.prepare("SELECT channel,enabled,state,account,checked_at FROM device_channels WHERE device_id=?").bind(d.id).all()).results;
+    for (const d of devices) d.channels = (await env.DB.prepare("SELECT channel,enabled,state,account,checked_at,groups_error,groups_error_at FROM device_channels WHERE device_id=?").bind(d.id).all()).results;
     const groups = (await env.DB.prepare("SELECT channel,name,members FROM member_groups WHERE member_id=? ORDER BY channel, members DESC").bind(target.id).all()).results;
     const byChannel = {};
     for (const g of groups) (byChannel[g.channel] = byChannel[g.channel] || []).push(g.name + (g.members ? ` (${g.members})` : ""));

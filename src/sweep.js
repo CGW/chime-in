@@ -11,7 +11,7 @@
 //      a summary per channel is saved: what was read, kept and dropped, and why nothing was found.
 // Nothing is ever posted here. Posting only happens when the member clicks Approve in the app.
 
-import { queueJobs } from "./work.js";
+import { queueJobs, versionLess } from "./work.js";
 import { FRESH_DAYS, FRESH_MS, tooOld, OLD, NO_DATE } from "./fresh.js";
 import { call, judge, system, REWRITE_AT, WARN_AT, humanize } from "./compare.js";
 
@@ -29,6 +29,11 @@ const LABEL = { skool: "Skool", facebook: "Facebook", instagram: "Instagram", li
 
 // ---------- 1. start ----------
 // plan: the object chimein_today action "plan" returns (home, check_today, feeds, channels, threads_per_group, ...).
+// What the 0.8.0 extension collects from a Facebook group while it scrolls (selectors live here, so a Facebook
+// change is fixed on the server): each top post of the feed, its permalink and that link's text (the post's age).
+export const FB_POSTS = { feed: '[role="feed"]', item: '[role="article"]', link: 'a[href*="/posts/"], a[href*="/permalink/"]', max: 40, steps: 30, pause: 1300, stop_days: FRESH_DAYS + 1 };
+// "0.8.0" >= "0.7.1"
+export const verAtLeast = (v, want) => !!s(v) && !versionLess(v, want);
 export function sweepJobs(plan, st) {
   const jobs = [];
   const chans = new Set(plan.channels || []);
@@ -46,6 +51,9 @@ export function sweepJobs(plan, st) {
     if (!chans.has(g.platform)) continue;
     const meta = { ch: g.platform, home: false, name: g.name || g.id, id: g.id, rules: g.rules || "unknown", promo_today: !!g.promo_today };
     if (g.platform === "skool") add({ kind: "fetch", url: "https://www.skool.com/" + g.id, meta: { ...meta, step: "skool_feed" } });
+    // Extension 0.8.0+ collects posts while scrolling, so the group is read newest first (EXT-BACKLOG #8);
+    // older extensions keep the "Most relevant" view, which still gives them ~5 posts a group.
+    else if (g.platform === "facebook" && plan.fb_posts) add({ kind: "page", url: fbNewest(g.url), visible: true, max_ms: 110000, wait: 2500, links: true, posts: FB_POSTS, min_version: "0.8.0", meta: { ...meta, step: "text", what: "a Facebook group feed, newest first: posts up to " + FRESH_DAYS + " days old" } });
     else if (g.platform === "facebook") add({ kind: "page", url: g.url, scrolls: 4, links: true, wait: 1500, meta: { ...meta, step: "text", what: "a Facebook group feed: posts up to " + FRESH_DAYS + " days old" } });
     else if (g.platform === "instagram") add({ kind: "page", url: g.url || "https://www.instagram.com/" + String(g.id).replace(/^@/, "") + "/", links: true, wait: 2500, meta: { ...meta, step: "ig_profile" } });
     else if (g.platform === "substack" && !/^https:\/\/([a-z0-9-]+\.)?substack\.com\//i.test(s(g.url))) continue; // own-domain newsletters: not readable by the extension yet
@@ -79,11 +87,12 @@ export async function startSweep(env, m, plan, st, kind = "rerun") {
   // came back from the extension, so there was nothing to auto-pick, the run read nothing and the note blamed the
   // sign-in): say so in the run notes, and ask the extension to read the list again now.
   const noGroups = await groupless(env, m.id, on);
-  const jobs = sweepJobs({ ...plan, channels: on }, st);
+  const extVer = (ext.browsers && ext.browsers[0] && ext.browsers[0].version) || "";
+  const jobs = sweepJobs({ ...plan, channels: on, fb_posts: verAtLeast(extVer, "0.8.0") }, st);
   const ids = await queueJobs(env, m.id, jobs, "sweep:" + id);
   const stats = { ch: {}, likes: [], ...(skoolCloud && on.includes("skool") ? { skool_cloud: true } : {}) };
   for (const c of plan.channels || []) stats.ch[c] = { read: 0, failed: 0, found: 0, kept: 0, dropped: {} };
-  for (const c of noGroups) if (stats.ch[c]) stats.ch[c].nogroups = 1;
+  for (const c of noGroups) if (stats.ch[c]) { stats.ch[c].nogroups = 1; const ge = ext.channels && ext.channels[c] && ext.channels[c].groups_error; if (ge) stats.ch[c].groups_error = s(ge).slice(0, 300); }
   if (noGroups.length) await askGroupList(env, m.id, noGroups).catch(() => {});
   // Promos: groups whose rules allow a promo today (at most 3 a run), drafted when the reading is done.
   stats.promos = (plan.check_today || []).filter((g) => g.promo_today && on.includes(g.platform)).slice(0, 3).map((g) => ({ platform: g.platform, id: g.id, name: g.name, url: g.url || "", rules: typeof g.rules === "string" ? g.rules : JSON.stringify(g.rules || {}), quote: s(g.rule_quote).slice(0, 600) }));
@@ -116,7 +125,8 @@ export async function askGroupList(env, memberId, channels) {
   await env.DB.prepare("UPDATE devices SET recheck=? WHERE id=? AND COALESCE(recheck,'')=''").bind(JSON.stringify({ channels, groups: true, disable: [], at: now() }), d.id).run();
   return true;
 }
-export const NO_GROUPS = (ch) => `Chime In doesn't have the list of ${LABEL[ch] || ch} groups you've joined yet, so it had no groups to pick or read. It has asked your extension to read the list again. If this note is back tomorrow: open Channels, click Recheck next to ${LABEL[ch] || ch}, and leave the small ${LABEL[ch] || ch} window open until it closes by itself.`;
+// err (extension 0.8.0+): what the extension said when it last failed to read the list (EXT-BACKLOG #7).
+export const NO_GROUPS = (ch, err) => `Chime In doesn't have the list of ${LABEL[ch] || ch} groups you've joined yet, so it had no groups to pick or read.${err ? ` Your extension's last try said: "${s(err).replace(/\s+/g, " ").slice(0, 200)}".` : ""} It has asked your extension to read the list again. If this note is back tomorrow: open Channels, click Recheck next to ${LABEL[ch] || ch}, and leave the small ${LABEL[ch] || ch} window open until it closes by itself.`;
 
 // ---------- 2-3. a result came back ----------
 export async function sweepResult(env, m, jobRow, r) {
@@ -161,6 +171,7 @@ export async function sweepResult(env, m, jobRow, r) {
     await env.DB.prepare("UPDATE member_sweeps SET reads=MAX(COALESCE(reads,0),?), found=0 WHERE member_id=? AND platform=? AND group_id=?").bind(99, m.id, ch, s(meta.id)).run().catch(() => {});
   else if (worth && meta.id && !meta.home)
     await env.DB.prepare("UPDATE member_sweeps SET found=COALESCE(found,0)+? WHERE member_id=? AND platform=? AND group_id=?").bind(worth, m.id, ch, s(meta.id)).run().catch(() => {});
+  if (add.group) add.name = meta.name;
   await bump(env, runId, ch, add);
   await maybeFinish(env, m, runId, st);
 }
@@ -365,23 +376,54 @@ async function ytVideos(env, m, runId, meta, r, add) {
 }
 
 // Any other page: Haiku reads the page text, picks what's worth answering and drafts.
+// Extension 0.8.0 sends Facebook group posts one by one ({text, link, age}), collected while it scrolled.
+// Posts whose own link says they're older than FRESH_DAYS are left out before any AI call (counted as old);
+// the rest become the page text, each headed by its L number and age, and lead the LINKS list.
+export function fromPosts(pg, add) {
+  const posts = Array.isArray(pg && pg.posts) ? pg.posts.filter((p) => p && s(p.text).trim()) : [];
+  if (!posts.length) return null;
+  const links = [], parts = [], linkAge = new Map(), seen = new Set();
+  let old = 0;
+  for (const p of posts) {
+    const u = s(p.link).replace(/\?.*$/, "").replace(/#.*$/, "");
+    const d = ageDays(p.age);
+    if (d != null && d > FRESH_DAYS) { old++; continue; }
+    let tag = "";
+    if (/^https:\/\//.test(u) && !seen.has(u)) { seen.add(u); tag = "L" + links.length; links.push(`[${tag}] ${u} ${s(p.age).replace(/\s+/g, " ").slice(0, 30)}`); if (d != null) linkAge.set(u, d); }
+    parts.push(`=== POST${tag ? " [" + tag + "]" : " (no link)"} · age: ${s(p.age) || "not shown"} ===\n${s(p.text).slice(0, 4000)}`);
+  }
+  if (old && add) add.dropped[OLD] = (add.dropped[OLD] || 0) + old;
+  const undated = posts.filter((p) => ageDays(p.age) == null).length;
+  if (add) add.group = { total: posts.length, old, undated };
+  return { text: parts.join("\n\n"), links, linkAge, total: posts.length, old };
+}
+
 async function fromText(env, m, st, meta, job, r, add) {
   let pg; try { pg = JSON.parse(s(r.body)); } catch { pg = { text: s(r.body) }; }
-  const text = s(pg.text).slice(0, 24000);
-  if (text.length < 200) { add.failed = 1; add.dropped[/log ?in|sign ?in/i.test(text) ? "not signed in" : "page didn't load"] = 1; return []; }
+  const fp = fromPosts(pg, add);
+  if (fp && fp.total && !fp.links.length && !fp.text) {
+    // Every post collected was older than FRESH_DAYS: the group was read, nothing fresh in it.
+    add.read = 1; add.found = fp.total;
+    if (meta.ch === "facebook" && meta.id && !meta.home) { add.stale = true; add.dropped["group quiet: nothing from the last " + FRESH_DAYS + " days, replaced next run"] = 1; }
+    return [];
+  }
+  const text = (fp ? fp.text : s(pg.text)).slice(0, 24000);
+  if (!fp && text.length < 200) { add.failed = 1; add.dropped[/log ?in|sign ?in/i.test(text) ? "not signed in" : "page didn't load"] = 1; return []; }
   add.read = 1;
   // Nothing more fits on today's list for this site: don't pay to pick and draft from this page.
   if (!fits(await listState(env, m.id, st), { platform: meta.ch })) { add.dropped[FULL] = (add.dropped[FULL] || 0) + 1; add.skipped = true; return []; }
   const host = (() => { try { return new URL(job.url).hostname.replace(/^www\./, ""); } catch { return ""; } })();
   const perma = /\/(posts|permalink|p|reel|feed\/update|watch|shorts|note|c-|p-)\b|\/groups\/[^/]+\/(posts|permalink)\//;
-  const links = (pg.links || []).filter((l) => s(l[0]).includes(host.split(".").slice(-2).join(".")) && perma.test(s(l[0]))).slice(0, 120).map((l, i) => `[L${i}] ${l[0].replace(/\?.*$/, "")} ${s(l[1]).replace(/\s+/g, " ").slice(0, 60)}`);
+  const links = fp ? fp.links.slice() : (pg.links || []).filter((l) => s(l[0]).includes(host.split(".").slice(-2).join(".")) && perma.test(s(l[0]))).slice(0, 120).map((l, i) => `[L${i}] ${l[0].replace(/\?.*$/, "")} ${s(l[1]).replace(/\s+/g, " ").slice(0, 60)}`);
   // Facebook scrambles the date in the post text, but each post's own link shows its age ("3d", "48m"); comment
   // links on the same post show newer ages, so a post's age is the oldest label on its links (10 Dec, Ina).
   const linkAge = new Map();
   for (const l of pg.links || []) { const u = s(l[0]).replace(/\?.*$/, ""); const d = ageDays(l[1]); if (d != null && perma.test(u)) linkAge.set(u, Math.max(linkAge.get(u) ?? 0, d)); }
+  if (fp) for (const [u, d] of fp.linkAge) linkAge.set(u, d);
   const sot = await note(env, m.id, "SOT");
   const sys = pickSystem(sot, st);
-  const msg = `Page: ${job.url}\nWhat this page is: ${meta.what || ""}\nCommunity or account: ${meta.name}${meta.home ? " (THEIR OWN space)" : ""}\nCommunity rules: ${typeof meta.rules === "string" ? meta.rules : JSON.stringify(meta.rules || {})}\nToday: ${now().slice(0, 16)} UTC\n\nLINKS ON THE PAGE (use these for "link"):\n${links.join("\n") || "(none)"}\n\nPAGE TEXT:\n"""${text}"""`;
+  const how = fp ? `\nHow this page was read: post by post while scrolling, newest first. Each post starts with a line "=== POST [Ln] · age: <age> ===": that L number is its "link", and that age is the post's age (use it for post_days).` : "";
+  const msg = `Page: ${job.url}\nWhat this page is: ${meta.what || ""}${how}\nCommunity or account: ${meta.name}${meta.home ? " (THEIR OWN space)" : ""}\nCommunity rules: ${typeof meta.rules === "string" ? meta.rules : JSON.stringify(meta.rules || {})}\nToday: ${now().slice(0, 16)} UTC\n\nLINKS ON THE PAGE (use these for "link"):\n${links.join("\n") || "(none)"}\n\nPAGE TEXT:\n"""${text}"""`;
   const out = await call(env, "haiku", sys, msg);
   const parsed = parseJson(out.text);
   add.found = (parsed.posts_read || 0);
@@ -670,6 +712,8 @@ async function bump(env, runId, ch, add) {
   const c = st.ch[ch] || (st.ch[ch] = { read: 0, failed: 0, found: 0, kept: 0, dropped: {} });
   c.read += add.read; c.failed += add.failed; c.found += add.found; c.kept += add.kept;
   for (const [k, v] of Object.entries(add.dropped)) c.dropped[k] = (c.dropped[k] || 0) + v;
+  // Posts collected per Facebook group (extension 0.8.0), for /account/admin/runlog.
+  if (add.group && add.name) { c.groups = c.groups || []; if (c.groups.length < 30) c.groups.push({ name: s(add.name).slice(0, 60), ...add.group, kept: add.kept || 0 }); }
   if (add.likes && add.likes.length) { st.likes = st.likes || []; const seen = new Set(st.likes.map((x) => x.id)); for (const x of add.likes) if (!seen.has(x.id) && st.likes.length < 50) { st.likes.push(x); seen.add(x.id); } }
   await env.DB.prepare("UPDATE sweep_runs SET stats=? WHERE id=?").bind(JSON.stringify(st), runId).run();
 }
@@ -717,10 +761,10 @@ async function finishRun(env, m, run, st) {
     let t = `${LABEL[ch] || ch}: read ${c.read} page${c.read === 1 ? "" : "s"}, ${c.found} fresh, ${shown} kept` + (why ? ` (dropped: ${why})` : "") + (c.failed ? `. ${c.failed} couldn't be read` : "") + ".";
     if (ch === "skool" && stats.skool_cloud) t += " Read through Skoolgrades (Chrome not needed).";
     const full = !shown && c.read > 0 && (dropped[FULL] || 0) > 0;
-    if (c.nogroups) t += " " + NO_GROUPS(ch);
+    if (c.nogroups) t += " " + NO_GROUPS(ch, c.groups_error);
     else if (!shown) t += " " + (c.read === 0 ? `Nothing was read on ${LABEL[ch] || ch}: check the channel is switched on and you're signed in there in Chrome (Channels page, Recheck).` : full ? "Today's list was already full, so nothing was added from here." : HOW_MORE[ch] || "");
     const off = c.read === 0 && Object.keys(dropped).some((k) => /switched off/i.test(k));
-    lines.push({ status: "info", run: runId, platform: ch, kind: "summary", stats: { read: c.read, found: c.found, kept: shown, failed: c.failed }, dropped, state: off ? "off" : c.read === 0 ? "unread" : shown ? "ok" : "empty", advice: c.nogroups ? NO_GROUPS(ch) : shown ? "" : c.read === 0 ? (off ? "" : "Check you're signed in to " + (LABEL[ch] || ch) + " in Chrome, then Recheck on the Channels page.") : full ? "Today's list was already full, so nothing was added from here. Tomorrow's run starts a new list." : (HOW_MORE[ch] || ""), original: t, draft: "" });
+    lines.push({ status: "info", run: runId, platform: ch, kind: "summary", stats: { read: c.read, found: c.found, kept: shown, failed: c.failed }, dropped, state: off ? "off" : c.read === 0 ? "unread" : shown ? "ok" : "empty", advice: c.nogroups ? NO_GROUPS(ch, c.groups_error) : shown ? "" : c.read === 0 ? (off ? "" : "Check you're signed in to " + (LABEL[ch] || ch) + " in Chrome, then Recheck on the Channels page.") : full ? "Today's list was already full, so nothing was added from here. Tomorrow's run starts a new list." : (HOW_MORE[ch] || ""), original: t, draft: "" });
   }
   if (lines.length) await saveItems(env, m.id, st, lines, runId);
   // Every run gets its email (10 Dec, Christopher, after Kate's silent empty day: "Should a daily run with no cards
