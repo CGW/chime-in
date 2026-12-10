@@ -24,7 +24,7 @@ globalThis.fetch = async (url, init) => {
   if (/strict moderator/.test(sys)) text = "3|reads like a person";
   else if (/checking a card on their list/.test(sys)) text = /Welcome!!/.test(JSON.stringify(b.messages)) ? JSON.stringify({ decision: "remove", why: "a welcome meant for the post author" }) : JSON.stringify({ decision: "keep", why: "asked them" });
   else if (/You are also the judge/.test(sys)) { const n = (JSON.stringify(b.messages).match(/\\n\d+\. /g) || []).length; text = JSON.stringify({ replies: Array.from({ length: Math.min(3, n) }, (_, i) => ({ option: i + 1, why: "asked them directly", draft: "Ana, try the Projects tab first. What are you building?" })) }); }
-  else if (/Answer with JSON only/.test(sys)) text = JSON.stringify({ posts_read: 7, dropped: { "promo": 4, "off-theme": 2 }, items: [{ post_title: "How do I use Claude for invoices?", post_author: "Mia Rossi", person: "Mia Rossi", kind: "comment", link: "L0", original: "How do I use Claude for invoices?", post_days: 3, item_days: 2, context: "2 comments", draft: "Mia, start with one invoice and ask it to pull the totals.", tag: "[adds: a method]", ai_risk: "low" }, { post_title: "Old question", post_author: "Ann Old", person: "Ann Old", kind: "comment", link: "L0", post_days: 20, item_days: 1, original: "Anyone?", draft: "Hi" }, { post_title: "Undated", post_author: "Bo", person: "Bo", kind: "comment", link: "L0", original: "Help?", draft: "Hi" }] });
+  else if (/Answer with JSON only/.test(sys)) text = JSON.stringify({ posts_read: 7, dropped: { "promo": 4, "off-theme": 2 }, items: [{ post_title: "How do I use Claude for invoices?", post_author: "Mia Rossi", person: "Mia Rossi", kind: "comment", link: "L0", original: "How do I use Claude for invoices?", post_days: 3, item_days: 2, context: "2 comments", draft: "Mia, start with one invoice and ask it to pull the totals.", tag: "[adds: a method]", ai_risk: "low" }, { post_title: "Old question", post_author: "Ann Old", person: "Ann Old", kind: "comment", link: "L0", post_days: 20, item_days: 1, original: "Anyone?", draft: "Hi" }, { post_title: "Undated", post_author: "Bo", person: "Bo", kind: "comment", link: "", original: "Help?", draft: "Hi" }] });
   return new Response(JSON.stringify({ content: [{ type: "text", text }], usage: { input_tokens: 100, output_tokens: 20 } }), { status: 200, headers: { "content-type": "application/json" } });
 };
 
@@ -551,4 +551,10 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
 {
   const { deadName } = await import(SRC + "/groupfit.js");
   ok("dead group names are never auto-picked", deadName("Pet Photographers Mastermind (closed)") && deadName("2023 Pet Photographers Conference") && !deadName("Beginners Photography Group") && !deadName(`Email Summit ${new Date().getFullYear()}`));
+}
+
+// Facebook ages from link text (10 Dec, Ina: posts dropped as "no date shown" while the link said "3d").
+{
+  const { ageDays } = await import(SRC + "/sweep.js");
+  ok("ageDays reads short ages", ageDays("3d") === 3 && ageDays("2w") === 14 && ageDays("48m") < 0.05 && ageDays("5h") < 0.3 && ageDays("3mo") === 90 && ageDays("Yesterday") === 1 && ageDays("Like") === null && ageDays("Pet group") === null);
 }

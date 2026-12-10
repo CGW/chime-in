@@ -373,6 +373,10 @@ async function fromText(env, m, st, meta, job, r, add) {
   const host = (() => { try { return new URL(job.url).hostname.replace(/^www\./, ""); } catch { return ""; } })();
   const perma = /\/(posts|permalink|p|reel|feed\/update|watch|shorts|note|c-|p-)\b|\/groups\/[^/]+\/(posts|permalink)\//;
   const links = (pg.links || []).filter((l) => s(l[0]).includes(host.split(".").slice(-2).join(".")) && perma.test(s(l[0]))).slice(0, 120).map((l, i) => `[L${i}] ${l[0].replace(/\?.*$/, "")} ${s(l[1]).replace(/\s+/g, " ").slice(0, 60)}`);
+  // Facebook scrambles the date in the post text, but each post's own link shows its age ("3d", "48m"); comment
+  // links on the same post show newer ages, so a post's age is the oldest label on its links (10 Dec, Ina).
+  const linkAge = new Map();
+  for (const l of pg.links || []) { const u = s(l[0]).replace(/\?.*$/, ""); const d = ageDays(l[1]); if (d != null && perma.test(u)) linkAge.set(u, Math.max(linkAge.get(u) ?? 0, d)); }
   const sot = await note(env, m.id, "SOT");
   const sys = pickSystem(sot, st);
   const msg = `Page: ${job.url}\nWhat this page is: ${meta.what || ""}\nCommunity or account: ${meta.name}${meta.home ? " (THEIR OWN space)" : ""}\nCommunity rules: ${typeof meta.rules === "string" ? meta.rules : JSON.stringify(meta.rules || {})}\nToday: ${now().slice(0, 16)} UTC\n\nLINKS ON THE PAGE (use these for "link"):\n${links.join("\n") || "(none)"}\n\nPAGE TEXT:\n"""${text}"""`;
@@ -387,6 +391,7 @@ async function fromText(env, m, st, meta, job, r, add) {
     // A single post or video page: the card links to that page itself (the links on it point at OTHER posts).
     const onePost = /instagram\.com\/(?:[^/]+\/)?(p|reel)\/|youtube\.com\/(watch|shorts)|\/posts\/|\/permalink\//.test(s(job.url));
     const li = /^\[?L(\d+)\]?$/.exec(s(x.link).trim()); const link = onePost ? s(job.url) : li && links[+li[1]] ? links[+li[1]].split(" ")[1] : s(x.link);
+    if (!isFinite(parseFloat(x.post_days)) && !/^\d{4}-\d{2}-\d{2}/.test(s(x.post_date)) && linkAge.has(s(link).replace(/\?.*$/, ""))) { x.post_days = linkAge.get(s(link).replace(/\?.*$/, "")); if (!isFinite(parseFloat(x.item_days))) x.item_days = x.post_days; }
     items.push({ platform: meta.ch, community: meta.name, post_title: s(x.post_title).slice(0, 140), post_author: s(x.post_author), kind: s(x.kind) || "comment", person: s(x.person), link: /^https:\/\//.test(link) ? link : job.url, post_date: dateOf(x.post_date, x.post_days), ...(isFinite(parseFloat(x.item_days)) ? { event_at: new Date(Date.now() - parseFloat(x.item_days) * 864e5).toISOString() } : {}), original: s(x.original).slice(0, 3000), context: s(x.context).slice(0, 400), draft: s(x.draft), tag: s(x.tag), bucket: meta.home ? "home" : "outreach", rule: meta.home ? "home" : "outside", ai_risk: s(x.ai_risk) || "low" });
   }
   // The AI was told the rule; code checks it too. A card with no age at all is left out (src/fresh.js).
@@ -473,7 +478,7 @@ function pickSystem(sot, st) {
   return `${system(sot)}
 
 You are also choosing what is worth answering. You get one page of a social site (as text) or one thread.
-Keep only real questions, struggles or discussions that fit their themes below. Themes are subjects, not exact words: when the people they serve ask about something their themes cover, it fits even without their niche word (e.g. for someone who coaches pet photographers, any photographer asking how to find clients, price sessions, market themselves or fill their calendar fits; a pet owner asking about pet care doesn't). The thing they'd answer (a post or a comment) must be ${FRESH_DAYS} days old or newer, and the post itself must also be ${FRESH_DAYS} days old or newer (a new comment on an older post doesn't count). Ages on the page are often short ("5h", "3d", "2w", "3w", "2mo", "1y"): up to "2w" is fine for both; "3w", months or years are too old; when you can't tell an item's age, leave it out. Keep only items that nobody has already answered well, and that they have NOT already answered themselves. Skip ads, promos, memes, news, giveaways, job posts and anything the community rules forbid. Keep only clear opportunities (a real need they can meet, a person waiting, or a thread with engagement); small talk and thank-yous don't count. At most 2 items, and none is a fine answer.
+Keep only real questions, struggles or discussions that fit their themes below. Themes are subjects, not exact words: when the people they serve ask about something their themes cover, it fits even without their niche word (e.g. for someone who coaches pet photographers, any photographer asking how to find clients, price sessions, market themselves or fill their calendar fits; a pet owner asking about pet care doesn't). The thing they'd answer (a post or a comment) must be ${FRESH_DAYS} days old or newer, and the post itself must also be ${FRESH_DAYS} days old or newer (a new comment on an older post doesn't count). Ages on the page are often short ("5h", "3d", "2w", "3w", "2mo", "1y"); on Facebook the date inside the page text is often scrambled, but the text after a post's link in the LINKS list is its age ("3d", "48m"): use it, and give that post's L number as "link": up to "2w" is fine for both; "3w", months or years are too old; when you can't tell an item's age, leave it out. Keep only items that nobody has already answered well, and that they have NOT already answered themselves. Skip ads, promos, memes, news, giveaways, job posts and anything the community rules forbid. Keep only clear opportunities (a real need they can meet, a person waiting, or a thread with engagement); small talk and thank-yous don't count. At most 2 items, and none is a fine answer.
 ${themes}
 ${avoid}
 ${theirRules ? "Their own rules for what to keep or skip (follow them strictly; drop anything they rule out):\n" + theirRules : ""}
@@ -533,6 +538,22 @@ export async function overAllowance(env, memberId) {
 // A message waiting for a reply (any site): never counted toward the daily cards.
 const isDm = (o) => /^dm$/i.test(s(o.kind)) || /messages$/i.test(s(o.community));
 // A post date from the AI: the date it read, else today minus the age in days it read ("3d", "2w").
+// "3d", "48m", "5h", "2w", "3mo", "1y", "Just now", "Yesterday" (a link's text on Facebook, Instagram, LinkedIn) → days.
+export function ageDays(label) {
+  const t = s(label).trim().toLowerCase();
+  if (/^(just now|now|adesso|ora)$/.test(t)) return 0;
+  if (/^(yesterday|ieri)$/.test(t)) return 1;
+  const m = /^(\d+)\s*(s|sec|secs|m|min|mins|h|hr|hrs|d|day|days|w|wk|wks|week|weeks|mo|mos|month|months|y|yr|yrs|year|years)$/.exec(t);
+  if (!m) return null;
+  const n = +m[1], u = m[2];
+  if (/^s/.test(u)) return 0;
+  if (u === "m" || /^min/.test(u)) return n / 1440;
+  if (/^h/.test(u)) return n / 24;
+  if (/^d/.test(u)) return n;
+  if (/^w/.test(u)) return n * 7;
+  if (/^mo/.test(u)) return n * 30;
+  return n * 365;
+}
 function dateOf(d, days) {
   if (/^\d{4}-\d{2}-\d{2}/.test(s(d))) return s(d).slice(0, 10);
   const n = parseFloat(days);
