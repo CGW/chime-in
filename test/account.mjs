@@ -374,7 +374,7 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   ok("Approve sends it right away (no waiting for the next minute)", waits.length === n0 + 1 && sent && sent.body.ops[0].url === cloud.REPLY_URL && d.status === "posted", JSON.stringify(d));
   globalThis.fetch = saved;
   const pv = await (await worker.fetch(new Request(O + "/privacy"), env)).text();
-  ok("the privacy page explains Skool through Skoolgrades and reading message inboxes", /id="skoolgrades"/.test(pv) && /Your Skool sign-in stays in Skoolgrades/.test(pv) && /It is off unless you switch it on/.test(pv) && /your message inbox/.test(pv) && /Last updated 8 December 2026/.test(pv));
+  ok("the privacy page explains Skool through Skoolgrades and reading message inboxes", /id="skoolgrades"/.test(pv) && /Your Skool sign-in stays in Skoolgrades/.test(pv) && /It is off unless you switch it on/.test(pv) && /your message inbox/.test(pv) && /Last updated 10 December 2026/.test(pv) && /100 approved likes a day/.test(pv));
 }
 
 // 9 Dec: a card-level `var say` hid the page's say() message helper, so "Posting on Skool now…" never changed.

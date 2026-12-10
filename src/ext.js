@@ -305,7 +305,7 @@ async function meFor(env, d, m) {
 function privacyPage() {
   const body = `${header("")}<div class="card" style="max-width:760px;margin:6vh auto">
 <h1 style="font-size:34px">Chime In: privacy</h1>
-<p class="m">Chime In is made by Dreamtech for members of Tech Mastery for Entrepreneurs. Last updated 8 December 2026.</p>
+<p class="m">Chime In is made by Dreamtech for members of Tech Mastery for Entrepreneurs. Last updated 10 December 2026.</p>
 <h3>What the Chime In browser extension reads</h3>
 <p class="big">Only on the sites you switch on (Skool, Facebook, Instagram, LinkedIn, YouTube, Substack), and only while you're signed in to them in your own browser:</p>
 <ul class="big"><li>whether you're signed in (by checking that the site's login cookie exists);</li>
@@ -323,7 +323,7 @@ function privacyPage() {
 <ul class="big"><li><b>What Chime In sends to Skoolgrades:</b> your email address (to find your Skoolgrades account) and each Skool request to make: which community page, post or conversation to read and, for an item you approved, the exact reply, like or message.</li>
 <li><b>What comes back to Chime In:</b> the same Skool content the extension would have read (posts and comments in the communities you chose, your Skool conversation list and the conversations waiting on you), and whether each approved item went out.</li>
 <li><b>Your Skool sign-in stays in Skoolgrades.</b> Chime In never receives it. Skoolgrades holds it, encrypted, because you connected Skool there, under the <a href="https://www.skoolgrades.com/privacy" target="_blank" rel="noopener">Skoolgrades privacy policy</a>.</li>
-<li><b>Only what Chime In needs.</b> Through this connection Skoolgrades will only read a community page, a post's comments or your Skool messages, and only send a like, a message or a reply you approved. It works at a human pace like the extension (a couple of requests, then a pause), stops for 30 minutes at the first warning from Skool, and has its own daily limits (at most 150 reads and 30 approved items a day; anything over that waits for the extension).</li>
+<li><b>Only what Chime In needs.</b> Through this connection Skoolgrades will only read a community page, a post's comments or your Skool messages, and only send a like, a message or a reply you approved. It works at a human pace like the extension (a couple of requests, then a pause), stops for 30 minutes at the first warning from Skool, and has its own daily limits (at most 150 reads, 30 approved replies and messages, and 100 approved likes a day; anything over that waits for the extension).</li>
 <li><b>What Skoolgrades keeps:</b> how many requests were made for you each day, and for each approved item whether Skool accepted it. It doesn't keep the posts, comments or messages it read for Chime In.</li></ul>
 <p class="big">To stop, switch <b>Skool runs in the cloud</b> off on the Channels page (Skool then goes back to the extension in your browser), or disconnect Skool in Skoolgrades.</p>
 <h3>What it sends, and to whom</h3>
