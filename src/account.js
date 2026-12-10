@@ -234,6 +234,16 @@ async function handleAccount2(request, env, url, path, m) {
         const ids = await queueJobs(env, id, jobs, batch);
         return json({ ok: true, batch, ids });
       }
+      // S755: post one test reply through a member's extension (Facebook), optionally under a named person's comment.
+      // Only with the owner's yes for that exact text and place (it posts publicly under the member's name).
+      if (path === "/account/admin/testpost") {
+        const id = s(b.id), link = s(b.url), text = s(b.text).trim().slice(0, 3000);
+        if (!/^https:\/\/www\.facebook\.com\//.test(link) || !text) return json({ error: "bad_input", message: "Facebook link and text needed." }, 400);
+        const rt = b.reply_to && b.reply_to.name ? { name: s(b.reply_to.name).slice(0, 80), text: s(b.reply_to.text).slice(0, 200) } : undefined;
+        const { queueJobs } = await import("./work.js");
+        const ids = await queueJobs(env, id, [{ kind: "comment", url: link, text, ...POST_RECIPES.facebook, ...(rt ? { reply_to: rt } : {}), approved_item: "owner-test" }], "test:post:" + new Date().toISOString());
+        return json({ ok: true, ids });
+      }
       // S755: clear a member's "quiet group" marks on one channel and re-pick (groups dropped by the old Facebook reader
       // gave 142 fresh posts with 0.8.0). Reads and finds for groups that never gave anything go back to zero; their own
       // ticks and unticks stay.
