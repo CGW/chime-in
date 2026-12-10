@@ -173,7 +173,7 @@ async function handleAccount2(request, env, url, path, m) {
         const rows = (await env.DB.prepare("SELECT status, done_at, substr(job,1,400) AS job, substr(result,1,2000) AS result FROM ext_jobs WHERE member_id=? AND status IN ('done','failed') AND instr(job, ?) > 0 ORDER BY done_at DESC LIMIT 20").bind(id, recent).all()).results || [];
         return json({ jobs: rows.map((r) => {
           const u = (/"url":"([^"]*)"/.exec(r.job) || [])[1] || "";
-          let body = ""; try { body = JSON.parse(r.result).body || ""; } catch { body = s(r.result); }
+          let body = ""; try { body = JSON.parse(r.result).body || s(r.result); } catch { body = s(r.result); }
           const text = (/"text":"((?:[^"\\]|\\.)*)/.exec(body) || [])[1] || "";
           return { status: r.status, done: r.done_at, url: u.replace(/\?.*$/, ""), visible: /"visible":true/.test(r.job), title: (/"title":"([^"]*)"/.exec(body) || [])[1] || "", text_start: text.slice(0, 300), body_start: body.slice(0, 2000) };
         }) });
