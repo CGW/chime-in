@@ -46,7 +46,7 @@ export function sweepJobs(plan, st) {
     if (!chans.has(g.platform)) continue;
     const meta = { ch: g.platform, home: false, name: g.name || g.id, id: g.id, rules: g.rules || "unknown", promo_today: !!g.promo_today };
     if (g.platform === "skool") add({ kind: "fetch", url: "https://www.skool.com/" + g.id, meta: { ...meta, step: "skool_feed" } });
-    else if (g.platform === "facebook") add({ kind: "page", url: g.url, scrolls: 4, links: true, wait: 1500, meta: { ...meta, step: "text", what: "a Facebook group feed: posts up to " + FRESH_DAYS + " days old" } });
+    else if (g.platform === "facebook") add({ kind: "page", url: fbNewest(g.url), scrolls: 4, links: true, wait: 1500, meta: { ...meta, step: "text", what: "a Facebook group feed: posts up to " + FRESH_DAYS + " days old" } });
     else if (g.platform === "instagram") add({ kind: "page", url: g.url || "https://www.instagram.com/" + String(g.id).replace(/^@/, "") + "/", links: true, wait: 2500, meta: { ...meta, step: "ig_profile" } });
     else if (g.platform === "substack" && !/^https:\/\/([a-z0-9-]+\.)?substack\.com\//i.test(s(g.url))) continue; // own-domain newsletters: not readable by the extension yet
     else add({ kind: "page", url: g.url, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "recent posts from an account they follow: up to " + FRESH_DAYS + " days old" } });
@@ -538,9 +538,16 @@ export async function overAllowance(env, memberId) {
 // A message waiting for a reply (any site): never counted toward the daily cards.
 const isDm = (o) => /^dm$/i.test(s(o.kind)) || /messages$/i.test(s(o.community));
 // A post date from the AI: the date it read, else today minus the age in days it read ("3d", "2w").
+// Facebook groups open on "Most relevant" (old popular posts); read them newest first (10 Dec, Ina: 85 posts read,
+// most of them weeks old).
+export function fbNewest(u) {
+  const url = s(u);
+  if (!/facebook\.com\/groups\/[^/?#]+\/?(\?|$)/.test(url) || /sorting_setting=/.test(url)) return url;
+  return url + (url.includes("?") ? "&" : "?") + "sorting_setting=CHRONOLOGICAL";
+}
 // "3d", "48m", "5h", "2w", "3mo", "1y", "Just now", "Yesterday" (a link's text on Facebook, Instagram, LinkedIn) → days.
 export function ageDays(label) {
-  const t = s(label).trim().toLowerCase();
+  const t = s(label).trim().toLowerCase().replace(/^(an?|one)\s+/, "1 ").replace(/\s+ago$/, "");
   if (/^(just now|now|adesso|ora)$/.test(t)) return 0;
   if (/^(yesterday|ieri)$/.test(t)) return 1;
   const m = /^(\d+)\s*(s|sec|secs|m|min|mins|h|hr|hrs|d|day|days|w|wk|wks|week|weeks|mo|mos|month|months|y|yr|yrs|year|years)$/.exec(t);

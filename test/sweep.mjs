@@ -558,3 +558,8 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const { ageDays } = await import(SRC + "/sweep.js");
   ok("ageDays reads short ages", ageDays("3d") === 3 && ageDays("2w") === 14 && ageDays("48m") < 0.05 && ageDays("5h") < 0.3 && ageDays("3mo") === 90 && ageDays("Yesterday") === 1 && ageDays("Like") === null && ageDays("Pet group") === null);
 }
+{
+  const { ageDays, fbNewest } = await import(SRC + "/sweep.js");
+  ok("ageDays reads long ages", ageDays("7 minutes ago") < 0.01 && ageDays("3 days ago") === 3 && ageDays("a week ago") === 7 && ageDays("2 hours ago") < 0.1);
+  ok("Facebook groups are read newest first", fbNewest("https://www.facebook.com/groups/abc/") === "https://www.facebook.com/groups/abc/?sorting_setting=CHRONOLOGICAL" && fbNewest("https://www.facebook.com/groups/abc/posts/1/") === "https://www.facebook.com/groups/abc/posts/1/" && fbNewest("https://www.facebook.com/groups/abc/?sorting_setting=RECENT_ACTIVITY").endsWith("RECENT_ACTIVITY"));
+}
