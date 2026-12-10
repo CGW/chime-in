@@ -168,7 +168,7 @@ async function handleAccount2(request, env, url, path, m) {
     if (request.method === "GET" && path === "/account/admin/jobs") {
       const id = s(url.searchParams.get("id")) || m.id;
       const rows = (await env.DB.prepare("SELECT id, status, tries, created, sent_at, substr(job,1,600) AS job FROM ext_jobs WHERE member_id=? AND status IN ('pending','sent') ORDER BY created LIMIT 50").bind(id).all()).results || [];
-      return json({ jobs: rows.map((r) => { let j = {}; try { j = JSON.parse(r.job); } catch { j = {}; } return { id: r.id, status: r.status, tries: r.tries, created: r.created, sent_at: r.sent_at, kind: j.kind || "", url: s(j.url).replace(/\?.*$/, "").slice(0, 140), step: j.meta && j.meta.step, visible: !!j.visible, posts: !!j.posts, via: j.via || "" }; }) });
+      return json({ jobs: rows.map((r) => { let j = {}; try { j = JSON.parse(r.job); } catch { j = {}; } const g = (k) => (new RegExp('"' + k + '":"([^"]*)"').exec(r.job) || [])[1] || ""; return { id: r.id, status: r.status, tries: r.tries, created: r.created, sent_at: r.sent_at, kind: j.kind || g("kind"), url: s(j.url || g("url")).replace(/\?.*$/, "").slice(0, 140), step: (j.meta && j.meta.step) || g("step"), visible: /"visible":true/.test(r.job), posts: /"posts":\{/.test(r.job), via: j.via || g("via") }; }) });
     }
     if (request.method === "GET" && path === "/account/admin/runlog") {
       const id = s(url.searchParams.get("id")) || m.id;
