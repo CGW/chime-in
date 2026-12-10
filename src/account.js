@@ -222,6 +222,18 @@ async function handleAccount2(request, env, url, path, m) {
         const { settings: st } = await getSettings(env, id);
         const plan = await todayPlan(env, mm2, { action: "plan" });
         if (!plan || plan.ready === false) return json({ ok: false, message: "Couldn't start: " + s((plan && (plan.message || plan.error)) || "setup isn't finished") });
+        // S755 (testing): optional { channels: ["facebook"] } reads only those; { groups: [{channel, id}] } reads just
+        // these joined groups this once (their targets aren't changed). No home pages or feeds when groups are given.
+        if (Array.isArray(b.channels) && b.channels.length) plan.channels = (plan.channels || []).filter((c) => b.channels.includes(c));
+        if (Array.isArray(b.groups) && b.groups.length) {
+          const pick = [];
+          for (const g of b.groups.slice(0, 20)) {
+            const row = await env.DB.prepare("SELECT channel, group_id, name, url FROM member_groups WHERE member_id=? AND channel=? AND group_id=?").bind(id, s(g.channel), s(g.id)).first();
+            if (row) pick.push({ platform: row.channel, id: row.group_id, name: row.name || row.group_id, url: row.url, rules: "unknown" });
+          }
+          if (!pick.length) return json({ ok: false, message: "None of those groups are in their joined list." });
+          plan.check_today = pick; plan.home = []; plan.feeds = [];
+        }
         const run = await startSweep(env, mm2, plan, st, "rerun");
         return json({ ok: true, run: run.id, jobs: run.jobs, off: run.off, stopped: live.length });
       }
