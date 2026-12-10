@@ -632,3 +632,11 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const fp = S.fromPosts({ posts: [{ text: "Pinned rules post", link: "https://www.facebook.com/groups/g/posts/1/", age: "" }, { text: "A", link: "https://www.facebook.com/groups/g/posts/2/", age: "5h" }, { text: "B no date", link: "https://www.facebook.com/groups/g/posts/3/", age: "" }, { text: "C", link: "https://www.facebook.com/groups/g/posts/4/", age: "2d" }, { text: "D no date at the end", link: "https://www.facebook.com/groups/g/posts/5/", age: "" }] }, add);
   ok("newest first: an undated post between two dated ones gets the older one's age as a bound; pinned top and tail stay undated", fp.linkAge.get("https://www.facebook.com/groups/g/posts/3/") === 2 && /POST \[L2\] · age: ≤2d/.test(fp.text) && !fp.linkAge.has("https://www.facebook.com/groups/g/posts/1/") && !fp.linkAge.has("https://www.facebook.com/groups/g/posts/5/") && add.group.inferred === 1 && add.group.undated === 2, JSON.stringify(add.group));
 }
+{
+  const S = await import(SRC + "/sweep.js");
+  const now = Date.parse("2026-12-10T12:00:00Z");
+  ok("dateDays reads Facebook's date tooltip", Math.round(S.dateDays("Thursday, December 10, 2026 at 8:35 AM", now) * 24) <= 4 && Math.round(S.dateDays("December 3 at 4:10 PM", now)) === 7 && S.dateDays("Like", now) === null && Math.round(S.dateDays("Monday, December 15 at 9:00 AM", now)) > 300);
+  const add = { dropped: {} };
+  const fp = S.fromPosts({ posts: [{ text: "Scrambled date, tooltip read", link: "https://www.facebook.com/groups/g/posts/9/", age: "", date: new Date(Date.now() - 2 * 864e5).toDateString().replace(/^(\w+) (\w+) (\d+) (\d+)$/, "Monday, $2 $3, $4 at 9:00 AM") }] }, add);
+  ok("a post with only a tooltip date gets an age", fp.linkAge.get("https://www.facebook.com/groups/g/posts/9/") >= 1 && add.group.undated === 0, JSON.stringify([...fp.linkAge]));
+}

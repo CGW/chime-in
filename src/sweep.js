@@ -386,6 +386,8 @@ export function fromPosts(pg, add) {
   let old = 0;
   // Newest first: a post with no age between two dated posts is no older than the dated post after it (S755,
   // Christopher's test: 5 of 18 posts had no date link). Pinned posts on top aren't between two, so left alone.
+  // Extension 0.8.0 also sends p.date, the full date from Facebook's tooltip when the age link was scrambled.
+  for (const p of posts) if (ageDays(p.age) == null && p.date) { const d = dateDays(p.date); if (d != null) p.age = d < 1 / 24 ? Math.max(1, Math.round(d * 1440)) + "m" : d < 1 ? Math.round(d * 24) + "h" : Math.floor(d) + "d"; }
   const dated = posts.map((p) => ageDays(p.age));
   const bound = posts.map((p, i) => {
     if (dated[i] != null || !i) return null;
@@ -599,6 +601,17 @@ export function fbNewest(u) {
   const url = s(u);
   if (!/facebook\.com\/groups\/[^/?#]+\/?(\?|$)/.test(url) || /sorting_setting=/.test(url)) return url;
   return url + (url.includes("?") ? "&" : "?") + "sorting_setting=CHRONOLOGICAL";
+}
+// "Thursday, December 10, 2026 at 8:35 AM", "December 3 at 4:10 PM" (Facebook's date tooltip) → days ago, or null.
+export function dateDays(t, nowMs = Date.now()) {
+  const x = s(t).replace(/^[A-Za-z]+day,\s*/, "").replace(/\s+at\s+/i, " ").trim();
+  if (!/\d/.test(x)) return null;
+  const y = new Date(nowMs).getUTCFullYear();
+  const withYear = (yr) => /\b\d{4}\b/.test(x) ? x : x.replace(/^([A-Za-z]+ \d{1,2})\b/, "$1, " + yr);
+  let ms = Date.parse(withYear(y));
+  if (isNaN(ms)) return null;
+  if (ms > nowMs + 864e5 && !/\b\d{4}\b/.test(x)) ms = Date.parse(withYear(y - 1));
+  return isNaN(ms) ? null : Math.max(0, (nowMs - ms) / 864e5);
 }
 // "3d", "48m", "5h", "2w", "3mo", "1y", "Just now", "Yesterday" (a link's text on Facebook, Instagram, LinkedIn) → days.
 export function ageDays(label) {

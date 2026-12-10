@@ -136,6 +136,18 @@ async function readPage(opts) {
           if (!link) link = a.href || "";
           if (t && t.length < 40 && ageRe.test(t)) { link = a.href || link; age = t; break; }
         }
+        // Some groups scramble the date link's own text and give it no address until hovered (S755). Remember its
+        // date link; hoverDates() below hovers it (read only, no click) and reads the date from Facebook's tooltip.
+        let cand = null;
+        if (!age) {
+          cand = anchors.concat(Array.from(el.querySelectorAll('a[role="link"]'))).find((a) => {
+            const h = a.getAttribute("href") || "";
+            const t = (a.innerText || "").trim();
+            // The post's date link: its address starts with "?" (or "#") until hovered, or is the post's own link.
+            // Its text can be empty until Facebook draws it, so only overly long text rules a link out.
+            return !/comment_id=/.test(h) && (/^[?#]/.test(h) || /\/(posts|permalink)/.test(h)) && t.length < 60 && a.getBoundingClientRect().height > 0;
+          }) || null;
+        }
         const key = keyOf(el, text);
         const prev = byKey.get(key);
         if (prev) {
@@ -143,23 +155,70 @@ async function readPage(opts) {
           if (text.length > prev.text.length) prev.text = text.slice(0, 4000);
           if (!prev.link && link) prev.link = link.slice(0, 400);
           if (!prev.age && age) prev.age = age;
+          if (!prev.age && !prev.date && cand) hoverQ.push({ p: prev, cand });
           continue;
         }
         const p = { text: text.slice(0, 4000), link: link.slice(0, 400), age };
         byKey.set(key, p);
         posts.push(p);
+        if (!age && cand) hoverQ.push({ p, cand });
         added++;
         const d = days(age);
         oldRun = d != null && P.stop_days && d > +P.stop_days ? oldRun + 1 : d != null ? 0 : oldRun;
       }
       return added;
     };
+    // "Thursday, December 10, 2026 at 8:35 AM" (or without the year) → days ago; null if it isn't a date.
+    const dateDays = (t) => {
+      const x = String(t || "").replace(/^[A-Za-z]+day,\s*/, "").replace(/\s+at\s+/i, " ").trim();
+      const y = new Date().getFullYear();
+      let ms = Date.parse(/\b\d{4}\b/.test(x) ? x : x.replace(/^([A-Za-z]+ \d{1,2})\b/, "$1, " + y));
+      if (ms > Date.now() + 864e5 && !/\b\d{4}\b/.test(x)) ms = Date.parse(x.replace(/^([A-Za-z]+ \d{1,2})\b/, "$1, " + (y - 1)));
+      return isNaN(ms) || !/\d/.test(x) ? null : Math.max(0, (Date.now() - ms) / 864e5);
+    };
+    const hoverQ = [];
+    let hovers = 0;
+    const hoverDates = async () => {
+      while (hoverQ.length) {
+        const { p, cand } = hoverQ.shift();
+        if (p.age || p.date || hovers >= +(P.hovers || 45) || Date.now() - t0 > budget - 6000 || !cand.isConnected) continue;
+        hovers++;
+        try {
+          const before = new Set(Array.from(document.querySelectorAll('[role="tooltip"]')).map((t) => t.innerText));
+          const r = cand.getBoundingClientRect(), at = { bubbles: true, clientX: r.x + 4, clientY: r.y + 4 };
+          for (const t of ["pointerover", "pointerenter", "mouseover", "mouseenter", "pointermove", "mousemove"]) cand.dispatchEvent(new (t.startsWith("pointer") ? PointerEvent : MouseEvent)(t, at));
+          let tip = "";
+          for (let k = 0; k < 8 && !tip; k++) {
+            await sleep(150);
+            const tips = Array.from(document.querySelectorAll('[role="tooltip"]')).map((t) => (t.innerText || "").trim()).filter((t) => t && /\d/.test(t) && t.length < 80);
+            tip = tips.find((t) => !before.has(t)) || "";
+          }
+          for (const t of ["pointerout", "pointerleave", "mouseout", "mouseleave"]) cand.dispatchEvent(new (t.startsWith("pointer") ? PointerEvent : MouseEvent)(t, { bubbles: true }));
+          // Focus (without scrolling) makes Facebook fill in the post's own address; then let go of it.
+          if (!/\/(posts|permalink)/.test(cand.href || "")) {
+            cand.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+            try { cand.focus({ preventScroll: true }); } catch (e) {}
+            await sleep(250);
+            try { cand.blur(); } catch (e) {}
+          }
+          const h = cand.href || "";
+          if (!p.link && /\/(posts|permalink)/.test(h) && !/comment_id=/.test(h)) p.link = h.slice(0, 400);
+          if (tip && dateDays(tip) != null) {
+            p.date = tip.slice(0, 80);
+            const d = dateDays(tip);
+            oldRun = P.stop_days && d > +P.stop_days ? oldRun + 1 : 0;
+          }
+        } catch (e) {}
+      }
+    };
     if (o.wait) await sleep(Math.min(o.wait, 8000));
     collect();
+    await hoverDates();
     for (let i = 0; i < steps && posts.length < maxPosts && Date.now() - t0 < budget; i++) {
       window.scrollBy(0, Math.round(window.innerHeight * 0.8));
       await sleep(+P.pause || 1300);
       const n = collect();
+      await hoverDates();
       still = n ? 0 : still + 1;
       // Newest first: a few older-than-wanted posts in a row means the rest are older too (pinned posts sit on top).
       if (P.stop_days && oldRun >= 4) break;
@@ -168,6 +227,7 @@ async function readPage(opts) {
     // One last pass for date links filled in by the nudge above.
     await sleep(600);
     collect();
+    await hoverDates();
   } else {
     for (let i = 0; i < (o.scrolls || 0); i++) {
       window.scrollTo(0, document.body.scrollHeight);
