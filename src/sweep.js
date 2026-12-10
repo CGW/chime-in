@@ -384,17 +384,27 @@ export function fromPosts(pg, add) {
   if (!posts.length) return null;
   const links = [], parts = [], linkAge = new Map(), seen = new Set();
   let old = 0;
-  for (const p of posts) {
+  // Newest first: a post with no age between two dated posts is no older than the dated post after it (S755,
+  // Christopher's test: 5 of 18 posts had no date link). Pinned posts on top aren't between two, so left alone.
+  const dated = posts.map((p) => ageDays(p.age));
+  const bound = posts.map((p, i) => {
+    if (dated[i] != null || !i) return null;
+    const before = dated.slice(0, i).some((x) => x != null);
+    const after = dated.slice(i + 1).find((x) => x != null);
+    return before && after != null ? after : null;
+  });
+  for (const [i, p] of posts.entries()) {
+    if (bound[i] != null) p.age = "≤" + (bound[i] < 1 ? Math.max(1, Math.round(bound[i] * 24)) + "h" : Math.ceil(bound[i]) + "d");
     const u = s(p.link).replace(/\?.*$/, "").replace(/#.*$/, "");
-    const d = ageDays(p.age);
+    const d = bound[i] != null ? bound[i] : ageDays(p.age);
     if (d != null && d > FRESH_DAYS) { old++; continue; }
     let tag = "";
     if (/^https:\/\//.test(u) && !seen.has(u)) { seen.add(u); tag = "L" + links.length; links.push(`[${tag}] ${u} ${s(p.age).replace(/\s+/g, " ").slice(0, 30)}`); if (d != null) linkAge.set(u, d); }
     parts.push(`=== POST${tag ? " [" + tag + "]" : " (no link)"} · age: ${s(p.age) || "not shown"} ===\n${s(p.text).slice(0, 4000)}`);
   }
   if (old && add) add.dropped[OLD] = (add.dropped[OLD] || 0) + old;
-  const undated = posts.filter((p) => ageDays(p.age) == null).length;
-  if (add) add.group = { total: posts.length, old, undated };
+  const undated = dated.filter((x) => x == null).length, inferred = bound.filter((x) => x != null).length;
+  if (add) add.group = { total: posts.length, old, undated: undated - inferred, inferred };
   return { text: parts.join("\n\n"), links, linkAge, total: posts.length, old };
 }
 

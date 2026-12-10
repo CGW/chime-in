@@ -575,7 +575,7 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const add = { dropped: {} };
   const fp = S.fromPosts({ posts: [{ text: "How do I find my first clients?", link: "https://www.facebook.com/groups/g1/posts/11/?__cft__[0]=x", age: "3d" }, { text: "Old pricing thread", link: "https://www.facebook.com/groups/g1/posts/12/", age: "3w" }, { text: "Undated post with words", link: "", age: "" }, { text: "Same link again", link: "https://www.facebook.com/groups/g1/posts/11/", age: "3d" }] }, add);
   ok("fromPosts: L numbers and ages from each post's own link, old posts left out before the AI", fp.links.length === 1 && /^\[L0\] https:\/\/www\.facebook\.com\/groups\/g1\/posts\/11\/ 3d$/.test(fp.links[0]) && /=== POST \[L0\] · age: 3d ===/.test(fp.text) && !/Old pricing/.test(fp.text) && /Undated post/.test(fp.text) && add.dropped["older than 14 days"] === 1 && fp.linkAge.get("https://www.facebook.com/groups/g1/posts/11/") === 3, JSON.stringify({ links: fp.links, add }));
-  ok("fromPosts: per-group counts for the run log", add.group && add.group.total === 4 && add.group.old === 1 && add.group.undated === 1, JSON.stringify(add.group));
+  ok("fromPosts: per-group counts for the run log", add.group && add.group.total === 4 && add.group.old === 1 && add.group.undated === 0 && add.group.inferred === 1, JSON.stringify(add.group));
   ok("fromPosts: no posts → the page text is used as before", S.fromPosts({ text: "x" }, { dropped: {} }) === null && S.fromPosts({ posts: [] }, { dropped: {} }) === null);
 
   // End to end: a 0.8.0 browser, one Facebook group, posts come back → newest-first job, card from the post's link.
@@ -625,4 +625,10 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   ok("#7: the old 'add them in Claude' advice is gone", !/add them in Claude/.test(bg) && /Targets → Add a community/.test(bg));
   ok("#8: readPage collects posts while scrolling, with link and age", /const collect = \(\) =>/.test(wk) && /posts\.push\(p\)/.test(wk) && /posts: posts\.slice\(0, 80\)/.test(wk) && /window\.scrollBy/.test(wk));
   ok("#8: only read-only nudges (no clicks) while reading posts", !/\.click\(\)/.test(wk.slice(wk.indexOf("async function readPage"), wk.indexOf("async function postSkoolComment"))));
+}
+{
+  const S = await import(SRC + "/sweep.js");
+  const add = { dropped: {} };
+  const fp = S.fromPosts({ posts: [{ text: "Pinned rules post", link: "https://www.facebook.com/groups/g/posts/1/", age: "" }, { text: "A", link: "https://www.facebook.com/groups/g/posts/2/", age: "5h" }, { text: "B no date", link: "https://www.facebook.com/groups/g/posts/3/", age: "" }, { text: "C", link: "https://www.facebook.com/groups/g/posts/4/", age: "2d" }, { text: "D no date at the end", link: "https://www.facebook.com/groups/g/posts/5/", age: "" }] }, add);
+  ok("newest first: an undated post between two dated ones gets the older one's age as a bound; pinned top and tail stay undated", fp.linkAge.get("https://www.facebook.com/groups/g/posts/3/") === 2 && /POST \[L2\] · age: ≤2d/.test(fp.text) && !fp.linkAge.has("https://www.facebook.com/groups/g/posts/1/") && !fp.linkAge.has("https://www.facebook.com/groups/g/posts/5/") && add.group.inferred === 1 && add.group.undated === 2, JSON.stringify(add.group));
 }
