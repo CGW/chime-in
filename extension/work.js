@@ -415,6 +415,23 @@ async function postComment(o) {
   document.execCommand("insertText", false, text);
   await sleep(700);
   if (!document.contains(ed) && document.activeElement && (document.activeElement.tagName === "TEXTAREA" || document.activeElement.isContentEditable)) ed = document.activeElement;
+  // Whichever box holds the text now is the one to check and send from; none does (the reading window isn't the
+  // focused window, so typing can miss): put the text into the current box the way a paste does, once.
+  const boxes = () => (o.editors || []).flatMap((sel) => Array.from(document.querySelectorAll(sel)).filter(visible));
+  const valOf = (e) => (e.tagName === "TEXTAREA" ? e.value : e.innerText);
+  const want = norm(text).slice(0, 40);
+  let hit = boxes().find((e) => norm(valOf(e)).includes(want));
+  if (!hit) {
+    const b = boxes()[0];
+    if (b && b.tagName === "TEXTAREA") {
+      b.focus();
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(b, text);
+      b.dispatchEvent(new Event("input", { bubbles: true }));
+      await sleep(700);
+      hit = boxes().find((e) => norm(valOf(e)).includes(want));
+    }
+  }
+  if (hit) ed = hit;
   const typed = norm(ed.value !== undefined && ed.tagName === "TEXTAREA" ? ed.value : ed.innerText);
   if (!typed.includes(norm(text).slice(0, 40))) {
     try { document.execCommand("selectAll"); document.execCommand("delete"); } catch (e) {}

@@ -44,6 +44,9 @@ function fbNotice(){if(fbOk)return Promise.resolve();if(fbWait)return fbWait;var
   fbWait=new Promise(function(res){d.addEventListener('close',function(){fbOk=true;fbWait=null;res();},{once:true});try{d.showModal()}catch(x){d.setAttribute('open','');}});return fbWait;}
 document.getElementById('fb-ok').addEventListener('click',function(){document.getElementById('fb-dlg').close();});
 function statusOf(ch,c){
+  // The extension's raw reason when it couldn't read the account name ("Account not read (background: …)") is for us,
+  // not the member (S757): signed in and on, just no name yet.
+  ['account','account_name','found'].forEach(function(k){if(/^Account not read \(/.test(c[k]||''))c[k]=k==='found'?'':'your account';});if(c.row&&/^Account not read \(/.test(c.row.account||''))c.row.account='Signed in (name not read yet: press Recheck)';
   if(busy[ch.id])return {t:c.enabled||busy[ch.id]==='on'?(ch.opensWindow?'Reading your '+ch.groupWord+' in a small Facebook window. Leave it open; it closes by itself (up to a minute or two).':'Checking…'):'Switching off…',busy:true};
   if(!c.enabled)return {t:c.state==='no_permission'?'Chrome didn’t get your OK. Switch on to try again.':'Off',cls:c.state==='no_permission'?'warn':''};
   if(c.state==='signed_out')return {t:'You’re not signed in to '+ch.label+' in this browser.',cls:'warn',signIn:true};
