@@ -706,6 +706,13 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const r0 = await DBs.prepare("SELECT status FROM ext_jobs WHERE id=?").bind(ids[0]).first();
   const r1 = await DBs.prepare("SELECT status, job FROM ext_jobs WHERE id=?").bind(ids[1]).first();
   const j1 = JSON.parse(r1.job);
+  // 429: tried again at the next tick (3 tries), then handed on.
+  const [id429] = await work.queueJobs(envS, "s1", [ss.ssStart("https://busy.substack.com/", { ch: "substack" }, { kind: "page", url: "https://busy.substack.com/", meta: { ch: "substack", step: "text" } })], "test:ss429");
+  globalThis.fetch = async () => new Response("slow down", { status: 429 });
+  const st429 = [];
+  for (let k = 0; k < 3; k++) { await ss.ssTick(envS, 5000, "s1"); const rr = await DBs.prepare("SELECT status, job FROM ext_jobs WHERE id=?").bind(id429).first(); st429.push(rr.status + (JSON.parse(rr.job).via ? ":ss" : ":ext")); }
+  globalThis.fetch = keep;
+  ok("tick: 'too many requests' waits for the next tick, twice, then goes to the extension", st429.join() === "pending:ss,pending:ss,pending:ext", st429.join());
   ok("tick: reads Substack from our server; a refusal (403) goes to the extension as a page read", n === 1 && r0.status === "done" && r1.status === "pending" && !j1.via && j1.kind === "page" && /^Substack answered 403/.test(j1.cloud_failed) && seen.length === 2, `${n} ${r0.status} ${r1.status} ${JSON.stringify(j1).slice(0, 120)}`);
 }
 {

@@ -83,7 +83,7 @@ export async function ssTick(env, budgetMs = 40_000, memberId = null, opts = {})
       const m = await env.DB.prepare("SELECT * FROM members WHERE id=?").bind(row.member_id).first();
       if (!m) { await env.DB.prepare("UPDATE ext_jobs SET status='failed', done_at=? WHERE id=?").bind(now(), row.id).run(); continue; }
       let host = ""; try { host = new URL(s(job.url)).hostname; } catch {}
-      if (blocked.has(host)) { if (await claim(env, row.id)) await giveUp(env, m, row, job, "Substack didn't let our server read it", saveResult); continue; }
+      if (blocked.has(host)) continue; // refused us this tick: the next tick tries again
       if (!(await claim(env, row.id))) continue; // another tick took it
       if (!first) await pause();
       first = false;
@@ -95,7 +95,10 @@ export async function ssTick(env, budgetMs = 40_000, memberId = null, opts = {})
         if (res.status === 403 || res.status === 429 || res.status === 503 || (res.ok && !json)) {
           blocked.add(host);
           if (opts.trace) opts.trace.push(`${res.status} ${host} (refused)`);
-          await giveUp(env, m, row, job, `Substack answered ${res.status}${res.ok ? " (not data)" : ""}`, saveResult);
+          // "Too many requests" from Substack is usually brief (11 Dec: two 429s, the same reads fine a minute
+          // later): try again at the next tick, 3 tries in all, then the extension (or fail).
+          if ((res.status === 429 || res.status === 503) && (row.tries || 0) + 1 < 3) await env.DB.prepare("UPDATE ext_jobs SET status='pending' WHERE id=?").bind(row.id).run();
+          else await giveUp(env, m, row, job, `Substack answered ${res.status}${res.ok ? " (not data)" : ""}`, saveResult);
           did++; continue;
         }
         r = res.ok ? { id: row.id, ok: true, status: res.status, body: body.slice(0, 1_500_000) } : { id: row.id, ok: false, status: res.status, error: `couldn't read (Substack answered ${res.status})` };
