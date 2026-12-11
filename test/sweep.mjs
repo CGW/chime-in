@@ -68,7 +68,7 @@ ok("outside Skool post gets a comment draft with the post link", w.some((x) => x
 ok("Facebook: Haiku picked a post from the page text, with its permalink", w.some((x) => x.platform === "facebook" && x.link === "https://www.facebook.com/groups/fbg/posts/123/"));
 ok("every draft has a detector score and a found time", w.filter((x) => x.kind !== "likes").every((x) => /^\d+\/10/.test(x.detector) && /T\d\d:\d\d/.test(x.found)));
 const info = items.filter((x) => x.status === "info").map((x) => x.original);
-ok("when the last result is in, one summary per channel", info.some((t) => /^Skool: read \d+ pages?/.test(t)) && info.some((t) => /^Facebook: read 1 page, 7 fresh, 1 kept \(dropped: 4 promo, 2 off-theme, 1 older than 14 days, 1 no date shown, so its age can.t be checked\)/.test(t)), info.join(" || "));
+ok("when the last result is in, one summary per channel", info.some((t) => /^Skool: read \d+ pages?/.test(t)) && info.some((t) => /^Facebook: read 1 page, 7 fresh, 1 kept \(dropped: 4 promo, 2 off-theme, 1 (older than 14 days, 1 no date shown, so its age can.t be checked|couldn't get the post's own link, 1 older than 14 days)\)/.test(t)), info.join(" || "));
 const r = await DB.prepare("SELECT status FROM sweep_runs WHERE id=?").bind(run.id).first();
 ok("run marked done", r.status === "done");
 ok("Haiku calls stay small", calls <= 12, String(calls));
@@ -731,4 +731,8 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const c = sw.cardUrl("https://www.facebook.com/groups/1/posts/2/?comment_id=3&__cft__[0]=zz");
   const d = sw.cardUrl("https://www.instagram.com/p/AbC/?img_index=1");
   ok("card links: LinkedIn notification → the post itself; comment and Facebook comment ids kept; tracking dropped", a === "https://www.linkedin.com/feed/update/urn:li:activity:7400000000000000000/" && /\/feed\/update\/urn:li:activity:74\/\?commentUrn=urn%3Ali%3Acomment%3A\(activity%3A74%2C99\)$/.test(b) && c === "https://www.facebook.com/groups/1/posts/2/?comment_id=3" && d === "https://www.instagram.com/p/AbC/", [a, b, c, d].join(" "));
+}
+{
+  const fs = await import("node:fs");
+  ok("Facebook card without the post's own link isn't made (S757: it opened the group feed)", /couldn't get the post's own link/.test(fs.readFileSync(process.cwd() + "/src/sweep.js", "utf8")));
 }

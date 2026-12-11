@@ -552,6 +552,9 @@ async function fromText(env, m, st, meta, job, r, add) {
         if (self || !isFinite(parseFloat(x.item_days)) || parseFloat(x.item_days) > x.post_days) x.item_days = x.post_days;
       } }
     if (!isFinite(parseFloat(x.post_days)) && !/^\d{4}-\d{2}-\d{2}/.test(s(x.post_date)) && linkAge.has(s(link).replace(/\?.*$/, ""))) { x.post_days = linkAge.get(s(link).replace(/\?.*$/, "")); if (!isFinite(parseFloat(x.item_days))) x.item_days = x.post_days; }
+    // One click to the post (11 Dec, Christopher): a Facebook group card whose post link couldn't be read would open
+    // the whole group feed instead, so it isn't made.
+    if (meta.ch === "facebook" && !/\/(posts|permalink)\/|story_fbid=|\/photo/.test(s(link))) { add.dropped["couldn't get the post's own link"] = (add.dropped["couldn't get the post's own link"] || 0) + 1; continue; }
     items.push({ platform: meta.ch, community: meta.name, post_title: s(x.post_title).slice(0, 140), post_author: s(x.post_author), kind: s(x.kind) || "comment", person: s(x.person), link: /^https:\/\//.test(link) ? link : job.url, post_date: dateOf(x.post_date, x.post_days), ...(isFinite(parseFloat(x.item_days)) ? { event_at: new Date(Date.now() - parseFloat(x.item_days) * 864e5).toISOString() } : {}), original: s(x.original).slice(0, 3000), context: s(x.context).slice(0, 400), draft: s(x.draft), tag: s(x.tag), bucket: meta.home ? "home" : "outreach", rule: meta.home ? "home" : "outside", ai_risk: s(x.ai_risk) || "low" });
   }
   // The AI was told the rule; code checks it too. A card with no age at all is left out (src/fresh.js).
