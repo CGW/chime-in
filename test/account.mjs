@@ -392,5 +392,7 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
 }
 {
   const { DM_COPY } = await import(process.cwd() + "/src/account.js");
+  { const src = (await import("node:fs")).readFileSync(process.cwd() + "/src/account.js", "utf8");
+    ok("DM card on the list: the link says 'Open the conversation' and the security reason is shown; approve says Approving… (S757)", /dm: isDmCard\(o\), why: isDmCard\(o\) \? DM_WHY/.test(src) && /d\.copy\.dm\?'Open the conversation ↗'/.test(src) && /d\.copy\.why\?' '\+d\.copy\.why/.test(src) && /what==='approve'\?'Approving…'/.test(src)); }
   ok("approving an Instagram DM explains why it's copied, not sent", /Instagram's security watches for messages sent by apps and can restrict your account/.test(DM_COPY("instagram")) && /Open the conversation/.test(DM_COPY("facebook")));
 }
