@@ -244,7 +244,7 @@ async function handleAccount2(request, env, url, path, m) {
         if (!plat || !text) return json({ error: "bad_input", message: "Facebook or Instagram link and text needed." }, 400);
         const rt = b.reply_to && b.reply_to.name ? { name: s(b.reply_to.name).slice(0, 80), text: s(b.reply_to.text).slice(0, 200) } : undefined;
         const { queueJobs } = await import("./work.js");
-        const ids = await queueJobs(env, id, [{ kind: "comment", url: link, text, ...POST_RECIPES[plat], ...(plat === "instagram" ? { visible: true } : {}), ...(rt && plat === "facebook" ? { reply_to: rt } : {}), approved_item: "owner-test" }], "test:post:" + new Date().toISOString());
+        const ids = await queueJobs(env, id, [{ kind: "comment", url: link, text, ...POST_RECIPES[plat], ...(plat === "instagram" ? { wide: true } : {}), ...(rt && plat === "facebook" ? { reply_to: rt } : {}), approved_item: "owner-test" }], "test:post:" + new Date().toISOString());
         return json({ ok: true, ids });
       }
       // S755: clear a member's "quiet group" marks on one channel and re-pick (groups dropped by the old Facebook reader
@@ -602,7 +602,11 @@ function storedScore(o, draft, it) {
   return { score: n, why: s(src).replace(/^\d+\/10\s*-\s*/, "") || "reads a bit like AI" };
 }
 // Will Approve post it for them (a 5-second countdown with Cancel), or only copy it (S757)?
-export const willPost = (o) => { const p = s(o && o.platform).toLowerCase(); if (!o || isDmCard(o) || !/^https:\/\//.test(s(o.link))) return false; return p === "skool" || ((p === "facebook" || p === "instagram") && !/promo|new post|own post|intro/i.test(s(o.kind))); };
+// Instagram "Post for me" is off until the extension opens its comment window wide (11 Dec test: the narrow window
+// gets Instagram's phone layout, which has no comment box: "couldn't find the comment box"). Needs extension 0.8.2
+// (doComment passes job.wide); until then Instagram comments are copied and opened, like DMs.
+export const IG_POST_FOR_ME = false;
+export const willPost = (o) => { const p = s(o && o.platform).toLowerCase(); if (!o || isDmCard(o) || !/^https:\/\//.test(s(o.link))) return false; return p === "skool" || ((p === "facebook" || (p === "instagram" && IG_POST_FOR_ME)) && !/promo|new post|own post|intro/i.test(s(o.kind))); };
 // A message (DM) card rather than a comment (S755).
 const isDmCard = (o) => /^dm$/i.test(s(o && o.kind)) || /messages$/i.test(s(o && o.community)) || /\/(direct|messages|messaging)\//.test(s(o && o.link));
 // Why a DM is copied instead of sent (S755, Christopher: "They'll be in their flow and wish they could just send a DM").
@@ -711,13 +715,13 @@ async function itemAction(env, m, b) {
     // types the approved reply into the post's comment box. Otherwise it's copied and the post opened.
     // S755: never for a DM (Instagram/Facebook messages): the extension only posts comments, so a DM is copied and its
     // conversation opened (an Instagram DM card sent to the comment poster failed "couldn't find the comment box").
-    else if (to2 === "approved" && POST_RECIPES[s(o.platform).toLowerCase()] && reply && /^https:\/\//.test(s(o.link)) && !isLike && !isNewPost && !/^dm$/i.test(s(o.kind)) && !/messages$/i.test(s(o.community)) && !/\/(direct|messages)\//.test(s(o.link)) && (limitHit = await canPostFor(env, m, s(o.platform).toLowerCase())) === true) {
+    else if (to2 === "approved" && POST_RECIPES[s(o.platform).toLowerCase()] && (s(o.platform).toLowerCase() !== "instagram" || IG_POST_FOR_ME) && reply && /^https:\/\//.test(s(o.link)) && !isLike && !isNewPost && !/^dm$/i.test(s(o.kind)) && !/messages$/i.test(s(o.community)) && !/\/(direct|messages)\//.test(s(o.link)) && (limitHit = await canPostFor(env, m, s(o.platform).toLowerCase())) === true) {
       const p = s(o.platform).toLowerCase(), rc = POST_RECIPES[p];
       const text = p === "instagram" && /reply/i.test(s(o.kind)) && o.person && !/^@/.test(reply) && !/\s/.test(s(o.person)) ? "@" + s(o.person).replace(/^@/, "") + " " + reply : reply;
       // S755 (EXT-BACKLOG #1): on Facebook, a reply to someone's comment goes under that comment, tagged (0.8.1+;
       // older extensions ignore reply_to and post a comment as before). Not for the post's own author.
       const replyTo = p === "facebook" && o.person && s(o.person).trim().toLowerCase() !== s(o.post_author).trim().toLowerCase() && !/^post$/i.test(s(o.kind)) ? { name: s(o.person), text: s(o.original).slice(0, 200) } : null;
-      const [id] = await queueJobs(env, m.id, [{ kind: "comment", url: o.link, text, ...rc, ...(replyTo ? { reply_to: replyTo } : {}), approved_item: String(o.n) }], "post:" + it.key);
+      const [id] = await queueJobs(env, m.id, [{ kind: "comment", url: o.link, text, ...rc, ...(s(o.platform).toLowerCase() === "instagram" ? { wide: true } : {}), ...(replyTo ? { reply_to: replyTo } : {}), approved_item: String(o.n) }], "post:" + it.key);
       if (id) { o.post_job = id; posting = true; }
     }
     else if (to2 === "approved" && isSkool && url && reply && !isLike && !isNewPost) {

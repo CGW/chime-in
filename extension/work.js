@@ -435,7 +435,7 @@ const COMMENT_CHANNELS = ["facebook", "instagram", "skool"];
 async function doComment(job, ch) {
   if (!COMMENT_CHANNELS.includes(ch.id)) return { ok: false, error: "posting isn't allowed on " + ch.label };
   if (!job.approved_item) return { ok: false, error: "posting needs an approved item" };
-  const res = await harvestInTab(job.url, postComment, 60000, true, "ISOLATED", [{ text: job.text, editors: job.editors || [], open: job.open || [], submit: job.submit || "", submit_text: job.submit_text || [], reply_to: job.reply_to && typeof job.reply_to === "object" ? job.reply_to : null }]);
+  const res = await harvestInTab(job.url, postComment, 60000, true, "ISOLATED", [{ text: job.text, editors: job.editors || [], open: job.open || [], submit: job.submit || "", submit_text: job.submit_text || [], reply_to: job.reply_to && typeof job.reply_to === "object" ? job.reply_to : null }], !!job.wide); // wide (0.8.2): Instagram's desktop layout has the comment box
   const r = res && typeof res === "object" && !Array.isArray(res) ? res : { posted: false, error: "no answer from the page" };
   return { ok: !!r.posted, posted: !!r.posted, already: !!r.already, note: r.note || undefined, error: r.error || undefined, status: 200, url: job.url, channel: ch.id };
 }
