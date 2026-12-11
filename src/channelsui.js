@@ -9,10 +9,10 @@ export const MIN_EXT = "0.7.0";
 export const CH_DEFS = [
   { id: "skool", label: "Skool", groupWord: "communities", signIn: "https://www.skool.com/login", switchUrl: "https://www.skool.com/settings", icon: "https://www.skool.com/favicon.ico" },
   { id: "facebook", label: "Facebook", groupWord: "groups", signIn: "https://www.facebook.com/", switchUrl: "https://www.facebook.com/", icon: "https://www.facebook.com/favicon.ico", opensWindow: true },
-  { id: "instagram", label: "Instagram", signIn: "https://www.instagram.com/accounts/login/", switchUrl: "https://www.instagram.com/", icon: "/icons/instagram.png" },
-  { id: "linkedin", label: "LinkedIn", signIn: "https://www.linkedin.com/login", switchUrl: "https://www.linkedin.com/feed/", icon: "https://www.linkedin.com/favicon.ico" },
-  { id: "youtube", label: "YouTube", signIn: "https://accounts.google.com/ServiceLogin?service=youtube&continue=https://www.youtube.com/", switchUrl: "https://www.youtube.com/account", icon: "https://www.youtube.com/favicon.ico" },
-  { id: "substack", label: "Substack", signIn: "https://substack.com/sign-in", switchUrl: "https://substack.com/settings", icon: "https://substack.com/favicon.ico" },
+  { id: "instagram", beta: true, label: "Instagram", signIn: "https://www.instagram.com/accounts/login/", switchUrl: "https://www.instagram.com/", icon: "/icons/instagram.png" },
+  { id: "linkedin", beta: true, label: "LinkedIn", signIn: "https://www.linkedin.com/login", switchUrl: "https://www.linkedin.com/feed/", icon: "https://www.linkedin.com/favicon.ico" },
+  { id: "youtube", beta: true, label: "YouTube", signIn: "https://accounts.google.com/ServiceLogin?service=youtube&continue=https://www.youtube.com/", switchUrl: "https://www.youtube.com/account", icon: "https://www.youtube.com/favicon.ico" },
+  { id: "substack", beta: true, label: "Substack", signIn: "https://substack.com/sign-in", switchUrl: "https://substack.com/settings", icon: "https://substack.com/favicon.ico" },
 ];
 
 // window.CI: talk to the extension in this browser. CI.ready() resolves {here, version, id} once bridge.js
@@ -61,7 +61,7 @@ function render(){
       var ic=el('span','chi');var img=el('img');img.src=ch.icon;img.alt='';img.width=24;img.height=24;img.referrerPolicy='no-referrer';img.onerror=function(){ic.textContent=ch.label.slice(0,2);};ic.appendChild(img);
       R.row.appendChild(ic);R.row.appendChild(R.tx);R.row.appendChild(R.act);R.row.appendChild(R.sw);list.appendChild(R.row);}
     R.row.className='chr'+(st.cls==='warn'&&c.enabled?' warn':'');
-    var tx=R.tx;tx.textContent='';tx.appendChild(el('p','chn',ch.label));var s=el('p','chs '+(st.cls||''));if(st.busy)s.appendChild(el('span','spin'));s.appendChild(document.createTextNode(st.t+' '));tx.appendChild(s);
+    var tx=R.tx;tx.textContent='';var nm=el('p','chn',ch.label);if(ch.beta){var bp=el('span','chbeta','Beta');bp.title='Still being tuned: reading and posting here may miss things.';nm.appendChild(bp);}tx.appendChild(nm);var s=el('p','chs '+(st.cls||''));if(st.busy)s.appendChild(el('span','spin'));s.appendChild(document.createTextNode(st.t+' '));tx.appendChild(s);
     if(st.signIn){var a=el('a',null,'Open '+ch.label);a.href=ch.signIn;a.target='_blank';a.rel='noopener';s.appendChild(a);s.appendChild(document.createTextNode(', sign in, then Recheck.'));}
     if(st.ready&&!busy[ch.id]){var sub=el('p','chm');sub.appendChild(document.createTextNode('Not you? '));var b2=el('a',null,'Switch account on '+ch.label);b2.href=ch.switchUrl;b2.target='_blank';b2.rel='noopener';sub.appendChild(b2);sub.appendChild(document.createTextNode(' in this browser, then Recheck.'));tx.appendChild(sub);}
     if(ch.opensWindow&&!c.enabled&&!busy[ch.id])s.appendChild(document.createTextNode('(Opens a small Facebook window for up to a minute or two to read your groups.)'));
@@ -106,7 +106,7 @@ export const CHANNELS_CSS = `<style>
 .chl{display:flex;flex-direction:column;gap:10px;max-width:760px}
 .chr{display:flex;align-items:center;gap:14px;border:1px solid var(--line);border-radius:14px;padding:14px 16px;background:#fff}.chr.warn{border-color:#F2C9A8;background:#FFFBF7}
 .chi{flex:0 0 28px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:6px;background:var(--soft);font-size:11px;font-weight:700;color:var(--mute)}.chi img{border-radius:5px}
-.cht{flex:1;min-width:0}.chn{font-weight:700}.chs{font-size:14.5px;color:var(--mute)}.chs.ok{color:#166534}.chs.warn{color:#9A3412}.chm{font-size:13px;color:var(--mute);margin-top:2px}
+.cht{flex:1;min-width:0}.chn{font-weight:700;display:flex;align-items:center;gap:8px}.chbeta{display:inline-block;padding:3px 10px;border-radius:999px;background:#FFEDD5;color:#9A3412;border:1px solid #FDBA74;font:800 12px/1.2 Inter,sans-serif;letter-spacing:.4px;text-transform:uppercase}.chs{font-size:14.5px;color:var(--mute)}.chs.ok{color:#166534}.chs.warn{color:#9A3412}.chm{font-size:13px;color:var(--mute);margin-top:2px}
 .cha{flex:none}.chsw{flex:0 0 52px}.swf{border:0;width:52px;height:44px;background:transparent;display:block;color-scheme:normal}
 .btnf{border:0;width:240px;height:48px;background:transparent;vertical-align:middle;color-scheme:normal}
 .ghost{padding:9px 14px;border-radius:10px;border:1px solid var(--line);background:#fff;font:600 14px Inter,sans-serif;color:var(--ink);cursor:pointer;white-space:nowrap}.ghost:disabled{opacity:.5;cursor:default}

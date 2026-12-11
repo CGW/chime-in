@@ -284,6 +284,7 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   const u = await import(SRC + "/channelsui.js");
   let okParse = true; try { new Function(u.CI_CLIENT + u.channelsListJs(u.CH_DEFS, u.MIN_EXT, "/setup/run")); } catch (e) { okParse = String(e); }
   ok("channels page script parses (server-drawn Channels, 0.7.0)", okParse === true && u.CH_DEFS.length === 6, String(okParse));
+  ok("Beta pill on Instagram, LinkedIn, YouTube, Substack only (S757)", u.CH_DEFS.filter((d) => d.beta).map((d) => d.id).join() === "instagram,linkedin,youtube,substack" && u.channelsListJs(u.CH_DEFS, u.MIN_EXT, "/x").includes("chbeta") && u.CHANNELS_CSS.includes(".chbeta"));
   const { versionLess } = await import(SRC + "/work.js");
   ok("version compare", versionLess("0.6.16", "0.7.0") && !versionLess("0.7.0", "0.7.0") && !versionLess("0.10.0", "0.7.0"), "");
 }
