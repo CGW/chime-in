@@ -362,7 +362,9 @@ async function igProfile(env, m, runId, meta, r, add) {
   add.read = 1;
   const seen = new Set();
   const posts = (pg.links || []).map((l) => l[0]).filter((u) => /instagram\.com\/(?:[^/]+\/)?(p|reel)\/[A-Za-z0-9_-]+/.test(u)).map((u) => u.replace(/\?.*$/, "")).filter((u) => (seen.has(u) ? false : seen.add(u)));
-  const pick = posts.slice(0, meta.home ? 3 : 2);
+  // Their own profile: 6, not 3 (11 Dec: pinned posts sit first on a profile, so the 3 "newest" were 2 pinned old
+  // posts and missed a comment on the real newest one). Old posts cost one read each and are dropped as old.
+  const pick = posts.slice(0, meta.home ? 6 : 2);
   if (!pick.length) { add.dropped["no posts visible on the profile"] = 1; return; }
   // Instagram builds its page only in a visible window: a background tab gave the reader raw page code (S755, in
   // Chrome and Brave alike, EXT-BACKLOG #10).
