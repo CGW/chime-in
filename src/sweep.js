@@ -454,6 +454,24 @@ async function ytVideos(env, m, runId, meta, r, add) {
 // Extension 0.8.0 sends Facebook group posts one by one ({text, link, age}), collected while it scrolled.
 // Posts whose own link says they're older than FRESH_DAYS are left out before any AI call (counted as old);
 // the rest become the page text, each headed by its L number and age, and lead the LINKS list.
+// The link a card opens (11 Dec, Christopher: "If we're going to do that it needs to be one click"): straight to
+// the post or comment. LinkedIn's notification links are "/feed/?highlightedUpdateUrn=<urn>", so cutting the query
+// left the bare feed; they become the post's own address. The parts that open a post at one comment are kept
+// (LinkedIn commentUrn/replyUrn, Facebook comment_id/reply_comment_id); everything else (tracking) is dropped.
+export function cardUrl(u) {
+  try {
+    const x = new URL(s(u));
+    const keep = (ks) => { const q = ks.filter((k) => x.searchParams.get(k)).map((k) => k + "=" + encodeURIComponent(x.searchParams.get(k))); return x.origin + x.pathname + (q.length ? "?" + q.join("&") : ""); };
+    if (/(^|\.)linkedin\.com$/.test(x.hostname)) {
+      const h = x.searchParams.get("highlightedUpdateUrn");
+      if (/^\/feed\/?$/.test(x.pathname) && /^urn:li:[a-zA-Z]+:/.test(s(h))) return "https://www.linkedin.com/feed/update/" + h + "/";
+      return keep(["commentUrn", "replyUrn"]);
+    }
+    if (/(^|\.)facebook\.com$/.test(x.hostname)) return keep(["comment_id", "reply_comment_id"]);
+    return x.origin + x.pathname;
+  } catch { return s(u).replace(/\?.*$/, ""); }
+}
+const bare = (u) => s(u).replace(/\?.*$/, "");
 export function fromPosts(pg, add) {
   const posts = Array.isArray(pg && pg.posts) ? pg.posts.filter((p) => p && s(p.text).trim()) : [];
   if (!posts.length) return null;
@@ -501,11 +519,11 @@ async function fromText(env, m, st, meta, job, r, add) {
   if (!fits(await listState(env, m.id, st), { platform: meta.ch })) { add.dropped[FULL] = (add.dropped[FULL] || 0) + 1; add.skipped = true; return []; }
   const host = (() => { try { return new URL(job.url).hostname.replace(/^www\./, ""); } catch { return ""; } })();
   const perma = /\/(posts|permalink|p|reel|feed\/update|watch|shorts|note|c-|p-)\b|\/groups\/[^/]+\/(posts|permalink)\//;
-  const links = fp ? fp.links.slice() : (pg.links || []).filter((l) => s(l[0]).includes(host.split(".").slice(-2).join(".")) && perma.test(s(l[0]))).slice(0, 120).map((l, i) => `[L${i}] ${l[0].replace(/\?.*$/, "")} ${s(l[1]).replace(/\s+/g, " ").slice(0, 60)}`);
+  const links = fp ? fp.links.slice() : (pg.links || []).map((l) => [cardUrl(l[0]), l[1]]).filter((l) => s(l[0]).includes(host.split(".").slice(-2).join(".")) && perma.test(bare(l[0]))).slice(0, 120).map((l, i) => `[L${i}] ${l[0]} ${s(l[1]).replace(/\s+/g, " ").slice(0, 60)}`);
   // Facebook scrambles the date in the post text, but each post's own link shows its age ("3d", "48m"); comment
   // links on the same post show newer ages, so a post's age is the oldest label on its links (10 Dec, Ina).
   const linkAge = new Map();
-  for (const l of pg.links || []) { const u = s(l[0]).replace(/\?.*$/, ""); const d = ageDays(l[1]); if (d != null && perma.test(u)) linkAge.set(u, Math.max(linkAge.get(u) ?? 0, d)); }
+  for (const l of pg.links || []) { const u = bare(cardUrl(l[0])); const d = ageDays(l[1]); if (d != null && perma.test(u)) linkAge.set(u, Math.max(linkAge.get(u) ?? 0, d)); }
   if (fp) for (const [u, d] of fp.linkAge) linkAge.set(u, d);
   const sot = await note(env, m.id, "SOT");
   const sys = pickSystem(sot, st);
@@ -590,7 +608,10 @@ async function dmInbox(env, m, st, meta, job, r, add) {
   const w = w0.filter((x) => { const d = parseFloat(x.days); const bad = isFinite(d) && d > FRESH_DAYS; if (bad) add.dropped[OLD] = (add.dropped[OLD] || 0) + 1; return !bad; });
   add.found = w.length;
   if (!w.length) { add.dropped["no messages waiting on you"] = 1; return []; }
-  return w.map((x) => { const li = /^\[?L(\d+)\]?$/.exec(s(x.link).trim()); const link = li && links[+li[1]] ? links[+li[1]].split(" ")[1] : job.url; return { status: "write-it-yourself", platform: meta.ch, community: LABEL[meta.ch] + " messages", kind: "DM", person: s(x.person).slice(0, 80), link, original: s(x.preview).slice(0, 500), ...(isFinite(parseFloat(x.days)) ? { event_at: new Date(Date.now() - parseFloat(x.days) * 864e5).toISOString() } : {}), context: `Waiting on you${x.when ? " since " + s(x.when) : ""}. Open the conversation to read it all and answer.`, draft: "", bucket: "home", rule: "home", ai_risk: "low" }; });
+  // No usable L number: the conversation whose inbox line shows the person's name (11 Dec, Christopher: a LinkedIn DM
+  // card opened the inbox, not the conversation).
+  const byName = (nm) => { const n = s(nm).toLowerCase().trim(); if (!n) return ""; const hit = links.find((l) => l.toLowerCase().includes(n)) || links.find((l) => n.split(/\s+/)[0].length > 2 && l.toLowerCase().includes(" " + n.split(/\s+/)[0])); return hit ? hit.split(" ")[1] : ""; };
+  return w.map((x) => { const li = /^\[?L(\d+)\]?$/.exec(s(x.link).trim()); const link = li && links[+li[1]] ? links[+li[1]].split(" ")[1] : byName(x.person) || job.url; return { status: "write-it-yourself", platform: meta.ch, community: LABEL[meta.ch] + " messages", kind: "DM", person: s(x.person).slice(0, 80), link, original: s(x.preview).slice(0, 500), ...(isFinite(parseFloat(x.days)) ? { event_at: new Date(Date.now() - parseFloat(x.days) * 864e5).toISOString() } : {}), context: `Waiting on you${x.when ? " since " + s(x.when) : ""}. Open the conversation to read it all and answer.`, draft: "", bucket: "home", rule: "home", ai_risk: "low" }; });
 }
 
 // ---------- promos ----------

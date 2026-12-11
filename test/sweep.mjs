@@ -723,3 +723,12 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const sw = fs.readFileSync(process.cwd() + "/src/sweep.js", "utf8"), acc = fs.readFileSync(process.cwd() + "/src/account.js", "utf8");
   ok("owner test runs don't email the member (S757)", /if \(!stats\.quiet\) await readyEmail/.test(sw) && /startSweep\(env, mm2, plan, st, "rerun", \{ quiet: true \}\)/.test(acc));
 }
+{
+  // S757: one click to the exact post, comment or conversation.
+  const sw = await import(SRC + "/sweep.js");
+  const a = sw.cardUrl("https://www.linkedin.com/feed/?highlightedUpdateUrn=urn%3Ali%3Aactivity%3A7400000000000000000&highlightedUpdateType=COMMENTED_ON_YOUR_UPDATE&showCommentBox=true");
+  const b = sw.cardUrl("https://www.linkedin.com/feed/update/urn:li:activity:74/?commentUrn=urn%3Ali%3Acomment%3A(activity%3A74%2C99)&dashCommentUrn=x&trk=y");
+  const c = sw.cardUrl("https://www.facebook.com/groups/1/posts/2/?comment_id=3&__cft__[0]=zz");
+  const d = sw.cardUrl("https://www.instagram.com/p/AbC/?img_index=1");
+  ok("card links: LinkedIn notification → the post itself; comment and Facebook comment ids kept; tracking dropped", a === "https://www.linkedin.com/feed/update/urn:li:activity:7400000000000000000/" && /\/feed\/update\/urn:li:activity:74\/\?commentUrn=urn%3Ali%3Acomment%3A\(activity%3A74%2C99\)$/.test(b) && c === "https://www.facebook.com/groups/1/posts/2/?comment_id=3" && d === "https://www.instagram.com/p/AbC/", [a, b, c, d].join(" "));
+}
