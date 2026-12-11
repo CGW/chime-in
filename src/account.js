@@ -240,10 +240,11 @@ async function handleAccount2(request, env, url, path, m) {
       // Only with the owner's yes for that exact text and place (it posts publicly under the member's name).
       if (path === "/account/admin/testpost") {
         const id = s(b.id), link = s(b.url), text = s(b.text).trim().slice(0, 3000);
-        if (!/^https:\/\/www\.facebook\.com\//.test(link) || !text) return json({ error: "bad_input", message: "Facebook link and text needed." }, 400);
+        const plat = /^https:\/\/www\.instagram\.com\//.test(link) ? "instagram" : /^https:\/\/www\.facebook\.com\//.test(link) ? "facebook" : "";
+        if (!plat || !text) return json({ error: "bad_input", message: "Facebook or Instagram link and text needed." }, 400);
         const rt = b.reply_to && b.reply_to.name ? { name: s(b.reply_to.name).slice(0, 80), text: s(b.reply_to.text).slice(0, 200) } : undefined;
         const { queueJobs } = await import("./work.js");
-        const ids = await queueJobs(env, id, [{ kind: "comment", url: link, text, ...POST_RECIPES.facebook, ...(rt ? { reply_to: rt } : {}), approved_item: "owner-test" }], "test:post:" + new Date().toISOString());
+        const ids = await queueJobs(env, id, [{ kind: "comment", url: link, text, ...POST_RECIPES[plat], ...(plat === "instagram" ? { visible: true } : {}), ...(rt && plat === "facebook" ? { reply_to: rt } : {}), approved_item: "owner-test" }], "test:post:" + new Date().toISOString());
         return json({ ok: true, ids });
       }
       // S755: clear a member's "quiet group" marks on one channel and re-pick (groups dropped by the old Facebook reader
