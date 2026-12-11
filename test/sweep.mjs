@@ -736,3 +736,7 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const fs = await import("node:fs");
   ok("Facebook card without the post's own link isn't made (S757: it opened the group feed)", /couldn't get the post's own link/.test(fs.readFileSync(process.cwd() + "/src/sweep.js", "utf8")));
 }
+{
+  const fs = await import("node:fs");
+  ok("Instagram posting types into the comment box that has the focus (Instagram swaps the box when clicked) (S757)", /Instagram swaps its comment box/.test(fs.readFileSync(process.cwd() + "/extension/work.js", "utf8")));
+}

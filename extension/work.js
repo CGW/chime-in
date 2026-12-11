@@ -407,8 +407,14 @@ async function postComment(o) {
   if (!rt || note) { ed.focus(); ed.click(); }
   else ed.focus();
   await sleep(500);
+  // Instagram swaps its comment box for a new one when it's clicked (11 Dec: the old box left the page and the text
+  // went into the new one, so the check read an empty box): type into, and check, the box that now has the focus.
+  const act = document.activeElement;
+  if (act && act !== ed && (act.tagName === "TEXTAREA" || act.isContentEditable)) ed = act;
+  else if (!document.contains(ed)) { for (const sel of o.editors || []) { const f = Array.from(document.querySelectorAll(sel)).filter(visible); if (f.length) { ed = f[0]; ed.focus(); break; } } }
   document.execCommand("insertText", false, text);
   await sleep(700);
+  if (!document.contains(ed) && document.activeElement && (document.activeElement.tagName === "TEXTAREA" || document.activeElement.isContentEditable)) ed = document.activeElement;
   const typed = norm(ed.value !== undefined && ed.tagName === "TEXTAREA" ? ed.value : ed.innerText);
   if (!typed.includes(norm(text).slice(0, 40))) {
     try { document.execCommand("selectAll"); document.execCommand("delete"); } catch (e) {}
