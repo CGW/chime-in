@@ -227,7 +227,7 @@ async function handleAccount2(request, env, url, path, m) {
       // that gives up doesn't stall the rest. Reads only (GET); results in /account/admin/jobs?recent=<site>.
       if (path === "/account/admin/testjobs") {
         const id = s(b.id);
-        const jobs = (Array.isArray(b.jobs) ? b.jobs : []).slice(0, 10).map((j) => ({ kind: j.kind === "page" ? "page" : "fetch", url: s(j.url), method: "GET", headers: j.headers && typeof j.headers === "object" ? j.headers : {}, timeout_ms: j.timeout_ms, visible: !!j.visible, links: !!j.links })).filter((j) => /^https:\/\//.test(j.url));
+        const jobs = (Array.isArray(b.jobs) ? b.jobs : []).slice(0, 10).map((j) => ({ kind: j.kind === "page" ? "page" : "fetch", url: s(j.url), method: "GET", headers: j.headers && typeof j.headers === "object" ? j.headers : {}, timeout_ms: j.timeout_ms, visible: !!j.visible, links: !!j.links, via: j.via === "ss" ? "ss" : undefined })).filter((j) => /^https:\/\//.test(j.url));
         if (!jobs.length) return json({ error: "no_jobs" }, 400);
         const { queueJobs } = await import("./work.js");
         const batch = "test:" + new Date().toISOString();
