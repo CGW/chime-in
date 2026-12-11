@@ -131,6 +131,8 @@ async function handleAccount2(request, env, url, path, m) {
       const q = (await env.DB.prepare(`SELECT member_id, status, COUNT(*) AS n, MIN(created) AS oldest, MAX(sent_at) AS last_sent FROM ext_jobs WHERE job LIKE '%"via":"cloud"%' AND status IN ('pending','sent') GROUP BY member_id, status`).all()).results;
       let trace = null;
       if (url.searchParams.get("tick")) { const { cloudTick } = await import("./cloud.js"); trace = []; const t = Date.now(); let ran = 0; try { ran = await cloudTick(env, 20000, s(url.searchParams.get("id")) || null, { trace }); } catch (e) { trace.push("THREW " + s(e && e.message)); } trace.push(`total ${Date.now() - t}ms ran ${ran}`); }
+      // S757: ?sstick=1&id= runs one traced Substack tick (src/sscloud.js).
+      if (url.searchParams.get("sstick")) { const { ssTick } = await import("./sscloud.js"); trace = trace || []; const t = Date.now(); let ran = 0; try { ran = await ssTick(env, 20000, s(url.searchParams.get("id")) || null, { trace }); } catch (e) { trace.push("SS THREW " + s(e && e.message)); } trace.push(`ss total ${Date.now() - t}ms ran ${ran}`); }
       return json({ queue: q, trace });
     }
     // One member's setup and extension state (owners, for helping someone stuck in setup).
