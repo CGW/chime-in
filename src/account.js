@@ -287,7 +287,7 @@ async function handleAccount2(request, env, url, path, m) {
           if (!pick.length) return json({ ok: false, message: "None of those groups are in their joined list." });
           plan.check_today = pick; plan.home = []; plan.feeds = [];
         }
-        const run = await startSweep(env, mm2, plan, st, "rerun");
+        const run = await startSweep(env, mm2, plan, st, "rerun", { quiet: true });
         return json({ ok: true, run: run.id, jobs: run.jobs, off: run.off, stopped: live.length });
       }
       // Skip a member's daily run today (10 Dec: an owner sent them an update instead). Stops any run still going and

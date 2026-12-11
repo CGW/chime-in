@@ -76,7 +76,7 @@ export function sweepJobs(plan, st) {
   return jobs;
 }
 
-export async function startSweep(env, m, plan, st, kind = "rerun") {
+export async function startSweep(env, m, plan, st, kind = "rerun", opts = {}) {
   const db = env.DB;
   const id = rid();
   // Only read channels switched on in the member's Chrome extension (its newest browser); say which are off.
@@ -94,7 +94,7 @@ export async function startSweep(env, m, plan, st, kind = "rerun") {
   const extVer = (ext.browsers && ext.browsers[0] && ext.browsers[0].version) || "";
   const jobs = sweepJobs({ ...plan, channels: on, fb_posts: verAtLeast(extVer, "0.8.0") }, st);
   const ids = await queueJobs(env, m.id, jobs, "sweep:" + id);
-  const stats = { ch: {}, likes: [], ...(skoolCloud && on.includes("skool") ? { skool_cloud: true } : {}) };
+  const stats = { ch: {}, likes: [], ...(skoolCloud && on.includes("skool") ? { skool_cloud: true } : {}), ...(opts.quiet ? { quiet: true } : {}) };
   for (const c of plan.channels || []) stats.ch[c] = { read: 0, failed: 0, found: 0, kept: 0, dropped: {} };
   for (const c of noGroups) if (stats.ch[c]) { stats.ch[c].nogroups = 1; const ge = ext.channels && ext.channels[c] && ext.channels[c].groups_error; if (ge) stats.ch[c].groups_error = s(ge).slice(0, 300); }
   if (noGroups.length) await askGroupList(env, m.id, noGroups).catch(() => {});
@@ -867,7 +867,8 @@ async function finishRun(env, m, run, st) {
   if (lines.length) await saveItems(env, m.id, st, lines, runId);
   // Every run gets its email (10 Dec, Christopher, after Kate's silent empty day: "Should a daily run with no cards
   // email members an explanation?" "Yes"). An empty run's email says, per channel, why nothing came up.
-  await readyEmail(env, m, on.total, on.today, on.total ? [] : lines.map((l) => l.original)).catch(() => {});
+  // Owner test runs (/account/admin/run) don't email (11 Dec, Christopher: "Two alerts back to back?").
+  if (!stats.quiet) await readyEmail(env, m, on.total, on.today, on.total ? [] : lines.map((l) => l.original)).catch(() => {});
 }
 // "Your list is ready": so they can close the tab and come back.
 async function readyEmail(env, m, kept, onToday = 0, why = []) {

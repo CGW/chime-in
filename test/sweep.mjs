@@ -708,3 +708,8 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const j1 = JSON.parse(r1.job);
   ok("tick: reads Substack from our server; a refusal (403) goes to the extension as a page read", n === 1 && r0.status === "done" && r1.status === "pending" && !j1.via && j1.kind === "page" && /^Substack answered 403/.test(j1.cloud_failed) && seen.length === 2, `${n} ${r0.status} ${r1.status} ${JSON.stringify(j1).slice(0, 120)}`);
 }
+{
+  const fs = await import("node:fs");
+  const sw = fs.readFileSync(process.cwd() + "/src/sweep.js", "utf8"), acc = fs.readFileSync(process.cwd() + "/src/account.js", "utf8");
+  ok("owner test runs don't email the member (S757)", /if \(!stats\.quiet\) await readyEmail/.test(sw) && /startSweep\(env, mm2, plan, st, "rerun", \{ quiet: true \}\)/.test(acc));
+}
