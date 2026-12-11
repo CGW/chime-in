@@ -359,7 +359,10 @@ async function igProfile(env, m, runId, meta, r, add) {
   if (!pick.length) { add.dropped["no posts visible on the profile"] = 1; return; }
   // Instagram builds its page only in a visible window: a background tab gave the reader raw page code (S755, in
   // Chrome and Brave alike, EXT-BACKLOG #10).
-  const jobs = pick.map((u) => ({ kind: "page", url: u, visible: true, wait: 2500, scrolls: 1, links: true, meta: { ...meta, step: "text", what: meta.home ? "one of their own Instagram posts: comments waiting for their answer" : "one Instagram post from an account they follow: only if posted in the last " + FRESH_DAYS + " days" } }));
+  // wide (extension 0.8.0+): a 1280-wide window gets Instagram's desktop layout, which shows the comments and the
+  // whole caption; the 560-wide window got the phone layout ("... more", "View all 4 comments") and no comment
+  // text (S757, Christopher's reel DgqB4c4AOZp: 4 comments, none read).
+  const jobs = pick.map((u) => ({ kind: "page", url: u, visible: true, wide: true, wait: 3000, scrolls: 1, links: true, meta: { ...meta, step: "text", what: meta.home ? "one of their own Instagram posts: comments waiting for their answer" : "one Instagram post from an account they follow: only if posted in the last " + FRESH_DAYS + " days" } }));
   await queueJobs(env, m.id, jobs, "sweep:" + runId);
   await env.DB.prepare("UPDATE sweep_runs SET total=total+? WHERE id=?").bind(jobs.length, runId).run();
 }

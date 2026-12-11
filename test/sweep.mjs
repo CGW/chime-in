@@ -669,3 +669,9 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   ok("Facebook reply: finds 'Comment by <name>', clicks its Reply, types after Facebook's tag, falls back to @-suggestion", /startsWith\("comment by " \+ nm\)/.test(wk) && /replyBtn\.click\(\)/.test(wk) && /"@" \+ rt\.name\.split\(" "\)\[0\]/.test(wk) && /role="listbox"\] \[role="option"\]/.test(wk));
   ok("server sends reply_to for Facebook comment replies (not the post's own author) and passes it to the extension; the note reaches the card", /reply_to: replyTo/.test(acc) && /reply_to: j\.reply_to/.test(wj) && /s\(r\.note\)\.slice\(0, 200\)/.test(wj));
 }
+{
+  // S757: Instagram post pages in a wide window (desktop layout shows comments and the whole caption).
+  const fs = await import("node:fs");
+  const sw = fs.readFileSync(process.cwd() + "/src/sweep.js", "utf8"), wk = fs.readFileSync(process.cwd() + "/extension/work.js", "utf8"), wj = fs.readFileSync(process.cwd() + "/src/work.js", "utf8");
+  ok("Instagram post pages are read in a wide window; the job keeps wide; the extension honours it", /visible: true, wide: true, wait: 3000/.test(sw) && /wide: j\.wide \? true/.test(wj) && /!!job\.wide\)/.test(wk));
+}
