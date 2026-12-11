@@ -12,6 +12,7 @@
 // Nothing is ever posted here. Posting only happens when the member clicks Approve in the app.
 
 import { queueJobs, versionLess } from "./work.js";
+import { ssStart, ssPubOf } from "./sscloud.js";
 import { FRESH_DAYS, FRESH_MS, tooOld, OLD, NO_DATE } from "./fresh.js";
 import { call, judge, system, REWRITE_AT, WARN_AT, humanize } from "./compare.js";
 
@@ -45,7 +46,9 @@ export function sweepJobs(plan, st) {
     else if (h.platform === "instagram") add({ kind: "page", url: h.url || "https://www.instagram.com/" + String(h.id).replace(/^@/, "") + "/", links: true, visible: true, wait: 2500, meta: { ...meta, step: "ig_profile" } });
     else if (h.platform === "linkedin") add({ kind: "page", url: "https://www.linkedin.com/notifications/", visible: true, scrolls: 3, wait: 2000, links: true, meta: { ...meta, step: "text", what: "notifications: comments, replies and mentions on their own LinkedIn posts" } });
     else if (h.platform === "youtube") add({ kind: "page", url: (h.url || "https://www.youtube.com/" + h.id).replace(/\/$/, "") + "/videos", links: true, wait: 2000, meta: { ...meta, step: "yt_videos" } });
-    else if (h.platform === "facebook" || h.platform === "substack") add({ kind: "page", url: h.url, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "their own page: comments waiting on their recent posts" } });
+    else if (h.platform === "facebook") add({ kind: "page", url: h.url, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "their own page: comments waiting on their recent posts" } });
+    // Substack in the cloud (src/sscloud.js, S757): their publication's recent posts and comments, no Chrome needed.
+    else if (h.platform === "substack") { const u = h.url || (h.id ? "https://substack.com/@" + String(h.id).replace(/^@/, "") : ""); const fb = { kind: "page", url: u, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "their own page: comments waiting on their recent posts" } }; const j = ssStart(u, meta, fb); if (j) add(j); }
   }
   for (const g of plan.check_today || []) {
     if (!chans.has(g.platform)) continue;
@@ -56,7 +59,8 @@ export function sweepJobs(plan, st) {
     else if (g.platform === "facebook" && plan.fb_posts) add({ kind: "page", url: fbNewest(g.url), visible: true, max_ms: 110000, wait: 2500, links: true, posts: FB_POSTS, min_version: "0.8.0", meta: { ...meta, step: "text", what: "a Facebook group feed, newest first: posts up to " + FRESH_DAYS + " days old" } });
     else if (g.platform === "facebook") add({ kind: "page", url: g.url, scrolls: 4, links: true, wait: 1500, meta: { ...meta, step: "text", what: "a Facebook group feed: posts up to " + FRESH_DAYS + " days old" } });
     else if (g.platform === "instagram") add({ kind: "page", url: g.url || "https://www.instagram.com/" + String(g.id).replace(/^@/, "") + "/", links: true, visible: true, wait: 2500, meta: { ...meta, step: "ig_profile" } });
-    else if (g.platform === "substack" && !/^https:\/\/([a-z0-9-]+\.)?substack\.com\//i.test(s(g.url))) continue; // own-domain newsletters: not readable by the extension yet
+    // Substack in the cloud (S757), including newsletters on their own domain; the extension is the fallback.
+    else if (g.platform === "substack") { const u = s(g.url) || (g.id ? (/\./.test(s(g.id)) ? "https://" + s(g.id).replace(/^https?:\/\//, "") : "https://substack.com/@" + s(g.id).replace(/^@/, "")) : ""); const j = ssStart(u, meta, { kind: "page", url: u, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "recent posts from an account they follow: up to " + FRESH_DAYS + " days old" } }); if (j) add(j); }
     else add({ kind: "page", url: g.url, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "recent posts from an account they follow: up to " + FRESH_DAYS + " days old" } });
   }
   // DMs: people waiting on them. Skool through its own data (no window); the others from the inbox page.
@@ -151,6 +155,9 @@ export async function sweepResult(env, m, jobRow, r) {
     else if (meta.step === "skool_dms") await skoolDms(env, m, runId, meta, r, add);
     else if (meta.step === "skool_dm_thread") items.push(...await skoolDmThread(env, m, st, meta, r, add));
     else if (meta.step === "dm_inbox") items.push(...await dmInbox(env, m, st, meta, job, r, add));
+    else if (meta.step === "ss_profile") await ssProfile(env, m, runId, meta, job, r, add);
+    else if (meta.step === "ss_archive") await ssArchive(env, m, runId, meta, job, r, add);
+    else if (meta.step === "ss_post") items.push(...await ssPost(env, m, st, meta, r, add));
   } catch (e) { add.failed = 1; add.dropped["error: " + s(e && e.message).slice(0, 80)] = 1; }
   // "kept" = cards that really went on the list: the daily limit and duplicates are applied when saving.
   const sv = items.length ? await saveItems(env, m.id, st, items, runId) : { saved: 0, full: 0, dup: 0 };
@@ -365,6 +372,58 @@ async function igProfile(env, m, runId, meta, r, add) {
   const jobs = pick.map((u) => ({ kind: "page", url: u, visible: true, wide: true, wait: 3000, scrolls: 1, links: true, meta: { ...meta, step: "text", what: meta.home ? "one of their own Instagram posts: comments waiting for their answer. Under a comment, \"View all N replies\" means it already has replies (on their own post, usually theirs): skip those comments unless the replies are shown and none is theirs" : "one Instagram post from an account they follow: only if posted in the last " + FRESH_DAYS + " days" } }));
   await queueJobs(env, m.id, jobs, "sweep:" + runId);
   await env.DB.prepare("UPDATE sweep_runs SET total=total+? WHERE id=?").bind(jobs.length, runId).run();
+}
+
+// ---------- Substack in the cloud (src/sscloud.js, S757) ----------
+// A writer's profile → their publication's recent posts.
+async function ssProfile(env, m, runId, meta, job, r, add) {
+  let j; try { j = JSON.parse(s(r.body)); } catch { add.failed = 1; add.dropped["couldn't read the Substack profile"] = 1; return; }
+  const base = ssPubOf(j);
+  if (!base) { add.read = 1; add.dropped["no Substack publication on this profile"] = 1; return; }
+  const nj = ssStart(base, { ...meta, step: undefined }, job.fallback);
+  if (!nj) return;
+  await queueJobs(env, m.id, [nj], "sweep:" + runId);
+  await env.DB.prepare("UPDATE sweep_runs SET total=total+1 WHERE id=?").bind(runId).run();
+}
+// A publication's archive → the comments of its posts from the last FRESH_DAYS days (their own: only posts with comments).
+export function ssPick(posts, home, nowMs = Date.now()) {
+  const fresh = (Array.isArray(posts) ? posts : []).filter((p) => p && p.id && nowMs - Date.parse(p.post_date) <= FRESH_MS);
+  return { fresh, pick: (home ? fresh.filter((p) => (p.comment_count || 0) > 0) : fresh).slice(0, home ? 4 : 3) };
+}
+async function ssArchive(env, m, runId, meta, job, r, add) {
+  let posts; try { posts = JSON.parse(s(r.body)); } catch { add.failed = 1; add.dropped["couldn't read the Substack posts"] = 1; return; }
+  if (!Array.isArray(posts)) posts = (posts && posts.posts) || [];
+  add.read = 1;
+  const { fresh, pick } = ssPick(posts, meta.home);
+  add.found = fresh.length;
+  if (!fresh.length) { add.dropped[posts.length ? "no posts from the last " + FRESH_DAYS + " days" : "no posts"] = 1; return; }
+  if (!pick.length) { add.dropped["no comments on your recent posts"] = 1; return; }
+  const jobs = pick.map((p) => ({ kind: "fetch", via: "ss", url: `${meta.base}/api/v1/post/${p.id}/comments?all_comments=true&sort=newest_first`, meta: { ...meta, step: "ss_post", post: { title: s(p.title).slice(0, 200), link: s(p.canonical_url) || `${meta.base}/p/${s(p.slug)}`, date: s(p.post_date), author: s((p.publishedBylines || [])[0] && p.publishedBylines[0].name) || s(meta.name), text: s(p.truncated_body_text || p.description || p.subtitle).slice(0, 1500), comments: +p.comment_count || 0 } } }));
+  await queueJobs(env, m.id, jobs, "sweep:" + runId);
+  await env.DB.prepare("UPDATE sweep_runs SET total=total+? WHERE id=?").bind(jobs.length, runId).run();
+}
+const ssAgo = (d, nowMs = Date.now()) => { const x = (nowMs - Date.parse(d)) / 86400000; return !isFinite(x) ? "" : x < 1 / 24 ? Math.max(1, Math.round(x * 1440)) + "m" : x < 1 ? Math.round(x * 24) + "h" : Math.floor(x) + "d"; };
+// One post and its comments → the same post-by-post page the Facebook reader makes, then picked and drafted.
+export function ssPage(post, comments, nowMs = Date.now()) {
+  const P = post || {};
+  const out = [{ text: `${s(P.title)}\nby ${s(P.author)}${P.comments ? ` · ${P.comments} comments` : ""}\n\n${s(P.text)}`, link: s(P.link), age: ssAgo(P.date, nowMs) }];
+  const walk = (cs, parent, depth) => {
+    for (const c of cs || []) {
+      if (!c || c.deleted || out.length > 60) continue;
+      const kids = (c.children || []).filter((k) => k && !k.deleted);
+      const writer = s(c.name) && s(c.name) === s(P.author);
+      out.push({ text: `COMMENT by ${s(c.name)}${writer ? " (the post's writer)" : ""}${parent ? ` (replying to ${parent})` : ""} on "${s(P.title)}"${kids.length ? ` · ${kids.length} repl${kids.length === 1 ? "y" : "ies"} below` : ""}\n${s(c.body).slice(0, 1500)}`, link: `${s(P.link).replace(/\/$/, "")}/comment/${c.id}`, age: ssAgo(c.date, nowMs) });
+      if (depth < 2) walk(c.children, s(c.name), depth + 1);
+    }
+  };
+  walk(comments, "", 0);
+  return out;
+}
+async function ssPost(env, m, st, meta, r, add) {
+  let j; try { j = JSON.parse(s(r.body)); } catch { j = {}; }
+  const P = meta.post || {};
+  const what = meta.home ? "one of their own Substack posts with its comments: comments and questions waiting for their answer (a comment with replies below may already be answered)" : "one Substack post by a writer they follow, with its comments: a comment on the post, or a reply to a commenter, where their expertise helps";
+  return await fromText(env, m, st, { ...meta, what }, { url: s(P.link) }, { body: JSON.stringify({ posts: ssPage(P, j.comments || []) }) }, add);
 }
 
 // YouTube channel: open the 2 newest videos to read their comments.

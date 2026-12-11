@@ -910,7 +910,12 @@ export default {
   async scheduled(event, env, ctx) {
     if (!isBeta(env)) return;
     await ensureSchema(env.DB);
-    if (event && event.cron === "* * * * *") { ctx.waitUntil(import("./cloud.js").then((c) => c.cloudTick(env, 50_000)).catch((e) => console.warn("cloudTick", e && e.message))); return; }
+    if (event && event.cron === "* * * * *") {
+      ctx.waitUntil(import("./cloud.js").then((c) => c.cloudTick(env, 50_000)).catch((e) => console.warn("cloudTick", e && e.message)));
+      // Substack's public pages, read by our server (src/sscloud.js, S757).
+      ctx.waitUntil(import("./sscloud.js").then((c) => c.ssTick(env, 40_000)).catch((e) => console.warn("ssTick", e && e.message)));
+      return;
+    }
     ctx.waitUntil(dailySweeps(env));
   },
 };

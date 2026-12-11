@@ -675,3 +675,36 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const sw = fs.readFileSync(process.cwd() + "/src/sweep.js", "utf8"), wk = fs.readFileSync(process.cwd() + "/extension/work.js", "utf8"), wj = fs.readFileSync(process.cwd() + "/src/work.js", "utf8");
   ok("Instagram post pages are read in a wide window; the job keeps wide; the extension honours it", /visible: true, wide: true, wait: 3000/.test(sw) && /wide: j\.wide \? true/.test(wj) && /!!job\.wide\)/.test(wk));
 }
+{
+  // S757: Substack in the cloud.
+  const ss = await import(SRC + "/sscloud.js");
+  const sw = await import(SRC + "/sweep.js");
+  const work = await import(SRC + "/work.js");
+  ok("Substack addresses: publication base, @handle, substack.com itself", ss.ssBase("https://jane.substack.com/p/x") === "https://jane.substack.com" && ss.ssBase("https://janedoe.com/") === "https://janedoe.com" && ss.ssBase("https://substack.com/@jane") === "" && ss.ssHandle("https://substack.com/@jane") === "jane" && ss.ssHandle("@jane") === "jane");
+  const a = ss.ssStart("https://jane.substack.com/", { ch: "substack" }, { kind: "page", url: "https://jane.substack.com/" });
+  const b = ss.ssStart("https://substack.com/@jane", { ch: "substack" }, { kind: "page", url: "https://substack.com/@jane" });
+  const c = ss.ssStart("https://janedoe.com/", { ch: "substack" }, { kind: "page", url: "https://janedoe.com/" });
+  ok("first cloud read: archive for a publication, profile for a writer; own domains get no extension fallback", a.via === "ss" && /\/api\/v1\/archive\?sort=new&limit=12$/.test(a.url) && a.meta.step === "ss_archive" && a.fallback && b.meta.step === "ss_profile" && /public_profile$/.test(b.url) && c.fallback === undefined);
+  ok("profile → publication (subdomain or custom domain)", ss.ssPubOf({ primaryPublication: { subdomain: "jane" } }) === "https://jane.substack.com" && ss.ssPubOf({ primaryPublication: { subdomain: "jane", custom_domain: "janedoe.com" } }) === "https://janedoe.com");
+  const T = Date.parse("2026-12-11T12:00:00Z"), D = (d) => new Date(T - d * 86400000).toISOString();
+  const pk = sw.ssPick([{ id: 1, post_date: D(2), comment_count: 3 }, { id: 2, post_date: D(5), comment_count: 0 }, { id: 3, post_date: D(30), comment_count: 9 }], true, T);
+  ok("archive: only posts from the last 14 days; on their own, only posts with comments", pk.fresh.length === 2 && pk.pick.map((p) => p.id).join() === "1" && sw.ssPick([{ id: 2, post_date: D(5) }], false, T).pick.length === 1);
+  const pg = sw.ssPage({ title: "Pricing", author: "Jane", link: "https://jane.substack.com/p/pricing", date: D(2), text: "Body", comments: 2 }, [{ id: 11, name: "Ana", body: "How do I price?", date: D(1), children: [{ id: 12, name: "Jane", body: "Good q", date: D(0.5), children: [] }] }], T);
+  ok("post page: the post, then each comment with its own link and age; the writer's replies are marked", pg.length === 3 && pg[0].age === "2d" && pg[1].link === "https://jane.substack.com/p/pricing/comment/11" && /COMMENT by Ana on "Pricing" · 1 reply below/.test(pg[1].text) && /Jane \(the post's writer\) \(replying to Ana\)/.test(pg[2].text) && pg[2].age === "12h");
+  // The extension never takes Substack cloud reads; the tick reads them; a refusal hands the read to the extension.
+  const DBs = DB, envS = env;
+  await DBs.prepare("INSERT INTO members (id,key,email,access,active,created) VALUES ('s1','ks','s@example.com','owner',1,?)").bind(new Date().toISOString()).run();
+  const ids = await work.queueJobs(envS, "s1", [a, ss.ssStart("https://other.substack.com/", { ch: "substack" }, { kind: "page", url: "https://other.substack.com/", meta: { ch: "substack", step: "text" } })], "test:ss");
+  const j0 = JSON.parse((await DBs.prepare("SELECT job FROM ext_jobs WHERE id=?").bind(ids[0]).first()).job);
+  ok("queued with via:ss and its fallback kept", j0.via === "ss" && j0.fallback && j0.fallback.url === "https://jane.substack.com/");
+  ss.setSsPauseForTests(async () => {});
+  const seen = [];
+  const keep = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { seen.push(String(url)); if (String(url).includes("other.substack.com")) return new Response("<html>Just a moment</html>", { status: 403 }); return new Response("[]", { status: 200 }); };
+  const n = await ss.ssTick(envS, 5000, "s1");
+  globalThis.fetch = keep;
+  const r0 = await DBs.prepare("SELECT status FROM ext_jobs WHERE id=?").bind(ids[0]).first();
+  const r1 = await DBs.prepare("SELECT status, job FROM ext_jobs WHERE id=?").bind(ids[1]).first();
+  const j1 = JSON.parse(r1.job);
+  ok("tick: reads Substack from our server; a refusal (403) goes to the extension as a page read", n === 1 && r0.status === "done" && r1.status === "pending" && !j1.via && j1.kind === "page" && /^Substack answered 403/.test(j1.cloud_failed) && seen.length === 2, `${n} ${r0.status} ${r1.status} ${JSON.stringify(j1).slice(0, 120)}`);
+}
