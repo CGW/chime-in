@@ -380,12 +380,20 @@ async function ssProfile(env, m, runId, meta, job, r, add) {
   let j; try { j = JSON.parse(s(r.body)); } catch { add.failed = 1; add.dropped["couldn't read the Substack profile"] = 1; return; }
   const base = ssPubOf(j);
   if (!base) { add.read = 1; add.dropped["no Substack publication on this profile"] = 1; return; }
-  const nj = ssStart(base, { ...meta, step: undefined }, job.fallback);
+  const pub = j.primaryPublication || ((j.publicationUsers || []).map((x) => x && x.publication).find(Boolean)) || {};
+  const nj = ssStart(base, { ...meta, step: undefined, ...(pub.name ? { name: s(pub.name).slice(0, 80) } : {}) }, job.fallback);
   if (!nj) return;
   await queueJobs(env, m.id, [nj], "sweep:" + runId);
   await env.DB.prepare("UPDATE sweep_runs SET total=total+1 WHERE id=?").bind(runId).run();
 }
 // A publication's archive → the comments of its posts from the last FRESH_DAYS days (their own: only posts with comments).
+export function ssPubName(posts) {
+  for (const p of Array.isArray(posts) ? posts : []) for (const b of (p && p.publishedBylines) || []) for (const u of (b && b.publicationUsers) || []) {
+    const pub = u && u.publication;
+    if (pub && pub.name && (!p.publication_id || pub.id === p.publication_id)) return s(pub.name).slice(0, 80);
+  }
+  return "";
+}
 export function ssPick(posts, home, nowMs = Date.now()) {
   const fresh = (Array.isArray(posts) ? posts : []).filter((p) => p && p.id && nowMs - Date.parse(p.post_date) <= FRESH_MS);
   return { fresh, pick: (home ? fresh.filter((p) => (p.comment_count || 0) > 0) : fresh).slice(0, home ? 4 : 3) };
@@ -397,6 +405,9 @@ async function ssArchive(env, m, runId, meta, job, r, add) {
   const { fresh, pick } = ssPick(posts, meta.home);
   add.found = fresh.length;
   if (!fresh.length) { add.dropped[posts.length ? "no posts from the last " + FRESH_DAYS + " days" : "no posts"] = 1; return; }
+  // The newsletter's own name for the card (11 Dec, Christopher: cards said "aiandcapital.substack.com", not "AI and Capital").
+  const pubName = ssPubName(posts) || (/\./.test(s(meta.name)) ? "" : s(meta.name));
+  if (pubName) meta = { ...meta, name: pubName };
   if (!pick.length) { add.dropped["no comments on your recent posts"] = 1; return; }
   const jobs = pick.map((p) => ({ kind: "fetch", via: "ss", url: `${meta.base}/api/v1/post/${p.id}/comments?all_comments=true&sort=newest_first`, meta: { ...meta, step: "ss_post", post: { title: s(p.title).slice(0, 200), link: s(p.canonical_url) || `${meta.base}/p/${s(p.slug)}`, date: s(p.post_date), author: s((p.publishedBylines || [])[0] && p.publishedBylines[0].name) || s(meta.name), text: s(p.truncated_body_text || p.description || p.subtitle).slice(0, 1500), comments: +p.comment_count || 0 } } }));
   await queueJobs(env, m.id, jobs, "sweep:" + runId);
@@ -422,7 +433,7 @@ export function ssPage(post, comments, nowMs = Date.now()) {
 async function ssPost(env, m, st, meta, r, add) {
   let j; try { j = JSON.parse(s(r.body)); } catch { j = {}; }
   const P = meta.post || {};
-  const what = meta.home ? "one of their own Substack posts with its comments: comments and questions waiting for their answer (a comment with replies below may already be answered)" : "one Substack post by a writer they follow, with its comments: a comment on the post, or a reply to a commenter, where their expertise helps";
+  const what = meta.home ? "one of their own Substack posts with its comments: comments and questions waiting for their answer (a comment with replies below may already be answered)" : "one Substack post by a writer they follow, with its comments. Best: a live conversation they can join (commenters talking to each other, or a question or struggle anyone could answer) where their expertise helps; then a comment on the post itself that adds to it. A question addressed only to the writer (by name, or about the writer's own plans or choices) is the weakest: pick it only if nothing better is here, and the draft must add their own experience rather than answer for the writer";
   return await fromText(env, m, st, { ...meta, what }, { url: s(P.link) }, { body: JSON.stringify({ posts: ssPage(P, j.comments || []) }) }, add);
 }
 

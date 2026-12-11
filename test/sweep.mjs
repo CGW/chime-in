@@ -678,6 +678,7 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
 {
   // S757: Substack in the cloud.
   const ss = await import(SRC + "/sscloud.js");
+  const fs2 = await import("node:fs");
   const sw = await import(SRC + "/sweep.js");
   const work = await import(SRC + "/work.js");
   ok("Substack addresses: publication base, @handle, substack.com itself", ss.ssBase("https://jane.substack.com/p/x") === "https://jane.substack.com" && ss.ssBase("https://janedoe.com/") === "https://janedoe.com" && ss.ssBase("https://substack.com/@jane") === "" && ss.ssHandle("https://substack.com/@jane") === "jane" && ss.ssHandle("@jane") === "jane");
@@ -689,6 +690,8 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const T = Date.parse("2026-12-11T12:00:00Z"), D = (d) => new Date(T - d * 86400000).toISOString();
   const pk = sw.ssPick([{ id: 1, post_date: D(2), comment_count: 3 }, { id: 2, post_date: D(5), comment_count: 0 }, { id: 3, post_date: D(30), comment_count: 9 }], true, T);
   ok("archive: only posts from the last 14 days; on their own, only posts with comments", pk.fresh.length === 2 && pk.pick.map((p) => p.id).join() === "1" && sw.ssPick([{ id: 2, post_date: D(5) }], false, T).pick.length === 1);
+  ok("archive: the newsletter's own name is found in the bylines", sw.ssPubName([{ publication_id: 7, publishedBylines: [{ publicationUsers: [{ publication: { id: 9, name: "Other" } }, { publication: { id: 7, name: "AI and Capital" } }] }] }]) === "AI and Capital" && sw.ssPubName([{ publishedBylines: [] }]) === "");
+  { const src = fs2.readFileSync(process.cwd() + "/src/sweep.js", "utf8"); ok("Substack picker: conversations first, a question only for the writer is the weakest", /A question addressed only to the writer/.test(src)); }
   const pg = sw.ssPage({ title: "Pricing", author: "Jane", link: "https://jane.substack.com/p/pricing", date: D(2), text: "Body", comments: 2 }, [{ id: 11, name: "Ana", body: "How do I price?", date: D(1), children: [{ id: 12, name: "Jane", body: "Good q", date: D(0.5), children: [] }] }], T);
   ok("post page: the post, then each comment with its own link and age; the writer's replies are marked", pg.length === 3 && pg[0].age === "2d" && pg[1].link === "https://jane.substack.com/p/pricing/comment/11" && /COMMENT by Ana on "Pricing" · 1 reply below/.test(pg[1].text) && /Jane \(the post's writer\) \(replying to Ana\)/.test(pg[2].text) && pg[2].age === "12h");
   // The extension never takes Substack cloud reads; the tick reads them; a refusal hands the read to the extension.
