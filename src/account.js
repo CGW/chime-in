@@ -45,8 +45,12 @@ export const DEFAULT_CAPS = { skool: 15, facebook: 10, linkedin: 8, instagram: 8
 const SWITCH = { skool: "https://www.skool.com/settings", facebook: "https://www.facebook.com/", instagram: "https://www.instagram.com/", linkedin: "https://www.linkedin.com/feed/", youtube: "https://www.youtube.com/account", substack: "https://substack.com/settings" };
 const ICON = { skool: "https://www.skool.com/favicon.ico", facebook: "https://www.facebook.com/favicon.ico", instagram: "/icons/instagram.png", linkedin: "https://www.linkedin.com/favicon.ico", youtube: "https://www.youtube.com/favicon.ico", substack: "https://substack.com/favicon.ico" };
 // The same sentence the extension's Channels screen shows: "Ready as <name> · <what it found>".
+// Channels still being tuned show a Beta pill (same list as src/channelsui.js CH_DEFS).
+const BETA_CH = new Set(["linkedin", "youtube", "substack"]);
 export function stateLine(c) {
-  const r = (c && c.row) || {};
+  // The extension's raw reason when it couldn't read the account name is for us, not the member (S757).
+  const r0 = (c && c.row) || {};
+  const r = /^Account not read \(/.test(r0.account || "") ? { ...r0, account: "Signed in (name not read yet: press Recheck)" } : r0;
   const st = r.status || "Off";
   if (st === "Off") return { text: "Off", cls: "off" };
   // 0.8.0: the extension tells the server when reading the joined-groups list failed (EXT-BACKLOG #7).
@@ -480,7 +484,7 @@ async function accountPage(env, url, m) {
     const row = c.row || { channel: LABEL[p], account: "", status: "Off", found: "" };
     const on = !!c.enabled;
     const sl = stateLine(c);
-    return `<tr data-ch="${p}"><td class="chn"><img src="${ICON[p]}" alt="" width="22" height="22" referrerpolicy="no-referrer"><b>${esc(LABEL[p])}</b></td>
+    return `<tr data-ch="${p}"><td class="chn"><img src="${ICON[p]}" alt="" width="22" height="22" referrerpolicy="no-referrer"><b>${esc(LABEL[p])}</b>${BETA_CH.has(p) ? '<span class="chbeta">Beta</span>' : ""}</td>
 <td><div class="state ${sl.cls}" data-f="state">${esc(sl.text)}</div><div class="m" data-f="id">${c.home_id ? esc(c.home_id) : ""}</div>${on ? `<div class="m">Not you? <a href="${SWITCH[p]}" target="_blank" rel="noopener">Switch account on ${esc(LABEL[p])}</a>, then Recheck.</div>` : ""}</td>
 <td class="swc"></td><td class="acts">${on ? `<button type="button" class="btn3" data-act="recheck">Recheck</button><button type="button" class="btn3 rm" data-act="remove">Remove</button>` : `<button type="button" class="btn3 addc" data-act="add">Add</button>`}</td>
 <td>${p === "youtube" ? `<span class="m" title="YouTube has no DMs">–</span>` : `<input type="checkbox" data-k="dms" value="${p}" aria-label="${esc(LABEL[p])} DMs"${(st.dms || {})[p] ? " checked" : ""}>`}</td>
@@ -1290,7 +1294,7 @@ input.num{width:72px}textarea{resize:vertical}input[type=checkbox]{width:17px;he
 .tt td{font-size:13.5px}.tt td.r{color:#45403A;max-width:300px}.tag{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 8px;border-radius:999px;background:#F3F0EB;color:#6B645B;margin-left:6px}.tag.home{background:#FDF0E7;color:#9A3412}.cloudsk{margin-top:16px;padding:14px 16px;border-radius:12px;background:#F4F8F4}.btn3.rw{padding:4px 10px;font-size:13px;margin-left:6px}.risk:hover{filter:brightness(.95);text-decoration:underline}.ad-n{font-weight:600}.ad-e{color:#6B645B;font-size:13px;word-break:break-all}.ad-b{display:flex;flex-direction:column;gap:6px;align-items:stretch}.tag.auto{background:#ECF6EE;color:#166534}
 .tadd{margin-top:10px;max-width:640px}.tadd select{flex:0 0 140px}
 .btn3{background:#fff;border:1px solid #DDD5C9;border-radius:8px;padding:5px 10px;font:600 12.5px Inter,sans-serif;cursor:pointer;margin-right:4px}.btn3.rm{color:#9A3412}.btn3.addc{background:#B54A22;color:#fff;border-color:#B54A22}.btn3:disabled{opacity:.5}.clsteps{display:flex;flex-direction:column;gap:14px;padding-left:22px;max-width:640px;line-height:1.55}.clsteps .btn3{margin-top:8px;display:inline-block;padding:9px 16px;font-size:14px}.btn3.addc:disabled{background:#D6D0C7;border-color:#D6D0C7;color:#fff;opacity:1;cursor:default}
-.acts{white-space:nowrap}.swc{width:76px}.swc iframe{width:72px;height:44px;border:0;display:block;background:transparent}.addnote{white-space:normal;max-width:240px;margin-top:6px;color:#9A3412}.chn{white-space:nowrap}.chn img{vertical-align:middle;margin-right:10px;border-radius:5px}.mk{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;margin-right:10px;border-radius:5px;background:#F3F0EB;color:#6B645B;font-size:10px;font-weight:700;vertical-align:middle}
+.chbeta{display:inline-block;margin-left:8px;padding:2px 9px;border-radius:999px;background:#FFEDD5;color:#9A3412;border:1px solid #FDBA74;font:800 11px/1.3 Inter,sans-serif;letter-spacing:.4px;text-transform:uppercase;vertical-align:middle}.acts{white-space:nowrap}.swc{width:76px}.swc iframe{width:72px;height:44px;border:0;display:block;background:transparent}.addnote{white-space:normal;max-width:240px;margin-top:6px;color:#9A3412}.chn{white-space:nowrap}.chn img{vertical-align:middle;margin-right:10px;border-radius:5px}.mk{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;margin-right:10px;border-radius:5px;background:#F3F0EB;color:#6B645B;font-size:10px;font-weight:700;vertical-align:middle}
 .state{font-weight:600}.state.checking{color:#6B645B;display:flex;align-items:center;gap:8px}
 .spin{width:14px;height:14px;border:2px solid #E9E3DA;border-top-color:#C2410C;border-radius:50%;display:inline-block;animation:ci-spin .8s linear infinite;flex:none}
 @keyframes ci-spin{to{transform:rotate(360deg)}}.state.ok{color:#166534}.state.off{color:#6B645B}.state.warn{color:#9A3412}
@@ -1458,7 +1462,7 @@ function checking(tr){var s=tr.querySelector('[data-f=state]');if(!s)return;s.in
   Array.prototype.forEach.call(s.parentNode.children,function(el){if(el!==s)el.hidden=true;});}
 function hdr(){return {'content-type':'application/json','x-ci-csrf':root.dataset.csrf};}
 function paint(st){var ch=(st&&st.channels)||{};
-  Array.prototype.forEach.call(chBody.rows,function(tr){var c=ch[tr.dataset.ch]||{},r=c.row||{};
+  Array.prototype.forEach.call(chBody.rows,function(tr){var c=ch[tr.dataset.ch]||{},r=c.row||{};if(/^Account not read \(/.test(r.account||''))r={status:r.status,found:r.found,account:'Signed in (name not read yet: press Recheck)'};
     var stt=r.status||'Off',txt,cls;
     if(stt==='Off'){txt='Off';cls='off';}else if(stt==='Ready'&&c.groups_error){txt=[r.account,r.found,c.groups_error].filter(Boolean).join(' \u00b7 ');cls='warn';}else if(stt==='Ready'){txt=[r.account,r.found].filter(Boolean).join(' \u00b7 ')||'Connected';cls='ok';}else{txt=stt+(r.account?' ('+r.account+')':'')+(stt==='Signed out'?': sign in on the site, then Recheck':'');cls='warn';}
     var s=tr.querySelector('[data-f=state]');s.textContent=txt;s.className='state '+cls;
