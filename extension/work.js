@@ -314,10 +314,11 @@ async function readFbData(o) {
   XMLHttpRequest.prototype.send = function () { if (String(this.__ciu || "").includes("/api/graphql")) this.addEventListener("load", () => { try { raw.push(this.responseText); } catch (e) {} }); return os.apply(this, arguments); };
   const byId = new Map();
   const now = Date.now() / 1000;
-  const firstText = (o2, d) => {
+  // The post's own words first; for a shared post with none, the shared post's words.
+  const firstText = (o2, d, own) => {
     if (!o2 || typeof o2 !== "object" || d > 40) return "";
     if (o2.message && typeof o2.message.text === "string" && o2.message.text) return o2.message.text;
-    for (const k in o2) { if (k === "attached_story" || k === "feedback" || k === "comments") continue; const t = firstText(o2[k], d + 1); if (t) return t; }
+    for (const k in o2) { if ((own && k === "attached_story") || k === "feedback" || k === "comments") continue; const t = firstText(o2[k], d + 1, own); if (t) return t; }
     return "";
   };
   const comments = (o2, d) => {
@@ -339,7 +340,7 @@ async function readFbData(o) {
       if (/\/(posts|permalink)\//.test(link)) p.link = link.slice(0, 400);
       const a = Array.isArray(o2.actors) && o2.actors[0];
       if (a && a.name) p.author = String(a.name).slice(0, 120);
-      const t = firstText(o2, 0); if (t && t.length > (p.text || "").length) p.text = t.slice(0, 4000);
+      const t = firstText(o2, 0, true) || firstText(o2, 0, false); if (t && t.length > (p.text || "").length) p.text = t.slice(0, 4000);
       const c = comments(o2, 0); if (c >= 0) p.cc = Math.max(p.cc || 0, c);
       byId.set(o2.post_id, p);
       for (const k in o2) if (k !== "attached_story") walk(o2[k], d + 1, true);
@@ -363,8 +364,11 @@ async function readFbData(o) {
         if (!line.trim()) continue;
         let j; try { j = JSON.parse(line); } catch (e) { continue; }
         walk(j, 0, false);
-        const m = line.match(/"end_cursor":"([^"]+)"/g); if (m) next = JSON.parse("{" + m[m.length - 1] + "}").end_cursor;
-        if (/"has_next_page":true/.test(line)) more = true;
+        // The feed's own bookmark (not a comment thread's): data.node.group_feed.page_info, or a streamed piece
+        // whose path ends at group_feed.
+        const d0 = j && j.data;
+        const pi = (d0 && d0.node && d0.node.group_feed && d0.node.group_feed.page_info) || (Array.isArray(j && j.path) && j.path[j.path.length - 1] === "group_feed" && d0 && d0.page_info) || (Array.isArray(j && j.path) && j.path.includes("group_feed") && !j.path.includes("comments") && d0 && d0.page_info) || null;
+        if (pi && pi.end_cursor) { next = pi.end_cursor; if (pi.has_next_page) more = true; }
       }
       // Newest first: a few posts in a row older than wanted means the rest are older too.
       const added = Array.from(byId.values()).slice(n0);
