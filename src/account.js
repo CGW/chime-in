@@ -46,7 +46,7 @@ const SWITCH = { skool: "https://www.skool.com/settings", facebook: "https://www
 const ICON = { skool: "https://www.skool.com/favicon.ico", facebook: "https://www.facebook.com/favicon.ico", instagram: "/icons/instagram.png", linkedin: "https://www.linkedin.com/favicon.ico", youtube: "https://www.youtube.com/favicon.ico", substack: "https://substack.com/favicon.ico" };
 // The same sentence the extension's Channels screen shows: "Ready as <name> · <what it found>".
 // Channels still being tuned show a Beta pill (same list as src/channelsui.js CH_DEFS).
-const BETA_CH = new Set(["linkedin", "youtube", "substack"]);
+const BETA_CH = new Set(["facebook", "linkedin", "youtube", "substack"]);
 export function stateLine(c) {
   // The extension's raw reason when it couldn't read the account name is for us, not the member (S757).
   const r0 = (c && c.row) || {};

@@ -284,7 +284,7 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   const u = await import(SRC + "/channelsui.js");
   let okParse = true; try { new Function(u.CI_CLIENT + u.channelsListJs(u.CH_DEFS, u.MIN_EXT, "/setup/run")); } catch (e) { okParse = String(e); }
   ok("channels page script parses (server-drawn Channels, 0.7.0)", okParse === true && u.CH_DEFS.length === 6, String(okParse));
-  ok("Beta pill on LinkedIn, YouTube, Substack only (Instagram off 12 Dec)", u.CH_DEFS.filter((d) => d.beta).map((d) => d.id).join() === "linkedin,youtube,substack" && u.channelsListJs(u.CH_DEFS, u.MIN_EXT, "/x").includes("chbeta") && u.CHANNELS_CSS.includes(".chbeta"));
+  ok("Beta pill on Facebook, LinkedIn, YouTube, Substack only (Instagram off 12 Dec, Facebook on 12 Dec)", u.CH_DEFS.filter((d) => d.beta).map((d) => d.id).join() === "facebook,linkedin,youtube,substack" && u.channelsListJs(u.CH_DEFS, u.MIN_EXT, "/x").includes("chbeta") && u.CHANNELS_CSS.includes(".chbeta"));
   const { versionLess } = await import(SRC + "/work.js");
   ok("version compare", versionLess("0.6.16", "0.7.0") && !versionLess("0.7.0", "0.7.0") && !versionLess("0.10.0", "0.7.0"), "");
 }
@@ -395,7 +395,7 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   { const src = (await import("node:fs")).readFileSync(process.cwd() + "/src/account.js", "utf8");
     ok("Approve: the detector warning is a dialog (Fix this first / Post or Save anyway); the card's own score is used; copy cards save without a countdown (S757)", /function warnDlg/.test(src) && /'Fix this first'/.test(src) && /storedScore\(o, draft, it\) \|\| await judge/.test(src) && /if\(card\.dataset\.post!=='1'\)\{lock\(true\);send\('approve',force\);return;\}/.test(src));
     ok("Instagram Post for me is on (0.8.2 published 12 Dec); its jobs ask for the wide window and need 0.8.2, so a 0.8.1 browser waits for its update instead of failing", /export const IG_POST_FOR_ME = true/.test(src) && /\|\| IG_POST_FOR_ME\)/.test(src) && /!!job\.wide\); \/\/ wide \(0\.8\.2\)/.test((await import("node:fs")).readFileSync(process.cwd() + "/extension/work.js", "utf8")));
-    ok("account Channels table: Beta pill on LinkedIn, YouTube, Substack; raw 'Account not read' hidden (S757)", /const BETA_CH = new Set\(\["linkedin", "youtube", "substack"\]\)/.test(src) && /\.chbeta\{/.test(src) && /name not read yet: press Recheck/.test(src));
+    ok("account Channels table: Beta pill on Facebook, LinkedIn, YouTube, Substack; raw 'Account not read' hidden (S757)", /const BETA_CH = new Set\(\["facebook", "linkedin", "youtube", "substack"\]\)/.test(src) && /\.chbeta\{/.test(src) && /name not read yet: press Recheck/.test(src));
     ok("an autosave that answers during Approve's countdown doesn't overwrite it (S757)", /if\(!\(what==='save'&&wait\)\)out\.textContent=d\.message/.test(src));
     ok("DM card on the list: the link says 'Open the conversation' and the security reason is shown; approve says Approving… (S757)", /dm: isDmCard\(o\), why: isDmCard\(o\) \? DM_WHY/.test(src) && /d\.copy\.dm\?'Open the conversation ↗'/.test(src) && /d\.copy\.why\?' '\+d\.copy\.why/.test(src) && /what==='approve'\?\(card\.dataset\.post==='1'\?'Posting…':'Saving…'\)/.test(src)); }
   ok("approving an Instagram DM explains why it's copied, not sent", /Instagram's security watches for messages sent by apps and can restrict your account/.test(DM_COPY("instagram")) && /Open the conversation/.test(DM_COPY("facebook")));
