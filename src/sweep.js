@@ -32,6 +32,10 @@ const LABEL = { skool: "Skool", facebook: "Facebook", instagram: "Instagram", li
 // plan: the object chimein_today action "plan" returns (home, check_today, feeds, channels, threads_per_group, ...).
 // What the 0.8.0 extension collects from a Facebook group while it scrolls (selectors live here, so a Facebook
 // change is fixed on the server): each top post of the feed, its permalink and that link's text (the post's age).
+// 0.8.3 (12 Dec): Facebook groups read from Facebook's own data in a background tab: no window, no scrolling, exact
+// times and permalinks. On for the owner's account first (a week's watch), then for members: flip FB_DATA_ALL.
+export const FB_DATA_ALL = false;
+export const FB_DATA = { max: 40, stop_days: FRESH_DAYS + 1, pause: [2500, 4500] };
 export const FB_POSTS = { feed: '[role="feed"]', item: '[role="article"]', link: 'a[href*="/posts/"], a[href*="/permalink/"]', max: 40, steps: 30, pause: 1300, stop_days: FRESH_DAYS + 1 };
 // "0.8.0" >= "0.7.1"
 export const verAtLeast = (v, want) => !!s(v) && !versionLess(v, want);
@@ -56,6 +60,7 @@ export function sweepJobs(plan, st) {
     if (g.platform === "skool") add({ kind: "fetch", url: "https://www.skool.com/" + g.id, meta: { ...meta, step: "skool_feed" } });
     // Extension 0.8.0+ collects posts while scrolling, so the group is read newest first (EXT-BACKLOG #8);
     // older extensions keep the "Most relevant" view, which still gives them ~5 posts a group.
+    else if (g.platform === "facebook" && plan.fb_data) add({ kind: "page", url: fbNewest(g.url), max_ms: 110000, posts: FB_POSTS, fbdata: { ...FB_DATA, group_id: /^\d+$/.test(s(g.id)) ? s(g.id) : "" }, min_version: "0.8.3", meta: { ...meta, step: "text", what: "a Facebook group feed, newest first: posts up to " + FRESH_DAYS + " days old (read from Facebook's own data: exact times)" } });
     else if (g.platform === "facebook" && plan.fb_posts) add({ kind: "page", url: fbNewest(g.url), visible: true, max_ms: 110000, wait: 2500, links: true, posts: FB_POSTS, min_version: "0.8.0", meta: { ...meta, step: "text", what: "a Facebook group feed, newest first: posts up to " + FRESH_DAYS + " days old" } });
     else if (g.platform === "facebook") add({ kind: "page", url: g.url, scrolls: 4, links: true, wait: 1500, meta: { ...meta, step: "text", what: "a Facebook group feed: posts up to " + FRESH_DAYS + " days old" } });
     else if (g.platform === "instagram") add({ kind: "page", url: g.url || "https://www.instagram.com/" + String(g.id).replace(/^@/, "") + "/", links: true, visible: true, wait: 2500, meta: { ...meta, step: "ig_profile" } });
@@ -92,7 +97,8 @@ export async function startSweep(env, m, plan, st, kind = "rerun", opts = {}) {
   // sign-in): say so in the run notes, and ask the extension to read the list again now.
   const noGroups = await groupless(env, m.id, on);
   const extVer = (ext.browsers && ext.browsers[0] && ext.browsers[0].version) || "";
-  const jobs = sweepJobs({ ...plan, channels: on, fb_posts: verAtLeast(extVer, "0.8.0") }, st);
+  const fbData = verAtLeast(extVer, "0.8.3") && (FB_DATA_ALL || await isOwner(env, m.id));
+  const jobs = sweepJobs({ ...plan, channels: on, fb_posts: verAtLeast(extVer, "0.8.0"), fb_data: fbData }, st);
   const ids = await queueJobs(env, m.id, jobs, "sweep:" + id);
   const stats = { ch: {}, likes: [], ...(skoolCloud && on.includes("skool") ? { skool_cloud: true } : {}), ...(opts.quiet ? { quiet: true } : {}) };
   for (const c of plan.channels || []) stats.ch[c] = { read: 0, failed: 0, found: 0, kept: 0, dropped: {} };
@@ -482,6 +488,8 @@ export function fromPosts(pg, add) {
   // Newest first: a post with no age between two dated posts is no older than the dated post after it (S755,
   // Christopher's test: 5 of 18 posts had no date link). Pinned posts on top aren't between two, so left alone.
   // Extension 0.8.0 also sends p.date, the full date from Facebook's tooltip when the age link was scrambled.
+  // 0.8.3: Facebook's own data gives each post's exact time (seconds), author and comment count.
+  for (const p of posts) if (isFinite(+p.time) && +p.time > 0) { const d = Math.max(0, (Date.now() / 1000 - +p.time) / 86400); p.age = d < 1 / 24 ? Math.max(1, Math.round(d * 1440)) + "m" : d < 1 ? Math.round(d * 24) + "h" : Math.floor(d) + "d"; }
   for (const p of posts) if (ageDays(p.age) == null && p.date) { const d = dateDays(p.date); if (d != null) p.age = d < 1 / 24 ? Math.max(1, Math.round(d * 1440)) + "m" : d < 1 ? Math.round(d * 24) + "h" : Math.floor(d) + "d"; }
   const dated = posts.map((p) => ageDays(p.age));
   const bound = posts.map((p, i) => {
@@ -497,7 +505,7 @@ export function fromPosts(pg, add) {
     if (d != null && d > FRESH_DAYS) { old++; continue; }
     let tag = "";
     if (/^https:\/\//.test(u) && !seen.has(u)) { seen.add(u); tag = "L" + links.length; links.push(`[${tag}] ${u} ${s(p.age).replace(/\s+/g, " ").slice(0, 30)}`); if (d != null) linkAge.set(u, d); }
-    parts.push(`=== POST${tag ? " [" + tag + "]" : " (no link)"} · age: ${s(p.age) || "not shown"} ===\n${s(p.text).slice(0, 4000)}`);
+    parts.push(`=== POST${tag ? " [" + tag + "]" : " (no link)"} · age: ${s(p.age) || "not shown"}${p.author ? " · by " + s(p.author).slice(0, 80) : ""}${isFinite(+p.cc) && p.cc !== undefined ? " · " + (+p.cc) + " comment" + (+p.cc === 1 ? "" : "s") : ""} ===\n${s(p.text).slice(0, 4000)}`);
   }
   if (old && add) add.dropped[OLD] = (add.dropped[OLD] || 0) + old;
   const undated = dated.filter((x) => x == null).length, inferred = bound.filter((x) => x != null).length;
@@ -507,6 +515,8 @@ export function fromPosts(pg, add) {
 
 async function fromText(env, m, st, meta, job, r, add) {
   let pg; try { pg = JSON.parse(s(r.body)); } catch { pg = { text: s(r.body) }; }
+  // 0.8.3: the Facebook data reader couldn't run and the extension read the screen instead: say why in the run notes.
+  if (pg && pg.fbdata && pg.fbdata.fell_back) { const k = "read the old way (Facebook data: " + s(pg.fbdata.error).slice(0, 80) + ")"; add.dropped[k] = (add.dropped[k] || 0) + 1; }
   const fp = fromPosts(pg, add);
   if (fp && fp.total && !fp.links.length && !fp.text) {
     // Every post collected was older than FRESH_DAYS: the group was read, nothing fresh in it.

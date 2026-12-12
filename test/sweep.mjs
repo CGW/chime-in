@@ -575,6 +575,12 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const add = { dropped: {} };
   const fp = S.fromPosts({ posts: [{ text: "How do I find my first clients?", link: "https://www.facebook.com/groups/g1/posts/11/?__cft__[0]=x", age: "3d" }, { text: "Old pricing thread", link: "https://www.facebook.com/groups/g1/posts/12/", age: "3w" }, { text: "Undated post with words", link: "", age: "" }, { text: "Same link again", link: "https://www.facebook.com/groups/g1/posts/11/", age: "3d" }] }, add);
   ok("fromPosts: L numbers and ages from each post's own link, old posts left out before the AI", fp.links.length === 1 && /^\[L0\] https:\/\/www\.facebook\.com\/groups\/g1\/posts\/11\/ 3d$/.test(fp.links[0]) && /=== POST \[L0\] · age: 3d ===/.test(fp.text) && !/Old pricing/.test(fp.text) && /Undated post/.test(fp.text) && add.dropped["older than 14 days"] === 1 && fp.linkAge.get("https://www.facebook.com/groups/g1/posts/11/") === 3, JSON.stringify({ links: fp.links, add }));
+  { const t = Math.floor(Date.now() / 1000) - 5 * 3600; const a2 = { dropped: {} };
+    const f2 = S.fromPosts({ posts: [{ id: "9", time: t, author: "Kelly", cc: 8, text: "This or that for consultants?", link: "https://www.facebook.com/groups/1/posts/9/", age: "" }] }, a2);
+    ok("fromPosts (0.8.3): exact time from Facebook's data becomes the age; author and comment count in the post line", /=== POST \[L0\] · age: 5h · by Kelly · 8 comments ===/.test(f2.text) && Math.abs(f2.linkAge.get("https://www.facebook.com/groups/1/posts/9/") - 5 / 24) < 0.01, f2.text.slice(0, 120)); }
+  { const j = S.sweepJobs({ channels: ["facebook"], fb_posts: true, fb_data: true, check_today: [{ platform: "facebook", id: "1499731707484113", name: "G", url: "https://www.facebook.com/groups/1499731707484113" }] }, {});
+    const j0 = S.sweepJobs({ channels: ["facebook"], fb_posts: true, check_today: [{ platform: "facebook", id: "g", name: "G", url: "https://www.facebook.com/groups/g" }] }, {});
+    ok("Facebook data jobs (0.8.3): background read with the group's number and a screen-reader fallback; off without the flag", j[0].fbdata && j[0].fbdata.group_id === "1499731707484113" && j[0].fbdata.stop_days && !j[0].visible && j[0].posts && j[0].min_version === "0.8.3" && !j0[0].fbdata && j0[0].visible && S.FB_DATA_ALL === false, JSON.stringify(j[0]).slice(0, 200)); }
   ok("fromPosts: per-group counts for the run log", add.group && add.group.total === 4 && add.group.old === 1 && add.group.undated === 0 && add.group.inferred === 1, JSON.stringify(add.group));
   ok("fromPosts: no posts → the page text is used as before", S.fromPosts({ text: "x" }, { dropped: {} }) === null && S.fromPosts({ posts: [] }, { dropped: {} }) === null);
 
@@ -618,7 +624,8 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const fs = await import("node:fs");
   const ext = (f) => fs.readFileSync(process.cwd() + "/extension/" + f, "utf8");
   const bg = ext("background.js"), wk = ext("work.js"), chs = ext("channels.js"), man = JSON.parse(ext("manifest.json"));
-  ok("manifest is 0.8.2", man.version === "0.8.2");
+  ok("manifest is 0.8.3", man.version === "0.8.3");
+  ok("0.8.3: Facebook groups read from Facebook's own data in a background tab (page world), falling back to the screen reader with the reason", /async function readFbData\(o\)/.test(wk) && /harvestInTab\(job\.url, readFbData, maxMs, false, "MAIN"/.test(wk) && /fetchQuery\(env, q, vars\(cursor\)/.test(wk) && /sortingSetting: "CHRONOLOGICAL"/.test(wk) && /fell_back: true/.test(wk) && /XMLHttpRequest\.prototype\.open = oo/.test(wk) && !/scrollBy|\.click\(\)/.test(wk.slice(wk.indexOf("async function readFbData"), wk.indexOf("// Runs inside a Skool post page"))));
   ok("#9: up to 2,000 joined groups are sent", /groups\.slice\(0, 2000\)/.test(bg) && !/slice\(0, 500\)/.test(bg) && /max: 2000/.test(chs));
   ok("#9: the group-list reader stops on its own budget inside the 240 s limit", /Date\.now\(\) - t0 < budget/.test(chs) && /FB_GROUPS_MS - 25000/.test(chs));
   ok("#7: a failed group-list read is reported (groups_error), a good one clears it", /extra\.groups_error = \{ \[id\]: groupsError \}/.test(bg) && /groupsError = "";/.test(bg));

@@ -1,4 +1,4 @@
-// Chime In extension 0.6.0: reading pages for the Chime In server, and posting on Skool what you approved.
+// Chime In extension 0.8.3 (header from 0.6.0): reading pages for the Chime In server, and posting on Skool what you approved.
 //
 // The extension stays thin. It never decides what to read or what to say: the Chime In server sends small
 // jobs ("fetch this page", "open this page and send back its text", "post this approved reply on Skool"),
@@ -280,6 +280,109 @@ async function readPage(opts) {
   };
 }
 
+// 0.8.3: Facebook groups read from Facebook's own data, in a background tab, without scrolling. Runs in the page's
+// own world (self-contained). It asks Facebook's page for "the next posts" through the page's own "load more" code
+// (the same request scrolling sends, with Facebook's own tokens), newest first, a few seconds apart, and reads each
+// post's id, exact time, author, full text, permalink and comment count from Facebook's answer. Read only: nothing
+// is clicked, typed or scrolled. If Facebook's page doesn't offer that code (a Facebook change), it says why and the
+// extension falls back to reading the screen in the small window, as before.
+async function readFbData(o) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const t0 = Date.now();
+  const budget = Math.min(Math.max(+o.budget || 90000, 15000), 110000);
+  const max = Math.min(+o.max || 40, 80);
+  const stopDays = +o.stop_days || 0;
+  const pause = Array.isArray(o.pause) ? o.pause : [2500, 4500];
+  const out = { url: location.href, title: document.title, text: "", posts: [], fbdata: { ok: false, pages: 0 } };
+  const fail = (why) => { out.fbdata.error = why; return out; };
+  if (/\/login|checkpoint/.test(location.pathname)) return fail("not signed in to Facebook");
+  const req = (n) => { try { return window.require(n); } catch (e) { return null; } };
+  let rr = null, env = null, q = null;
+  for (let i = 0; i < 40 && !(rr && env && q); i++) {
+    rr = req("relay-runtime"); env = req("CometRelayEnvironment"); q = req(String(o.query || "GroupsCometFeedRegularStoriesPaginationQuery.graphql"));
+    if (!(rr && env && q)) await sleep(500);
+  }
+  if (!(rr && rr.fetchQuery && env && q)) return fail("Facebook's page didn't offer its load-more code");
+  let gid = /^\d+$/.test(String(o.group_id || "")) ? String(o.group_id) : "";
+  if (!gid) { const m = /\/groups\/(\d+)/.exec(location.pathname); if (m) gid = m[1]; }
+  if (!gid) for (const sc of document.querySelectorAll('script[type="application/json"]')) { const m = /"groupID":"(\d+)"/.exec(sc.textContent); if (m) { gid = m[1]; break; } }
+  if (!gid) return fail("couldn't find the group's number on the page");
+  // Facebook's answers, as they arrive (the page's own requests are left untouched).
+  const raw = [];
+  const oo = XMLHttpRequest.prototype.open, os = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.open = function (m, u) { this.__ciu = u; return oo.apply(this, arguments); };
+  XMLHttpRequest.prototype.send = function () { if (String(this.__ciu || "").includes("/api/graphql")) this.addEventListener("load", () => { try { raw.push(this.responseText); } catch (e) {} }); return os.apply(this, arguments); };
+  const byId = new Map();
+  const now = Date.now() / 1000;
+  const firstText = (o2, d) => {
+    if (!o2 || typeof o2 !== "object" || d > 40) return "";
+    if (o2.message && typeof o2.message.text === "string" && o2.message.text) return o2.message.text;
+    for (const k in o2) { if (k === "attached_story" || k === "feedback" || k === "comments") continue; const t = firstText(o2[k], d + 1); if (t) return t; }
+    return "";
+  };
+  const comments = (o2, d) => {
+    if (!o2 || typeof o2 !== "object" || d > 40) return -1;
+    for (const k of ["total_comment_count"]) if (typeof o2[k] === "number") return o2[k];
+    if (o2.comments && typeof o2.comments.total_count === "number") return o2.comments.total_count;
+    if (o2.comment_rendering_instance && o2.comment_rendering_instance.comments && typeof o2.comment_rendering_instance.comments.total_count === "number") return o2.comment_rendering_instance.comments.total_count;
+    let best = -1;
+    for (const k in o2) { if (k === "attached_story") continue; const n = comments(o2[k], d + 1); if (n > best) best = n; }
+    return best;
+  };
+  const walk = (o2, d, inStory) => {
+    if (!o2 || typeof o2 !== "object" || d > 80) return;
+    if (Array.isArray(o2)) { for (const x of o2) walk(x, d + 1, inStory); return; }
+    if (!inStory && o2.__typename === "Story" && o2.post_id && typeof o2.creation_time === "number") {
+      const p = byId.get(o2.post_id) || { id: o2.post_id };
+      p.time = o2.creation_time;
+      const link = String(o2.permalink_url || o2.url || "");
+      if (/\/(posts|permalink)\//.test(link)) p.link = link.slice(0, 400);
+      const a = Array.isArray(o2.actors) && o2.actors[0];
+      if (a && a.name) p.author = String(a.name).slice(0, 120);
+      const t = firstText(o2, 0); if (t && t.length > (p.text || "").length) p.text = t.slice(0, 4000);
+      const c = comments(o2, 0); if (c >= 0) p.cc = Math.max(p.cc || 0, c);
+      byId.set(o2.post_id, p);
+      for (const k in o2) if (k !== "attached_story") walk(o2[k], d + 1, true);
+      return;
+    }
+    for (const k in o2) walk(o2[k], d + 1, inStory);
+  };
+  const vars = (cursor) => ({ count: 3, cursor, feedLocation: "GROUP", feedType: "DISCUSSION", feedbackSource: 0, filterTopicId: null, focusCommentID: null, id: gid, privacySelectorRenderLocation: "COMET_STREAM", referringStoryRenderLocation: null, renderLocation: "group", scale: 2, sortingSetting: "CHRONOLOGICAL", stream_initial_count: 1, useDefaultActor: false, youthIntegrityHostID: gid, ...(o.vars && typeof o.vars === "object" ? o.vars : {}) });
+  let cursor = null, oldRun = 0;
+  try {
+    for (let page = 0; page < 30 && byId.size < max && Date.now() - t0 < budget - 8000; page++) {
+      const before = raw.length;
+      try { await rr.fetchQuery(env, q, vars(cursor), { fetchPolicy: "network-only" }).toPromise(); }
+      catch (e) { if (!page) return fail("Facebook said no: " + String((e && e.message) || e).slice(0, 120)); break; }
+      await sleep(600);
+      const fresh = raw.slice(before);
+      out.fbdata.pages++;
+      const n0 = byId.size;
+      let next = null, more = false;
+      for (const chunk of fresh) for (const line of chunk.split("\n")) {
+        if (!line.trim()) continue;
+        let j; try { j = JSON.parse(line); } catch (e) { continue; }
+        walk(j, 0, false);
+        const m = line.match(/"end_cursor":"([^"]+)"/g); if (m) next = JSON.parse("{" + m[m.length - 1] + "}").end_cursor;
+        if (/"has_next_page":true/.test(line)) more = true;
+      }
+      // Newest first: a few posts in a row older than wanted means the rest are older too.
+      const added = Array.from(byId.values()).slice(n0);
+      for (const p of added) oldRun = stopDays && (now - p.time) / 86400 > stopDays ? oldRun + 1 : 0;
+      if ((stopDays && oldRun >= 3) || !next || !more || next === cursor) break;
+      cursor = next;
+      await sleep(pause[0] + Math.random() * Math.max(0, pause[1] - pause[0]));
+    }
+  } finally {
+    XMLHttpRequest.prototype.open = oo; XMLHttpRequest.prototype.send = os;
+  }
+  const age = (t) => { const s = Math.max(0, now - t); return s < 3600 ? Math.max(1, Math.round(s / 60)) + "m" : s < 86400 ? Math.round(s / 3600) + "h" : Math.floor(s / 86400) + "d"; };
+  out.posts = Array.from(byId.values()).sort((a, b) => b.time - a.time).slice(0, 80).map((p) => ({ ...p, text: p.text || "", age: age(p.time) }));
+  out.fbdata.ok = true;
+  out.fbdata.ms = Date.now() - t0;
+  return out;
+}
+
 // Runs inside a Skool post page (self-contained): types the approved reply into Skool's own comment box and
 // clicks COMMENT, the same as doing it by hand. Never posts twice: if the reply is already on the page it stops.
 async function postSkoolComment(o) {
@@ -467,11 +570,22 @@ async function doPage(job, ch) {
   // Facebook (and LinkedIn's feed) only load posts in a visible window; the server can ask for one per job.
   const visible = ch.id === "facebook" || !!job.visible;
   const maxMs = Math.min(job.max_ms || 60000, 120000);
+  // fbdata (0.8.3): a Facebook group read from Facebook's own data in a background tab (no window, no scrolling).
+  // If that doesn't work, the same job is read the old way below, and the reason travels with the result.
+  let fbErr = "";
+  if (ch.id === "facebook" && job.fbdata && typeof job.fbdata === "object") {
+    let r1 = null;
+    try { r1 = await harvestInTab(job.url, readFbData, maxMs, false, "MAIN", [{ ...job.fbdata, budget: maxMs - 12000 }]); } catch (e) { fbErr = String((e && e.message) || e).slice(0, 200); }
+    if (r1 && r1.fbdata && r1.fbdata.ok) return { ok: true, status: 200, url: r1.url || job.url, body: JSON.stringify(r1).slice(0, MAX_BYTES), channel: ch.id };
+    fbErr = fbErr || (r1 && r1.fbdata && r1.fbdata.error) || "no answer from the page";
+    if (!job.posts) return { ok: false, error: "Facebook data: " + fbErr, channel: ch.id };
+  }
   // posts (0.8.0): collect posts while scrolling, inside a budget that ends before the tab's own time limit.
   const res = await harvestInTab(job.url, readPage, maxMs, visible, "ISOLATED", [{ scrolls: Math.min(job.scrolls || 0, 15), wait: job.wait || 0, html: !!job.html, links: !!job.links, pick: job.pick || null, posts: job.posts && typeof job.posts === "object" ? job.posts : null, budget: maxMs - 12000, data: !!job.data }], !!job.wide);
   // 0.8.1: too big to send whole? Drop what matters least first (data blocks, then HTML, then links), so the page text
   // and the posts always arrive as readable JSON instead of being cut mid-way.
   const r0 = res && typeof res === "object" && !Array.isArray(res) ? res : {};
+  if (fbErr) r0.fbdata = { ok: false, error: fbErr, fell_back: true };
   let body = JSON.stringify(r0);
   for (const k of ["data", "html", "links"]) {
     if (body.length <= MAX_BYTES) break;
