@@ -1462,7 +1462,7 @@ function checking(tr){var s=tr.querySelector('[data-f=state]');if(!s)return;s.in
   Array.prototype.forEach.call(s.parentNode.children,function(el){if(el!==s)el.hidden=true;});}
 function hdr(){return {'content-type':'application/json','x-ci-csrf':root.dataset.csrf};}
 function paint(st){var ch=(st&&st.channels)||{};
-  Array.prototype.forEach.call(chBody.rows,function(tr){var c=ch[tr.dataset.ch]||{},r=c.row||{};if(/^Account not read \(/.test(r.account||''))r={status:r.status,found:r.found,account:'Signed in (name not read yet: press Recheck)'};
+  Array.prototype.forEach.call(chBody.rows,function(tr){var c=ch[tr.dataset.ch]||{},r=c.row||{};if((r.account||'').indexOf('Account not read (')===0)r={status:r.status,found:r.found,account:'Signed in (name not read yet: press Recheck)'};
     var stt=r.status||'Off',txt,cls;
     if(stt==='Off'){txt='Off';cls='off';}else if(stt==='Ready'&&c.groups_error){txt=[r.account,r.found,c.groups_error].filter(Boolean).join(' \u00b7 ');cls='warn';}else if(stt==='Ready'){txt=[r.account,r.found].filter(Boolean).join(' \u00b7 ')||'Connected';cls='ok';}else{txt=stt+(r.account?' ('+r.account+')':'')+(stt==='Signed out'?': sign in on the site, then Recheck':'');cls='warn';}
     var s=tr.querySelector('[data-f=state]');s.textContent=txt;s.className='state '+cls;
