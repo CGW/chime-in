@@ -605,7 +605,7 @@ function storedScore(o, draft, it) {
 // Instagram "Post for me" is off until the extension opens its comment window wide (11 Dec test: the narrow window
 // gets Instagram's phone layout, which has no comment box: "couldn't find the comment box"). Needs extension 0.8.2
 // (doComment passes job.wide); until then Instagram comments are copied and opened, like DMs.
-export const IG_POST_FOR_ME = false;
+export const IG_POST_FOR_ME = true; // on since 0.8.2 was published (12 Dec)
 export const willPost = (o) => { const p = s(o && o.platform).toLowerCase(); if (!o || isDmCard(o) || !/^https:\/\//.test(s(o.link))) return false; return p === "skool" || ((p === "facebook" || (p === "instagram" && IG_POST_FOR_ME)) && !/promo|new post|own post|intro/i.test(s(o.kind))); };
 // A message (DM) card rather than a comment (S755).
 const isDmCard = (o) => /^dm$/i.test(s(o && o.kind)) || /messages$/i.test(s(o && o.community)) || /\/(direct|messages|messaging)\//.test(s(o && o.link));
@@ -721,7 +721,7 @@ async function itemAction(env, m, b) {
       // S755 (EXT-BACKLOG #1): on Facebook, a reply to someone's comment goes under that comment, tagged (0.8.1+;
       // older extensions ignore reply_to and post a comment as before). Not for the post's own author.
       const replyTo = p === "facebook" && o.person && s(o.person).trim().toLowerCase() !== s(o.post_author).trim().toLowerCase() && !/^post$/i.test(s(o.kind)) ? { name: s(o.person), text: s(o.original).slice(0, 200) } : null;
-      const [id] = await queueJobs(env, m.id, [{ kind: "comment", url: o.link, text, ...rc, ...(s(o.platform).toLowerCase() === "instagram" ? { wide: true } : {}), ...(replyTo ? { reply_to: replyTo } : {}), approved_item: String(o.n) }], "post:" + it.key);
+      const [id] = await queueJobs(env, m.id, [{ kind: "comment", url: o.link, text, ...rc, ...(s(o.platform).toLowerCase() === "instagram" ? { wide: true, min_version: "0.8.2" } : {}), ...(replyTo ? { reply_to: replyTo } : {}), approved_item: String(o.n) }], "post:" + it.key);
       if (id) { o.post_job = id; posting = true; }
     }
     else if (to2 === "approved" && isSkool && url && reply && !isLike && !isNewPost) {
