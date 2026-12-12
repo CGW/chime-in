@@ -9,7 +9,7 @@ export const MIN_EXT = "0.7.0";
 export const CH_DEFS = [
   { id: "skool", label: "Skool", groupWord: "communities", signIn: "https://www.skool.com/login", switchUrl: "https://www.skool.com/settings", icon: "https://www.skool.com/favicon.ico" },
   { id: "facebook", label: "Facebook", groupWord: "groups", signIn: "https://www.facebook.com/", switchUrl: "https://www.facebook.com/", icon: "https://www.facebook.com/favicon.ico", opensWindow: true },
-  { id: "instagram", beta: true, label: "Instagram", signIn: "https://www.instagram.com/accounts/login/", switchUrl: "https://www.instagram.com/", icon: "/icons/instagram.png" },
+  { id: "instagram", label: "Instagram", signIn: "https://www.instagram.com/accounts/login/", switchUrl: "https://www.instagram.com/", icon: "/icons/instagram.png" },
   { id: "linkedin", beta: true, label: "LinkedIn", signIn: "https://www.linkedin.com/login", switchUrl: "https://www.linkedin.com/feed/", icon: "https://www.linkedin.com/favicon.ico" },
   { id: "youtube", beta: true, label: "YouTube", signIn: "https://accounts.google.com/ServiceLogin?service=youtube&continue=https://www.youtube.com/", switchUrl: "https://www.youtube.com/account", icon: "https://www.youtube.com/favicon.ico" },
   { id: "substack", beta: true, label: "Substack", signIn: "https://substack.com/sign-in", switchUrl: "https://substack.com/settings", icon: "https://substack.com/favicon.ico" },
