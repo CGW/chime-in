@@ -188,7 +188,8 @@ function quietMedia() {
   const q = () => { try { document.querySelectorAll("video, audio").forEach((v) => { try { v.disablePictureInPicture = true; v.setAttribute("disablepictureinpicture", ""); v.muted = true; v.autoplay = false; if (!v.paused) v.pause(); } catch (e) {} }); } catch (e) {} };
   q();
   document.addEventListener("play", (e) => { try { e.target.muted = true; e.target.pause(); } catch (x) {} }, true);
-  try { new MutationObserver(q).observe(document.documentElement || document, { childList: true, subtree: true }); } catch (e) {}
+  // A light check every 2 s (a check on every page change slowed busy Facebook groups past the time limit, 14 Dec).
+  setInterval(q, 2000);
 }
 
 export async function harvestInTab(url, func, maxMs = 60000, visible = false, world = "ISOLATED", args = [], wide = false) {

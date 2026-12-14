@@ -86,6 +86,8 @@ export function sweepJobs(plan, st) {
   // 0.8.3 (14 Dec, Christopher: "it's worthless if other pages open"): every read that used the small window tries a
   // background tab first; the window opens only if the page came back empty there. Older extensions ignore this.
   // Facebook pages always used the window (the extension opens one for any Facebook read), so they count too.
+  // 0.8.3: no window at all for reads (14 Dec, Christopher): a page that can't be read in a background tab is skipped.
+  if (plan.no_window) for (const j of jobs) if (j.kind === "page") { j.no_window = true; if (j.fbdata) delete j.posts; }
   for (const j of jobs) if (j.kind === "page" && (j.visible || /^https:\/\/(www\.)?facebook\.com\//.test(String(j.url || ""))) && !j.fbdata && !j.posts && !j.try_hidden) j.try_hidden = true;
   return jobs;
 }
@@ -107,7 +109,7 @@ export async function startSweep(env, m, plan, st, kind = "rerun", opts = {}) {
   const noGroups = await groupless(env, m.id, on);
   const extVer = (ext.browsers && ext.browsers[0] && ext.browsers[0].version) || "";
   const fbData = verAtLeast(extVer, "0.8.3") && (FB_DATA_ALL || await isOwner(env, m.id));
-  const jobs = sweepJobs({ ...plan, channels: on, fb_posts: verAtLeast(extVer, "0.8.0"), fb_data: fbData }, st);
+  const jobs = sweepJobs({ ...plan, channels: on, fb_posts: verAtLeast(extVer, "0.8.0"), fb_data: fbData, no_window: verAtLeast(extVer, "0.8.3") }, st);
   const ids = await queueJobs(env, m.id, jobs, "sweep:" + id);
   const stats = { ch: {}, likes: [], ...(skoolCloud && on.includes("skool") ? { skool_cloud: true } : {}), ...(opts.quiet ? { quiet: true } : {}) };
   for (const c of plan.channels || []) stats.ch[c] = { read: 0, failed: 0, found: 0, kept: 0, dropped: {} };
@@ -384,7 +386,7 @@ async function igProfile(env, m, runId, meta, r, add) {
     if (pg.igdata.posts.length && !fresh.length) add.dropped[OLD] = (add.dropped[OLD] || 0) + 1;
     else if (meta.home && fresh.length && !pick2.length) add.dropped["no new comments on their recent posts"] = 1;
     if (!pick2.length) return;
-    const jobs2 = pick2.map((u) => ({ kind: "page", url: u, visible: true, try_hidden: true, wide: true, wait: 3000, scrolls: 1, links: true, igdata: { mode: "post" }, meta: { ...meta, step: "text", what: meta.home ? "one of their own Instagram posts: comments waiting for their answer" : "a recent Instagram post from an account they follow: questions in the caption or comments" } }));
+    const jobs2 = pick2.map((u) => ({ kind: "page", url: u, visible: true, no_window: true, try_hidden: true, wide: true, wait: 3000, scrolls: 1, links: true, igdata: { mode: "post" }, meta: { ...meta, step: "text", what: meta.home ? "one of their own Instagram posts: comments waiting for their answer" : "a recent Instagram post from an account they follow: questions in the caption or comments" } }));
     await queueJobs(env, m.id, jobs2, "sweep:" + runId);
     await env.DB.prepare("UPDATE sweep_runs SET total=total+? WHERE id=?").bind(jobs2.length, runId).run();
     return;

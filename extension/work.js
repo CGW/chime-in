@@ -655,7 +655,8 @@ async function doComment(job, ch) {
 
 async function doPage(job, ch) {
   // Facebook (and LinkedIn's feed) only load posts in a visible window; the server can ask for one per job.
-  const visible = ch.id === "facebook" || !!job.visible;
+  // no_window (0.8.3, 14 Dec): never open a window to read; a page that can't be read in a background tab is skipped.
+  const visible = (ch.id === "facebook" || !!job.visible) && !job.no_window;
   const maxMs = Math.min(job.max_ms || 60000, 120000);
   // fbdata (0.8.3): a Facebook group read from Facebook's own data in a background tab (no window, no scrolling).
   // If that doesn't work, the same job is read the old way below, and the reason travels with the result.
@@ -665,7 +666,7 @@ async function doPage(job, ch) {
     try { r1 = await harvestInTab(job.url, readFbData, maxMs, false, "MAIN", [{ ...job.fbdata, budget: maxMs - 12000 }]); } catch (e) { fbErr = String((e && e.message) || e).slice(0, 500); }
     if (r1 && r1.fbdata && r1.fbdata.ok) return { ok: true, status: 200, url: r1.url || job.url, body: JSON.stringify(r1).slice(0, MAX_BYTES), channel: ch.id };
     fbErr = fbErr || (r1 && r1.fbdata && r1.fbdata.error) || "no answer from the page";
-    if (!job.posts) return { ok: false, error: "Facebook data: " + fbErr, channel: ch.id };
+    if (!job.posts || job.no_window) return { ok: false, error: "Facebook data: " + fbErr, channel: ch.id };
   }
   // igdata (0.8.3): Instagram from its own data in a background tab; the old way below only if that didn't work.
   let igErr = "";
@@ -680,7 +681,7 @@ async function doPage(job, ch) {
   // try_hidden (0.8.3, e.g. Messenger's inbox): read in a background tab first; the small window only if the page
   // came back empty there (no text, or none of the links the server asked for).
   let hiddenTry = null;
-  if (job.try_hidden && visible) {
+  if (job.try_hidden && (visible || job.no_window)) {
     let h = null, herr = "";
     try { h = await harvestInTab(job.url, readPage, maxMs, false, "ISOLATED", args, !!job.wide); } catch (e) { herr = String((e && e.message) || e).slice(0, 160); }
     const want = job.try_hidden && typeof job.try_hidden === "string" ? job.try_hidden : "";
@@ -688,6 +689,7 @@ async function doPage(job, ch) {
     if (good) return { ok: true, status: 200, url: h.url || job.url, body: JSON.stringify({ ...h, hidden: true }).slice(0, MAX_BYTES), channel: ch.id };
     // Why the window was needed, for the run log (14 Dec).
     hiddenTry = { len: h && typeof h === "object" ? String(h.text || "").length : -1, links: h && Array.isArray(h.links) ? h.links.length : -1, error: herr };
+    if (job.no_window) return { ok: false, error: "couldn't read this page without a window (background tab gave " + hiddenTry.len + " characters" + (herr ? "; " + herr : "") + ")", channel: ch.id };
   }
   const res = await harvestInTab(job.url, readPage, maxMs, visible, "ISOLATED", args, !!job.wide);
   // 0.8.1: too big to send whole? Drop what matters least first (data blocks, then HTML, then links), so the page text
