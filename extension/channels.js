@@ -179,6 +179,18 @@ async function harvestSkoolCommunities() {
 // visible: true opens a small window in front instead (used while the member is watching setup).
 const SEPIA = `html{filter:sepia(.85) saturate(.7) brightness(.98)!important}
 body::before{content:"Chime In is reading this page \\2014  it closes by itself";position:fixed;z-index:2147483647;left:50%;top:10px;transform:translateX(-50%);background:#7C2D12;color:#fff;font:600 13px/1 -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;padding:9px 14px;border-radius:999px;box-shadow:0 4px 14px rgba(0,0,0,.25);pointer-events:none}`;
+// Runs inside a background tab (page world, self-contained): no sound, no playing video, no picture-in-picture.
+function quietMedia() {
+  if (window.__ciQuiet) return;
+  window.__ciQuiet = 1;
+  try { HTMLVideoElement.prototype.requestPictureInPicture = function () { return Promise.reject(new Error("off in Chime In's reading tab")); }; } catch (e) {}
+  try { if (navigator.mediaSession) navigator.mediaSession.setActionHandler("enterpictureinpicture", null); } catch (e) {}
+  const q = () => { try { document.querySelectorAll("video, audio").forEach((v) => { try { v.disablePictureInPicture = true; v.setAttribute("disablepictureinpicture", ""); v.muted = true; v.autoplay = false; if (!v.paused) v.pause(); } catch (e) {} }); } catch (e) {} };
+  q();
+  document.addEventListener("play", (e) => { try { e.target.muted = true; e.target.pause(); } catch (x) {} }, true);
+  try { new MutationObserver(q).observe(document.documentElement || document, { childList: true, subtree: true }); } catch (e) {}
+}
+
 export async function harvestInTab(url, func, maxMs = 60000, visible = false, world = "ISOLATED", args = [], wide = false) {
   let win = null, tab;
   if (visible) {
@@ -192,13 +204,18 @@ export async function harvestInTab(url, func, maxMs = 60000, visible = false, wo
     tab = win.tabs[0];
   } else {
     tab = await chrome.tabs.create({ url, active: false });
+    // 0.8.3 (14 Dec): a background tab is muted and its videos are paused, with picture-in-picture blocked, so a
+    // Facebook Live or autoplaying video never floats onto the screen or makes a sound while we read.
+    chrome.tabs.update(tab.id, { muted: true }).catch(() => {});
   }
+  const quiet = () => { if (!visible) chrome.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", injectImmediately: true, func: quietMedia }).catch(() => {}); };
+  quiet();
   // Chrome stops drawing a window that's covered by another app, and Facebook then stops loading more.
   // While we read, bring the small window back to the front every few seconds.
   const keep = win ? setInterval(() => chrome.windows.update(win.id, { focused: true, state: "normal" }).catch(() => {}), 4000) : null;
   // 0.8.3: where the page went while we read (each load and address, no query strings), for the error message.
   const trail = [];
-  const onUpd = (id, info) => { if (id !== tab.id) return; if (info.url) trail.push(((u) => { try { const x = new URL(u); return x.hostname.replace(/^www\./, "") + x.pathname; } catch { return "?"; } })(info.url)); if (info.status === "loading") trail.push("load@" + Math.round((Date.now() - t0) / 1000) + "s"); if (info.discarded) trail.push("discarded"); };
+  const onUpd = (id, info) => { if (id !== tab.id) return; if (info.status === "loading" || info.status === "complete") quiet(); if (info.url) trail.push(((u) => { try { const x = new URL(u); return x.hostname.replace(/^www\./, "") + x.pathname; } catch { return "?"; } })(info.url)); if (info.status === "loading") trail.push("load@" + Math.round((Date.now() - t0) / 1000) + "s"); if (info.discarded) trail.push("discarded"); };
   const t0 = Date.now();
   chrome.tabs.onUpdated.addListener(onUpd);
   try {
