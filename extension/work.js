@@ -355,10 +355,12 @@ async function readFbData(o) {
   const vars = (cursor) => ({ count: 3, cursor, feedLocation: "GROUP", feedType: "DISCUSSION", feedbackSource: 0, filterTopicId: null, focusCommentID: null, id: gid, privacySelectorRenderLocation: "COMET_STREAM", referringStoryRenderLocation: null, renderLocation: "group", scale: 2, sortingSetting: "CHRONOLOGICAL", stream_initial_count: 1, useDefaultActor: false, youthIntegrityHostID: gid, ...(o.vars && typeof o.vars === "object" ? o.vars : {}) });
   let cursor = null, oldRun = 0;
   try {
-    for (let page = 0; page < 30 && byId.size < max && Date.now() - t0 < budget - 8000; page++) {
+    // A background tab runs slower and a request can stall there (14 Dec: the whole read ran past the tab's limit and
+    // everything was lost). Each request gets 20 s, and the loop stops 25 s before the budget so what was read comes back.
+    for (let page = 0; page < 30 && byId.size < max && Date.now() - t0 < budget - 25000; page++) {
       const before = raw.length;
-      try { await rr.fetchQuery(env, q, vars(cursor), { fetchPolicy: "network-only" }).toPromise(); }
-      catch (e) { if (!page) return fail("Facebook said no: " + String((e && e.message) || e).slice(0, 120)); break; }
+      try { await Promise.race([rr.fetchQuery(env, q, vars(cursor), { fetchPolicy: "network-only" }).toPromise(), new Promise((_, rej) => setTimeout(() => rej(new Error("no answer in 20 s")), 20000))]); }
+      catch (e) { if (!page) return fail("Facebook said no: " + String((e && e.message) || e).slice(0, 120)); out.fbdata.stopped = String((e && e.message) || e).slice(0, 80); break; }
       await sleep(600);
       const fresh = raw.slice(before);
       out.fbdata.pages++;

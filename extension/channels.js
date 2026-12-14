@@ -257,9 +257,10 @@ async function readFbGroups(o) {
   const seen = new Map();
   let cursor = null;
   try {
-    for (let page = 0; page < 200 && seen.size < max && Date.now() - t0 < budget; page++) {
+    for (let page = 0; page < 200 && seen.size < max && Date.now() - t0 < budget - 20000; page++) {
       const before = raw.length;
-      try { await rr.fetchQuery(env, q, { count: 20, cursor, ordering: ["viewer_added"], scale: 2 }, { fetchPolicy: "network-only" }).toPromise(); }
+      // Each request gets 20 s (a background tab can stall); the loop ends in time for the list to come back.
+      try { await Promise.race([rr.fetchQuery(env, q, { count: 20, cursor, ordering: ["viewer_added"], scale: 2 }, { fetchPolicy: "network-only" }).toPromise(), new Promise((_, rej) => setTimeout(() => rej(new Error("no answer in 20 s")), 20000))]); }
       catch (e) { if (!page) { out.data.error = "Facebook said no: " + String((e && e.message) || e).slice(0, 120); return out; } break; }
       await sleep(400);
       out.data.pages++;
