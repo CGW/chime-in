@@ -259,7 +259,11 @@ async function readPage(opts) {
   // Chrome returns the fields sorted by name (data before text), so a read cut at the size limit lost the page text.
   const data = [];
   if (o.data) document.querySelectorAll('script[type="application/json"], script[type="application/ld+json"], script#__NEXT_DATA__').forEach((s) => { if (s.textContent && s.textContent.length < 800000) data.push(s.textContent); });
-  const main = document.querySelector('[role="main"]') || document.body;
+  // 0.8.3: the server can name the part of the page to read (o.root). Messenger's inbox keeps its conversations in a
+  // side panel, outside the main area, so it came back empty (14 Dec).
+  let main = null;
+  if (o.root) { try { main = o.root === "body" ? document.body : document.querySelector(String(o.root)); } catch (e) {} }
+  main = main || document.querySelector('[role="main"]') || document.body;
   return {
     url: location.href,
     title: document.title,
@@ -591,7 +595,7 @@ async function doPage(job, ch) {
     if (!job.posts) return { ok: false, error: "Facebook data: " + fbErr, channel: ch.id };
   }
   // posts (0.8.0): collect posts while scrolling, inside a budget that ends before the tab's own time limit.
-  const args = [{ scrolls: Math.min(job.scrolls || 0, 15), wait: job.wait || 0, html: !!job.html, links: !!job.links, pick: job.pick || null, posts: job.posts && typeof job.posts === "object" ? job.posts : null, budget: maxMs - 12000, data: !!job.data }];
+  const args = [{ scrolls: Math.min(job.scrolls || 0, 15), wait: job.wait || 0, html: !!job.html, links: !!job.links, pick: job.pick || null, posts: job.posts && typeof job.posts === "object" ? job.posts : null, budget: maxMs - 12000, data: !!job.data, root: job.root ? String(job.root).slice(0, 80) : "" }];
   // try_hidden (0.8.3, e.g. Messenger's inbox): read in a background tab first; the small window only if the page
   // came back empty there (no text, or none of the links the server asked for).
   if (job.try_hidden && visible) {
