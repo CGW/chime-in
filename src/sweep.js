@@ -36,6 +36,8 @@ const LABEL = { skool: "Skool", facebook: "Facebook", instagram: "Instagram", li
 // times and permalinks. On for the owner's account first (a week's watch), then for members: flip FB_DATA_ALL.
 export const FB_DATA_ALL = false;
 export const FB_DATA = { max: 40, stop_days: FRESH_DAYS + 1, pause: [2500, 4500] };
+// 0.8.3: an Instagram account name from a profile address or id ("@name", "name", "https://www.instagram.com/name/").
+export function igUser(url, id) { const m = /instagram\.com\/([^/?#]+)/.exec(s(url)); return (m ? m[1] : s(id)).replace(/^@/, ""); }
 export const FB_POSTS = { feed: '[role="feed"]', item: '[role="article"]', link: 'a[href*="/posts/"], a[href*="/permalink/"]', max: 40, steps: 30, pause: 1300, stop_days: FRESH_DAYS + 1 };
 // "0.8.0" >= "0.7.1"
 export const verAtLeast = (v, want) => !!s(v) && !versionLess(v, want);
@@ -47,7 +49,7 @@ export function sweepJobs(plan, st) {
     if (!chans.has(h.platform)) continue;
     const meta = { ch: h.platform, home: true, name: h.name || h.id, id: h.id };
     if (h.platform === "skool") add({ kind: "fetch", url: "https://www.skool.com/" + h.id, meta: { ...meta, step: "skool_feed" } });
-    else if (h.platform === "instagram") add({ kind: "page", url: h.url || "https://www.instagram.com/" + String(h.id).replace(/^@/, "") + "/", links: true, visible: true, wait: 2500, meta: { ...meta, step: "ig_profile" } });
+    else if (h.platform === "instagram") add({ kind: "page", url: h.url || "https://www.instagram.com/" + String(h.id).replace(/^@/, "") + "/", links: true, visible: true, wait: 2500, igdata: { mode: "profile", username: igUser(h.url, h.id) }, meta: { ...meta, step: "ig_profile" } });
     else if (h.platform === "linkedin") add({ kind: "page", url: "https://www.linkedin.com/notifications/", visible: true, scrolls: 3, wait: 2000, links: true, meta: { ...meta, step: "text", what: "notifications: comments, replies and mentions on their own LinkedIn posts" } });
     else if (h.platform === "youtube") add({ kind: "page", url: (h.url || "https://www.youtube.com/" + h.id).replace(/\/$/, "") + "/videos", links: true, wait: 2000, meta: { ...meta, step: "yt_videos" } });
     else if (h.platform === "facebook") add({ kind: "page", url: h.url, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "their own page: comments waiting on their recent posts" } });
@@ -63,7 +65,7 @@ export function sweepJobs(plan, st) {
     else if (g.platform === "facebook" && plan.fb_data) add({ kind: "page", url: fbNewest(g.url), max_ms: 110000, posts: FB_POSTS, fbdata: { ...FB_DATA, group_id: /^\d+$/.test(s(g.id)) ? s(g.id) : "" }, min_version: "0.8.3", meta: { ...meta, step: "text", what: "a Facebook group feed, newest first: posts up to " + FRESH_DAYS + " days old (read from Facebook's own data: exact times)" } });
     else if (g.platform === "facebook" && plan.fb_posts) add({ kind: "page", url: fbNewest(g.url), visible: true, max_ms: 110000, wait: 2500, links: true, posts: FB_POSTS, min_version: "0.8.0", meta: { ...meta, step: "text", what: "a Facebook group feed, newest first: posts up to " + FRESH_DAYS + " days old" } });
     else if (g.platform === "facebook") add({ kind: "page", url: g.url, scrolls: 4, links: true, wait: 1500, meta: { ...meta, step: "text", what: "a Facebook group feed: posts up to " + FRESH_DAYS + " days old" } });
-    else if (g.platform === "instagram") add({ kind: "page", url: g.url || "https://www.instagram.com/" + String(g.id).replace(/^@/, "") + "/", links: true, visible: true, wait: 2500, meta: { ...meta, step: "ig_profile" } });
+    else if (g.platform === "instagram") add({ kind: "page", url: g.url || "https://www.instagram.com/" + String(g.id).replace(/^@/, "") + "/", links: true, visible: true, wait: 2500, igdata: { mode: "profile", username: igUser(g.url, g.id) }, meta: { ...meta, step: "ig_profile" } });
     // Substack in the cloud (S757), including newsletters on their own domain; the extension is the fallback.
     else if (g.platform === "substack") { const u = s(g.url) || (g.id ? (/\./.test(s(g.id)) ? "https://" + s(g.id).replace(/^https?:\/\//, "") : "https://substack.com/@" + s(g.id).replace(/^@/, "")) : ""); const j = ssStart(u, meta, { kind: "page", url: u, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "recent posts from an account they follow: up to " + FRESH_DAYS + " days old" } }); if (j) add(j); }
     else add({ kind: "page", url: g.url, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "recent posts from an account they follow: up to " + FRESH_DAYS + " days old" } });
@@ -371,6 +373,19 @@ async function igProfile(env, m, runId, meta, r, add) {
   let pg; try { pg = JSON.parse(s(r.body)); } catch { add.failed = 1; return; }
   add.read = 1;
   const seen = new Set();
+  // 0.8.3: Instagram's own data (newest first by real time, with comment counts): their own posts with comments from
+  // the last FRESH_DAYS days, up to 6; someone else's newest 2 fresh posts.
+  if (pg.igdata && pg.igdata.ok && Array.isArray(pg.igdata.posts)) {
+    const fresh = pg.igdata.posts.filter((p) => isFinite(+p.time) && (Date.now() / 1000 - +p.time) / 86400 <= FRESH_DAYS);
+    const pick2 = (meta.home ? fresh.filter((p) => +p.cc > 0).slice(0, 6) : fresh.slice(0, 2)).map((p) => s(p.url)).filter((u) => /^https:\/\/www\.instagram\.com\//.test(u));
+    if (pg.igdata.posts.length && !fresh.length) add.dropped[OLD] = (add.dropped[OLD] || 0) + 1;
+    else if (meta.home && fresh.length && !pick2.length) add.dropped["no new comments on their recent posts"] = 1;
+    if (!pick2.length) return;
+    const jobs2 = pick2.map((u) => ({ kind: "page", url: u, visible: true, try_hidden: true, wide: true, wait: 3000, scrolls: 1, links: true, igdata: { mode: "post" }, meta: { ...meta, step: "text", what: meta.home ? "one of their own Instagram posts: comments waiting for their answer" : "a recent Instagram post from an account they follow: questions in the caption or comments" } }));
+    await queueJobs(env, m.id, jobs2, "sweep:" + runId);
+    await env.DB.prepare("UPDATE sweep_runs SET total=total+? WHERE id=?").bind(jobs2.length, runId).run();
+    return;
+  }
   const posts = (pg.links || []).map((l) => l[0]).filter((u) => /instagram\.com\/(?:[^/]+\/)?(p|reel)\/[A-Za-z0-9_-]+/.test(u)).map((u) => u.replace(/\?.*$/, "")).filter((u) => (seen.has(u) ? false : seen.add(u)));
   // Their own profile: 6, not 3 (11 Dec: pinned posts sit first on a profile, so the 3 "newest" were 2 pinned old
   // posts and missed a comment on the real newest one). Old posts cost one read each and are dropped as old.
@@ -381,7 +396,7 @@ async function igProfile(env, m, runId, meta, r, add) {
   // wide (extension 0.8.0+): a 1280-wide window gets Instagram's desktop layout, which shows the comments and the
   // whole caption; the 560-wide window got the phone layout ("... more", "View all 4 comments") and no comment
   // text (S757, Christopher's reel DgqB4c4AOZp: 4 comments, none read).
-  const jobs = pick.map((u) => ({ kind: "page", url: u, visible: true, try_hidden: true, wide: true, wait: 3000, scrolls: 1, links: true, meta: { ...meta, step: "text", what: meta.home ? "one of their own Instagram posts: comments waiting for their answer. Under a comment, \"View all N replies\" means it already has replies (on their own post, usually theirs): skip those comments unless the replies are shown and none is theirs" : "one Instagram post from an account they follow: only if posted in the last " + FRESH_DAYS + " days" } }));
+  const jobs = pick.map((u) => ({ kind: "page", url: u, visible: true, try_hidden: true, wide: true, igdata: { mode: "post" }, wait: 3000, scrolls: 1, links: true, meta: { ...meta, step: "text", what: meta.home ? "one of their own Instagram posts: comments waiting for their answer. Under a comment, \"View all N replies\" means it already has replies (on their own post, usually theirs): skip those comments unless the replies are shown and none is theirs" : "one Instagram post from an account they follow: only if posted in the last " + FRESH_DAYS + " days" } }));
   await queueJobs(env, m.id, jobs, "sweep:" + runId);
   await env.DB.prepare("UPDATE sweep_runs SET total=total+? WHERE id=?").bind(jobs.length, runId).run();
 }

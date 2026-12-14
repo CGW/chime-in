@@ -290,6 +290,79 @@ async function readPage(opts) {
 // post's id, exact time, author, full text, permalink and comment count from Facebook's answer. Read only: nothing
 // is clicked, typed or scrolled. If Facebook's page doesn't offer that code (a Facebook change), it says why and the
 // extension falls back to reading the screen in the small window, as before.
+// 0.8.3: Instagram read from its own data, in a background tab (Instagram doesn't build its page in a tab that isn't
+// on screen, so the screen reader needed a window). Runs in the page's own world. Read only.
+// - profile: Instagram's own "posts" request for that account (newest first, exact times, comment counts).
+// - post: the post and its comments from the data Instagram sends with the page.
+async function readIgData(o) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const out = { url: location.href, title: document.title, text: "", links: [], igdata: { ok: false } };
+  const fail = (why) => { out.igdata.error = why; return out; };
+  if (/\/accounts\/login|\/challenge/.test(location.pathname)) return fail("not signed in to Instagram");
+  const now = Date.now() / 1000;
+  const age = (t) => { const x = Math.max(0, now - t); return x < 3600 ? Math.max(1, Math.round(x / 60)) + "m" : x < 86400 ? Math.round(x / 3600) + "h" : Math.floor(x / 86400) + "d"; };
+  const req = (n) => { try { return window.require(n); } catch (e) { return null; } };
+  if (o.mode === "profile") {
+    const user = String(o.username || (location.pathname.split("/").filter(Boolean)[0] || "")).replace(/^@/, "");
+    if (!user) return fail("no account name");
+    let rr = null, env = null, q = null;
+    for (let i = 0; i < 40 && !(rr && env && q); i++) { rr = req("relay-runtime"); env = req("PolarisRelayEnvironment"); q = req("PolarisProfilePostsQuery.graphql"); if (!(rr && env && q)) await sleep(500); }
+    if (!(rr && rr.fetchQuery && env && q)) return fail("Instagram's page didn't offer its posts code");
+    const raw = [];
+    const oo = XMLHttpRequest.prototype.open, os = XMLHttpRequest.prototype.send, of = window.fetch;
+    XMLHttpRequest.prototype.open = function (m, u) { this.__ciu = u; return oo.apply(this, arguments); };
+    XMLHttpRequest.prototype.send = function () { if (String(this.__ciu || "").includes("graphql")) this.addEventListener("load", () => { try { raw.push(this.responseText); } catch (e) {} }); return os.apply(this, arguments); };
+    window.fetch = async function (i) { const r = await of.apply(this, arguments); try { if (String((i && i.url) || i).includes("graphql")) r.clone().text().then((t) => raw.push(t)).catch(() => {}); } catch (e) {} return r; };
+    try {
+      await Promise.race([rr.fetchQuery(env, q, { data: { count: 12, include_reel_media_seen_timestamp: true, include_relationship_info: true, latest_besties_reel_media: true, latest_reel_media: true }, username: user, __relay_internal__pv__PolarisIsLoggedInrelayprovider: true }, { fetchPolicy: "network-only" }).toPromise(), new Promise((_, rej) => setTimeout(() => rej(new Error("no answer in 25 s")), 25000))]);
+      await sleep(1200);
+    } catch (e) { return fail("Instagram said no: " + String((e && e.message) || e).slice(0, 120)); }
+    finally { XMLHttpRequest.prototype.open = oo; XMLHttpRequest.prototype.send = os; window.fetch = of; }
+    const posts = new Map();
+    const walk = (x, d) => {
+      if (!x || typeof x !== "object" || d > 60) return;
+      if (Array.isArray(x)) { for (const y of x) walk(y, d + 1); return; }
+      if (x.code && typeof x.taken_at === "number" && x.comment_count !== undefined && !posts.has(x.code)) {
+        const owner = (x.user && x.user.username) || (x.owner && x.owner.username) || user;
+        posts.set(x.code, { code: x.code, time: x.taken_at, cc: +x.comment_count || 0, reel: x.product_type === "clips" || x.media_type === 2, owner, caption: String((x.caption && x.caption.text) || "").slice(0, 300), pinned: !!(x.timeline_pinned_user_ids && x.timeline_pinned_user_ids.length) });
+      }
+      for (const k in x) walk(x[k], d + 1);
+    };
+    for (const chunk of raw) for (const line of chunk.split("\n")) { if (!line.trim()) continue; try { walk(JSON.parse(line), 0); } catch (e) {} }
+    const list = Array.from(posts.values()).filter((p) => p.owner === user || !p.owner).sort((a, b) => b.time - a.time);
+    if (!list.length) return fail("Instagram's answer had no posts");
+    out.igdata = { ok: true, posts: list.map((p) => ({ ...p, url: "https://www.instagram.com/" + user + "/" + (p.reel ? "reel" : "p") + "/" + p.code + "/", age: age(p.time) })) };
+    out.links = out.igdata.posts.map((p) => [p.url, p.age + " · " + p.cc + " comments · " + p.caption.slice(0, 80)]);
+    out.text = out.igdata.posts.map((p) => "@" + p.owner + " · " + p.age + " · " + p.cc + " comments: " + p.caption).join("\n").slice(0, 20000);
+    return out;
+  }
+  if (o.mode === "post") {
+    // The post and its comments arrive with the page (no request of our own). Wait briefly for the data blocks.
+    let media = null; const comments = new Map();
+    for (let i = 0; i < 12 && !media; i++) {
+      const walk = (x, d) => {
+        if (!x || typeof x !== "object" || d > 70) return;
+        if (Array.isArray(x)) { for (const y of x) walk(y, d + 1); return; }
+        if (!media && x.code && typeof x.taken_at === "number" && (x.caption !== undefined || x.comment_count !== undefined)) media = x;
+        if (x.pk && typeof x.text === "string" && typeof x.created_at === "number" && x.user && x.user.username && !comments.has(String(x.pk))) comments.set(String(x.pk), { user: x.user.username, text: x.text.slice(0, 1500), time: x.created_at, replies: +x.child_comment_count || 0 });
+        for (const k in x) walk(x[k], d + 1);
+      };
+      document.querySelectorAll('script[type="application/json"]').forEach((sc) => { if (sc.textContent.length < 3000000) { try { walk(JSON.parse(sc.textContent), 0); } catch (e) {} } });
+      if (!media) await sleep(500);
+    }
+    if (!media) return fail("Instagram's page data had no post");
+    const owner = (media.user && media.user.username) || (media.owner && media.owner.username) || "";
+    const cap = String((media.caption && media.caption.text) || "");
+    const list = Array.from(comments.values()).filter((c) => c.text !== cap).sort((a, b) => a.time - b.time);
+    if (+media.comment_count > 0 && !list.length) return fail("the post has " + media.comment_count + " comments but none came with the page");
+    out.text = "POST by @" + owner + " · " + age(media.taken_at) + " ago · " + (+media.comment_count || 0) + " comments\n" + cap + "\n\nCOMMENTS (oldest first):\n" + list.map((c) => "@" + c.user + " · " + age(c.time) + " ago" + (c.replies ? " · " + c.replies + " replies" : "") + ": " + c.text).join("\n");
+    out.links = [[location.href.replace(/\?.*$/, ""), age(media.taken_at)]];
+    out.igdata = { ok: true, comments: list.length, owner };
+    return out;
+  }
+  return fail("unknown mode");
+}
+
 async function readFbData(o) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const t0 = Date.now();
@@ -594,6 +667,14 @@ async function doPage(job, ch) {
     fbErr = fbErr || (r1 && r1.fbdata && r1.fbdata.error) || "no answer from the page";
     if (!job.posts) return { ok: false, error: "Facebook data: " + fbErr, channel: ch.id };
   }
+  // igdata (0.8.3): Instagram from its own data in a background tab; the old way below only if that didn't work.
+  let igErr = "";
+  if (ch.id === "instagram" && job.igdata && typeof job.igdata === "object") {
+    let r2 = null;
+    try { r2 = await harvestInTab(job.url, readIgData, maxMs, false, "MAIN", [{ ...job.igdata }]); } catch (e) { igErr = String((e && e.message) || e).slice(0, 300); }
+    if (r2 && r2.igdata && r2.igdata.ok) return { ok: true, status: 200, url: r2.url || job.url, body: JSON.stringify({ ...r2, hidden: true }).slice(0, MAX_BYTES), channel: ch.id };
+    igErr = igErr || (r2 && r2.igdata && r2.igdata.error) || "no answer from the page";
+  }
   // posts (0.8.0): collect posts while scrolling, inside a budget that ends before the tab's own time limit.
   const args = [{ scrolls: Math.min(job.scrolls || 0, 15), wait: job.wait || 0, html: !!job.html, links: !!job.links, pick: job.pick || null, posts: job.posts && typeof job.posts === "object" ? job.posts : null, budget: maxMs - 12000, data: !!job.data, root: job.root ? String(job.root).slice(0, 80) : "" }];
   // try_hidden (0.8.3, e.g. Messenger's inbox): read in a background tab first; the small window only if the page
@@ -614,6 +695,7 @@ async function doPage(job, ch) {
   const r0 = res && typeof res === "object" && !Array.isArray(res) ? res : {};
   if (fbErr) r0.fbdata = { ok: false, error: fbErr, fell_back: true };
   if (hiddenTry) r0.hidden_try = hiddenTry; else if (job.try_hidden) r0.hidden = false;
+  if (igErr) r0.igdata = { ok: false, error: igErr, fell_back: true };
   let body = JSON.stringify(r0);
   for (const k of ["data", "html", "links"]) {
     if (body.length <= MAX_BYTES) break;
