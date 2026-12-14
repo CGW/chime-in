@@ -185,9 +185,10 @@ function quietMedia() {
   window.__ciQuiet = 1;
   try { HTMLVideoElement.prototype.requestPictureInPicture = function () { return Promise.reject(new Error("off in Chime In's reading tab")); }; } catch (e) {}
   try { if (navigator.mediaSession) navigator.mediaSession.setActionHandler("enterpictureinpicture", null); } catch (e) {}
-  const q = () => { try { document.querySelectorAll("video, audio").forEach((v) => { try { v.disablePictureInPicture = true; v.setAttribute("disablepictureinpicture", ""); v.muted = true; v.autoplay = false; if (!v.paused) v.pause(); } catch (e) {} }); } catch (e) {} };
+  // No pausing (14 Dec: pausing made Facebook restart its videos over and over and stalled the read); muted, and no
+  // picture-in-picture, is enough to keep anything from floating onto the screen.
+  const q = () => { try { document.querySelectorAll("video").forEach((v) => { try { if (!v.disablePictureInPicture) { v.disablePictureInPicture = true; v.setAttribute("disablepictureinpicture", ""); } v.muted = true; } catch (e) {} }); } catch (e) {} };
   q();
-  document.addEventListener("play", (e) => { try { e.target.muted = true; e.target.pause(); } catch (x) {} }, true);
   // A light check every 2 s (a check on every page change slowed busy Facebook groups past the time limit, 14 Dec).
   setInterval(q, 2000);
 }

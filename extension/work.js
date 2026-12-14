@@ -465,6 +465,7 @@ async function readFbData(o) {
   }
   const age = (t) => { const s = Math.max(0, now - t); return s < 3600 ? Math.max(1, Math.round(s / 60)) + "m" : s < 86400 ? Math.round(s / 3600) + "h" : Math.floor(s / 86400) + "d"; };
   out.posts = Array.from(byId.values()).sort((a, b) => b.time - a.time).slice(0, 80).map((p) => ({ ...p, text: p.text || "", age: age(p.time) }));
+  if (!out.posts.length) return fail("Facebook's answers had no posts (" + out.fbdata.pages + " pages" + (out.fbdata.stopped ? "; " + out.fbdata.stopped : "") + ")");
   out.fbdata.ok = true;
   out.fbdata.ms = Date.now() - t0;
   return out;
