@@ -78,6 +78,9 @@ export function sweepJobs(plan, st) {
   const feed = { instagram: "https://www.instagram.com/", linkedin: "https://www.linkedin.com/feed/", substack: "https://substack.com/notes" };
   for (const f of plan.feeds || []) {
     if (!chans.has(f) || !feed[f]) continue;
+    // 14 Dec: Instagram's home feed only builds in a window on screen and found ~nothing worth answering; their own
+    // posts, the accounts they follow and their messages are read from Instagram's data instead.
+    if (f === "instagram") continue;
     add({ kind: "page", url: feed[f], visible: f === "linkedin" || f === "instagram", scrolls: plan.deep ? 12 : 5, wait: 1500, links: true, meta: { ch: f, home: false, name: LABEL[f] + " feed", step: "text", what: "their " + LABEL[f] + " feed: posts up to " + FRESH_DAYS + " days old" } });
   }
   // 0.8.3 (14 Dec, Christopher: "it's worthless if other pages open"): every read that used the small window tries a
