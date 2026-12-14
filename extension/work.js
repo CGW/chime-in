@@ -591,7 +591,17 @@ async function doPage(job, ch) {
     if (!job.posts) return { ok: false, error: "Facebook data: " + fbErr, channel: ch.id };
   }
   // posts (0.8.0): collect posts while scrolling, inside a budget that ends before the tab's own time limit.
-  const res = await harvestInTab(job.url, readPage, maxMs, visible, "ISOLATED", [{ scrolls: Math.min(job.scrolls || 0, 15), wait: job.wait || 0, html: !!job.html, links: !!job.links, pick: job.pick || null, posts: job.posts && typeof job.posts === "object" ? job.posts : null, budget: maxMs - 12000, data: !!job.data }], !!job.wide);
+  const args = [{ scrolls: Math.min(job.scrolls || 0, 15), wait: job.wait || 0, html: !!job.html, links: !!job.links, pick: job.pick || null, posts: job.posts && typeof job.posts === "object" ? job.posts : null, budget: maxMs - 12000, data: !!job.data }];
+  // try_hidden (0.8.3, e.g. Messenger's inbox): read in a background tab first; the small window only if the page
+  // came back empty there (no text, or none of the links the server asked for).
+  if (job.try_hidden && visible) {
+    let h = null;
+    try { h = await harvestInTab(job.url, readPage, maxMs, false, "ISOLATED", args, !!job.wide); } catch (e) {}
+    const want = job.try_hidden && typeof job.try_hidden === "string" ? job.try_hidden : "";
+    const good = h && typeof h === "object" && String(h.text || "").length >= 200 && (!want || (Array.isArray(h.links) && h.links.some((l) => String(l[0] || "").includes(want))));
+    if (good) return { ok: true, status: 200, url: h.url || job.url, body: JSON.stringify({ ...h, hidden: true }).slice(0, MAX_BYTES), channel: ch.id };
+  }
+  const res = await harvestInTab(job.url, readPage, maxMs, visible, "ISOLATED", args, !!job.wide);
   // 0.8.1: too big to send whole? Drop what matters least first (data blocks, then HTML, then links), so the page text
   // and the posts always arrive as readable JSON instead of being cut mid-way.
   const r0 = res && typeof res === "object" && !Array.isArray(res) ? res : {};

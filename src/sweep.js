@@ -72,7 +72,7 @@ export function sweepJobs(plan, st) {
   const dmOn = (p) => chans.has(p) && !(st && st.dms && st.dms[p] === false);
   if (dmOn("skool")) add({ kind: "fetch", url: "https://api2.skool.com/self/chat-channels?offset=0&limit=30&last=true&unread-only=false", meta: { ch: "skool", home: true, name: "Skool messages", step: "skool_dms" } });
   const INBOX = { instagram: "https://www.instagram.com/direct/inbox/", linkedin: "https://www.linkedin.com/messaging/", facebook: "https://www.facebook.com/messages/t/" };
-  for (const [p, u] of Object.entries(INBOX)) if (dmOn(p)) add({ kind: "page", url: u, visible: true, wait: p === "facebook" ? 7000 : 2500, scrolls: 1, links: true, meta: { ch: p, home: true, name: LABEL[p] + " messages", step: "dm_inbox" } });
+  for (const [p, u] of Object.entries(INBOX)) if (dmOn(p)) add({ kind: "page", url: u, visible: true, ...(p === "facebook" ? { try_hidden: "/t/" } : {}), wait: p === "facebook" ? 7000 : 2500, scrolls: 1, links: true, meta: { ch: p, home: true, name: LABEL[p] + " messages", step: "dm_inbox" } });
   const feed = { instagram: "https://www.instagram.com/", linkedin: "https://www.linkedin.com/feed/", substack: "https://substack.com/notes" };
   for (const f of plan.feeds || []) {
     if (!chans.has(f) || !feed[f]) continue;

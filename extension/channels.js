@@ -201,11 +201,27 @@ export async function harvestInTab(url, func, maxMs = 60000, visible = false, wo
     // Windows Chime In opens itself (Facebook, LinkedIn) are sepia-toned with a small label, so they're easy
     // to tell apart from your own browsing. Reading is unaffected.
     if (visible) chrome.scripting.insertCSS({ target: { tabId: tab.id }, css: SEPIA }).catch(() => {});
-    const [res] = await Promise.race([
-      chrome.scripting.executeScript({ target: { tabId: tab.id }, func, world, args }),
-      new Promise((_, rej) => setTimeout(() => rej(new Error("reading the list took too long")), maxMs)),
-    ]);
-    return (res && res.result) || [];
+    // 0.8.3: Facebook often reloads or redirects a page once just after it opens ("Frame with ID 0 was removed", Kate
+    // 12 Dec, Christopher 14 Dec). The read is then lost: wait for the page to settle and read it again, up to twice.
+    const until = Date.now() + maxMs;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const [res] = await Promise.race([
+          chrome.scripting.executeScript({ target: { tabId: tab.id }, func, world, args }),
+          new Promise((_, rej) => setTimeout(() => rej(new Error("reading the list took too long")), Math.max(5000, until - Date.now()))),
+        ]);
+        return (res && res.result) || [];
+      } catch (e) {
+        const moved = /Frame with ID|was removed|No frame with id|document.*unloaded|Execution context was destroyed/i.test(String((e && e.message) || e));
+        if (!moved || attempt >= 2 || until - Date.now() < 20000) throw e;
+        await new Promise((r) => setTimeout(r, 1500));
+        const now = await chrome.tabs.get(tab.id).catch(() => null);
+        if (!now) throw e;
+        if (now.status !== "complete") await waitForLoad(tab.id, 20000).catch(() => {});
+        await new Promise((r) => setTimeout(r, 1500));
+        if (visible) chrome.scripting.insertCSS({ target: { tabId: tab.id }, css: SEPIA }).catch(() => {});
+      }
+    }
   } finally {
     if (keep) clearInterval(keep);
     if (win) chrome.windows.remove(win.id).catch(() => {});
