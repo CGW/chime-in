@@ -80,7 +80,8 @@ export function sweepJobs(plan, st) {
   }
   // 0.8.3 (14 Dec, Christopher: "it's worthless if other pages open"): every read that used the small window tries a
   // background tab first; the window opens only if the page came back empty there. Older extensions ignore this.
-  for (const j of jobs) if (j.kind === "page" && j.visible && !j.fbdata && !j.posts && !j.try_hidden) j.try_hidden = true;
+  // Facebook pages always used the window (the extension opens one for any Facebook read), so they count too.
+  for (const j of jobs) if (j.kind === "page" && (j.visible || /^https:\/\/(www\.)?facebook\.com\//.test(String(j.url || ""))) && !j.fbdata && !j.posts && !j.try_hidden) j.try_hidden = true;
   return jobs;
 }
 
