@@ -196,6 +196,11 @@ export async function harvestInTab(url, func, maxMs = 60000, visible = false, wo
   // Chrome stops drawing a window that's covered by another app, and Facebook then stops loading more.
   // While we read, bring the small window back to the front every few seconds.
   const keep = win ? setInterval(() => chrome.windows.update(win.id, { focused: true, state: "normal" }).catch(() => {}), 4000) : null;
+  // 0.8.3: where the page went while we read (each load and address, no query strings), for the error message.
+  const trail = [];
+  const onUpd = (id, info) => { if (id !== tab.id) return; if (info.url) trail.push(((u) => { try { const x = new URL(u); return x.hostname.replace(/^www\./, "") + x.pathname; } catch { return "?"; } })(info.url)); if (info.status === "loading") trail.push("load@" + Math.round((Date.now() - t0) / 1000) + "s"); if (info.discarded) trail.push("discarded"); };
+  const t0 = Date.now();
+  chrome.tabs.onUpdated.addListener(onUpd);
   try {
     await waitForLoad(tab.id, 25000);
     // Windows Chime In opens itself (Facebook, LinkedIn) are sepia-toned with a small label, so they're easy
@@ -213,7 +218,7 @@ export async function harvestInTab(url, func, maxMs = 60000, visible = false, wo
         return (res && res.result) || [];
       } catch (e) {
         const moved = /Frame with ID|was removed|No frame with id|document.*unloaded|Execution context was destroyed/i.test(String((e && e.message) || e));
-        if (!moved || attempt >= 2 || until - Date.now() < 20000) throw e;
+        if (!moved || attempt >= 2 || until - Date.now() < 20000) { const m = String((e && e.message) || e); throw new Error(m + (moved ? " [after " + (attempt + 1) + " tries; page: " + trail.slice(-12).join(" > ") + "]" : "")); }
         await new Promise((r) => setTimeout(r, 1500));
         const now = await chrome.tabs.get(tab.id).catch(() => null);
         if (!now) throw e;
@@ -223,6 +228,7 @@ export async function harvestInTab(url, func, maxMs = 60000, visible = false, wo
       }
     }
   } finally {
+    chrome.tabs.onUpdated.removeListener(onUpd);
     if (keep) clearInterval(keep);
     if (win) chrome.windows.remove(win.id).catch(() => {});
     else chrome.tabs.remove(tab.id).catch(() => {});

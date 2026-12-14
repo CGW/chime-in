@@ -585,7 +585,7 @@ async function doPage(job, ch) {
   let fbErr = "";
   if (ch.id === "facebook" && job.fbdata && typeof job.fbdata === "object") {
     let r1 = null;
-    try { r1 = await harvestInTab(job.url, readFbData, maxMs, false, "MAIN", [{ ...job.fbdata, budget: maxMs - 12000 }]); } catch (e) { fbErr = String((e && e.message) || e).slice(0, 200); }
+    try { r1 = await harvestInTab(job.url, readFbData, maxMs, false, "MAIN", [{ ...job.fbdata, budget: maxMs - 12000 }]); } catch (e) { fbErr = String((e && e.message) || e).slice(0, 500); }
     if (r1 && r1.fbdata && r1.fbdata.ok) return { ok: true, status: 200, url: r1.url || job.url, body: JSON.stringify(r1).slice(0, MAX_BYTES), channel: ch.id };
     fbErr = fbErr || (r1 && r1.fbdata && r1.fbdata.error) || "no answer from the page";
     if (!job.posts) return { ok: false, error: "Facebook data: " + fbErr, channel: ch.id };

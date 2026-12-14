@@ -516,7 +516,7 @@ export function fromPosts(pg, add) {
 async function fromText(env, m, st, meta, job, r, add) {
   let pg; try { pg = JSON.parse(s(r.body)); } catch { pg = { text: s(r.body) }; }
   // 0.8.3: the Facebook data reader couldn't run and the extension read the screen instead: say why in the run notes.
-  if (pg && pg.fbdata && pg.fbdata.fell_back) { const k = "read the old way (Facebook data: " + s(pg.fbdata.error).slice(0, 80) + ")"; add.dropped[k] = (add.dropped[k] || 0) + 1; }
+  if (pg && pg.fbdata && pg.fbdata.fell_back) { const k = "read the old way (Facebook data: " + s(pg.fbdata.error).slice(0, 400) + ")"; add.dropped[k] = (add.dropped[k] || 0) + 1; }
   const fp = fromPosts(pg, add);
   if (fp && fp.total && !fp.links.length && !fp.text) {
     // Every post collected was older than FRESH_DAYS: the group was read, nothing fresh in it.
