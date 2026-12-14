@@ -72,12 +72,15 @@ export function sweepJobs(plan, st) {
   const dmOn = (p) => chans.has(p) && !(st && st.dms && st.dms[p] === false);
   if (dmOn("skool")) add({ kind: "fetch", url: "https://api2.skool.com/self/chat-channels?offset=0&limit=30&last=true&unread-only=false", meta: { ch: "skool", home: true, name: "Skool messages", step: "skool_dms" } });
   const INBOX = { instagram: "https://www.instagram.com/direct/inbox/", linkedin: "https://www.linkedin.com/messaging/", facebook: "https://www.facebook.com/messages/t/" };
-  for (const [p, u] of Object.entries(INBOX)) if (dmOn(p)) add({ kind: "page", url: u, visible: true, ...(p === "facebook" ? { try_hidden: "/t/", root: "body" } : {}), wait: p === "facebook" ? 7000 : 2500, scrolls: 1, links: true, meta: { ch: p, home: true, name: LABEL[p] + " messages", step: "dm_inbox" } });
+  for (const [p, u] of Object.entries(INBOX)) if (dmOn(p)) add({ kind: "page", url: u, visible: true, root: "body", ...(p === "facebook" ? { try_hidden: "/t/" } : {}), wait: p === "facebook" ? 7000 : 2500, scrolls: 1, links: true, meta: { ch: p, home: true, name: LABEL[p] + " messages", step: "dm_inbox" } });
   const feed = { instagram: "https://www.instagram.com/", linkedin: "https://www.linkedin.com/feed/", substack: "https://substack.com/notes" };
   for (const f of plan.feeds || []) {
     if (!chans.has(f) || !feed[f]) continue;
     add({ kind: "page", url: feed[f], visible: f === "linkedin" || f === "instagram", scrolls: plan.deep ? 12 : 5, wait: 1500, links: true, meta: { ch: f, home: false, name: LABEL[f] + " feed", step: "text", what: "their " + LABEL[f] + " feed: posts up to " + FRESH_DAYS + " days old" } });
   }
+  // 0.8.3 (14 Dec, Christopher: "it's worthless if other pages open"): every read that used the small window tries a
+  // background tab first; the window opens only if the page came back empty there. Older extensions ignore this.
+  for (const j of jobs) if (j.kind === "page" && j.visible && !j.fbdata && !j.posts && !j.try_hidden) j.try_hidden = true;
   return jobs;
 }
 
@@ -377,7 +380,7 @@ async function igProfile(env, m, runId, meta, r, add) {
   // wide (extension 0.8.0+): a 1280-wide window gets Instagram's desktop layout, which shows the comments and the
   // whole caption; the 560-wide window got the phone layout ("... more", "View all 4 comments") and no comment
   // text (S757, Christopher's reel DgqB4c4AOZp: 4 comments, none read).
-  const jobs = pick.map((u) => ({ kind: "page", url: u, visible: true, wide: true, wait: 3000, scrolls: 1, links: true, meta: { ...meta, step: "text", what: meta.home ? "one of their own Instagram posts: comments waiting for their answer. Under a comment, \"View all N replies\" means it already has replies (on their own post, usually theirs): skip those comments unless the replies are shown and none is theirs" : "one Instagram post from an account they follow: only if posted in the last " + FRESH_DAYS + " days" } }));
+  const jobs = pick.map((u) => ({ kind: "page", url: u, visible: true, try_hidden: true, wide: true, wait: 3000, scrolls: 1, links: true, meta: { ...meta, step: "text", what: meta.home ? "one of their own Instagram posts: comments waiting for their answer. Under a comment, \"View all N replies\" means it already has replies (on their own post, usually theirs): skip those comments unless the replies are shown and none is theirs" : "one Instagram post from an account they follow: only if posted in the last " + FRESH_DAYS + " days" } }));
   await queueJobs(env, m.id, jobs, "sweep:" + runId);
   await env.DB.prepare("UPDATE sweep_runs SET total=total+? WHERE id=?").bind(jobs.length, runId).run();
 }
