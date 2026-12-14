@@ -33,6 +33,8 @@ export const EXT_MIGRATIONS = [
   // "failed" from "never asked". Kept per browser; an empty string clears it (the list was read).
   `ALTER TABLE device_channels ADD COLUMN groups_error TEXT DEFAULT ''`,
   `ALTER TABLE device_channels ADD COLUMN groups_error_at TEXT`,
+  // 0.8.3: how the groups list was read last time ("" = from Facebook's own data; otherwise why the old reader ran).
+  `ALTER TABLE device_channels ADD COLUMN groups_note TEXT DEFAULT ''`,
   `ALTER TABLE devices ADD COLUMN recheck TEXT DEFAULT ''`,
   `CREATE TABLE IF NOT EXISTS member_groups (member_id TEXT NOT NULL, channel TEXT NOT NULL, group_id TEXT NOT NULL, name TEXT DEFAULT '', url TEXT DEFAULT '', members INTEGER DEFAULT 0, imported_at TEXT, PRIMARY KEY (member_id, channel, group_id))`,
 ];
@@ -254,6 +256,8 @@ async function saveChannels(env, d, m, b) {
     stmts.push(env.DB.prepare("INSERT INTO device_channels (device_id,channel,groups_error,groups_error_at) VALUES (?,?,?,?) ON CONFLICT(device_id,channel) DO UPDATE SET groups_error=excluded.groups_error, groups_error_at=excluded.groups_error_at")
       .bind(d.id, c, msg, msg ? now() : null));
   }
+  const gnote = (b && b.groups_note && typeof b.groups_note === "object") ? b.groups_note : {};
+  for (const c of CHANNELS) if (c in gnote) stmts.push(env.DB.prepare("INSERT INTO device_channels (device_id,channel,groups_note) VALUES (?,?,?) ON CONFLICT(device_id,channel) DO UPDATE SET groups_note=excluded.groups_note").bind(d.id, c, s(gnote[c]).slice(0, 400)));
   const groups = (b && b.groups) || {};
   for (const c of CHANNELS) {
     if (!Array.isArray(groups[c])) continue;

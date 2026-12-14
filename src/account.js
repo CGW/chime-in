@@ -146,7 +146,7 @@ async function handleAccount2(request, env, url, path, m) {
       if (!mm) return json({ error: "not_found" }, 404);
       const { settings } = await getSettings(env, id);
       const ext = await extStatus(env, mm).catch((e) => ({ error: s(e && e.message) }));
-      const devs = (await env.DB.prepare("SELECT d.id, d.browser, d.version, d.created, d.last_seen, (SELECT json_group_array(json_object('ch',channel,'on',enabled,'state',state,'groups_error',groups_error,'groups_error_at',groups_error_at)) FROM device_channels c WHERE c.device_id=d.id) AS chans FROM devices d WHERE d.member_id=? ORDER BY d.last_seen DESC LIMIT 3").bind(id).all()).results;
+      const devs = (await env.DB.prepare("SELECT d.id, d.browser, d.version, d.created, d.last_seen, (SELECT json_group_array(json_object('ch',channel,'on',enabled,'state',state,'groups_error',groups_error,'groups_error_at',groups_error_at,'groups_note',groups_note)) FROM device_channels c WHERE c.device_id=d.id) AS chans FROM devices d WHERE d.member_id=? ORDER BY d.last_seen DESC LIMIT 3").bind(id).all()).results;
       const groups = (await env.DB.prepare("SELECT channel, COUNT(*) AS n FROM member_groups WHERE member_id=? GROUP BY channel").bind(id).all().catch((e) => ({ results: [{ error: s(e && e.message) }] }))).results;
       const jobs = (await env.DB.prepare("SELECT status, COUNT(*) AS n, MAX(created) AS last FROM ext_jobs WHERE member_id=? GROUP BY status").bind(id).all()).results;
       // Group picks (10 Dec): how each joined group scored for this member and which are watched, plus their schedule.

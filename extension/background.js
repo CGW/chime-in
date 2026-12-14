@@ -118,6 +118,7 @@ async function check(id, withGroups) {
       c.partial = res.target && groups.length < res.target ? res.target : 0;
       if (c.partial) c.error = "Read " + groups.length + " of your " + res.target + " " + ch.groupWord + ". Click Recheck and leave the Facebook window open until it closes by itself.";
       if (!c.account && res.account) c.account = accountLabel(ch, res.account);
+      c.read_note = res.note || ""; // 0.8.3: why the old reader was used, if it was
       groupsError = "";
     } catch (e) {
       c.error = "Couldn't read your " + ch.groupWord + " list (" + (e.message || e) + "). Click Recheck to try again, or add them yourself on the Chime In site: Targets → Add a community.";
@@ -134,6 +135,7 @@ async function check(id, withGroups) {
   const extra = {};
   if (groups) extra.groups = { [id]: groups.slice(0, 2000) };
   if (groupsError !== undefined) extra.groups_error = { [id]: groupsError };
+  if (groups) extra.groups_note = { [id]: c.read_note || "" };
   await report(extra);
   return { ok: true, channel: c };
 }
@@ -214,6 +216,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 // ---------- install / startup ----------
 chrome.runtime.onInstalled.addListener(async () => {
   chrome.alarms.create("heartbeat", { periodInMinutes: HEARTBEAT_MINUTES });
+  chrome.alarms.create("poll", { periodInMinutes: 1 });
+  // 0.8.3: after an install, store update or reload, check in now (new version, channels, sign-ins kept), so nobody
+  // has to open Chime In or recheck anything for the extension to carry on (14 Dec, Christopher).
+  heartbeat().catch(() => {});
   // If the install page is already open, connect it now (content scripts don't run in tabs opened before install).
   const tabs = await chrome.tabs.query({ url: APIS.flatMap((a) => [a + "/install*", a + "/account*"]) }).catch(() => []);
   for (const t of tabs) chrome.scripting.executeScript({ target: { tabId: t.id }, files: ["bridge.js"] }).catch(() => {});

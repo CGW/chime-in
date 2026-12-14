@@ -298,11 +298,15 @@ async function readFbData(o) {
   if (/\/login|checkpoint/.test(location.pathname)) return fail("not signed in to Facebook");
   const req = (n) => { try { return window.require(n); } catch (e) { return null; } };
   let rr = null, env = null, q = null;
+  const QN = String(o.query || "GroupsCometFeedRegularStoriesPaginationQuery.graphql");
+  let asked = false;
   for (let i = 0; i < 40 && !(rr && env && q); i++) {
-    rr = req("relay-runtime"); env = req("CometRelayEnvironment"); q = req(String(o.query || "GroupsCometFeedRegularStoriesPaginationQuery.graphql"));
+    rr = req("relay-runtime"); env = req("CometRelayEnvironment"); q = req(QN);
+    // A tab in the background isn't drawn, so Facebook may not have loaded this code yet: ask its own loader for it.
+    if (!q && !asked && i >= 4) { asked = true; try { const bl = req("Bootloader"); if (bl && bl.loadModules) bl.loadModules([QN], () => {}, "ChimeIn"); } catch (e) {} }
     if (!(rr && env && q)) await sleep(500);
   }
-  if (!(rr && rr.fetchQuery && env && q)) return fail("Facebook's page didn't offer its load-more code");
+  if (!(rr && rr.fetchQuery && env && q)) return fail("Facebook's page didn't offer its load-more code (" + [rr ? "" : "relay", env ? "" : "env", q ? "" : "query", "tab " + document.visibilityState, window.require ? "" : "no require"].filter(Boolean).join(", ") + ")");
   let gid = /^\d+$/.test(String(o.group_id || "")) ? String(o.group_id) : "";
   if (!gid) { const m = /\/groups\/(\d+)/.exec(location.pathname); if (m) gid = m[1]; }
   if (!gid) for (const sc of document.querySelectorAll('script[type="application/json"]')) { const m = /"groupID":"(\d+)"/.exec(sc.textContent); if (m) { gid = m[1]; break; } }

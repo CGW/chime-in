@@ -240,9 +240,16 @@ async function readFbGroups(o) {
   if (/\/login|checkpoint/.test(location.pathname)) { out.data.error = "not signed in to Facebook"; return out; }
   const req = (n) => { try { return window.require(n); } catch (e) { return null; } };
   let rr = null, env = null, q = null;
-  for (let i = 0; i < 40 && !(rr && env && q); i++) { rr = req("relay-runtime"); env = req("CometRelayEnvironment"); q = req("GroupsCometAllJoinedGroupsSectionPaginationQuery.graphql"); if (!(rr && env && q)) await sleep(500); }
+  const QN = "GroupsCometAllJoinedGroupsSectionPaginationQuery.graphql";
+  let asked = false;
+  for (let i = 0; i < 40 && !(rr && env && q); i++) {
+    rr = req("relay-runtime"); env = req("CometRelayEnvironment"); q = req(QN);
+    // A tab in the background isn't drawn, so Facebook may not have loaded this code yet: ask its own loader for it.
+    if (!q && !asked && i >= 4) { asked = true; try { const bl = req("Bootloader"); if (bl && bl.loadModules) bl.loadModules([QN], () => {}, "ChimeIn"); } catch (e) {} }
+    if (!(rr && env && q)) await sleep(500);
+  }
   try { const u = req("CurrentUserInitialData"); if (u && u.NAME) out.me = String(u.NAME); } catch (e) {}
-  if (!(rr && rr.fetchQuery && env && q)) { out.data.error = "Facebook's page didn't offer its groups-list code"; return out; }
+  if (!(rr && rr.fetchQuery && env && q)) { out.data.error = "Facebook's page didn't offer its groups-list code (" + [rr ? "" : "relay", env ? "" : "env", q ? "" : "query", "tab " + document.visibilityState, window.require ? "" : "no require"].filter(Boolean).join(", ") + ")"; return out; }
   const raw = [];
   const oo = XMLHttpRequest.prototype.open, os = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.open = function (m, u) { this.__ciu = u; return oo.apply(this, arguments); };
@@ -300,7 +307,8 @@ async function facebookGroups() {
     const why = /login|checkpoint/.test(d.url || "") ? "Facebook asked you to sign in or check your account" : d.links ? "the page had " + d.links + " group links but none in the list" : "the page showed no groups";
     throw new Error("facebook: no groups found (" + why + (d.title ? "; page: " + String(d.title).slice(0, 60) : "") + "; Facebook data: " + why0 + ")");
   }
-  return { groups: list, target: res.target || 0, account: res.me ? { name: res.me, handle: "" } : null };
+  console.warn("[Chime In] Facebook groups read the old way. Facebook data: " + why0);
+  return { groups: list, target: res.target || 0, account: res.me ? { name: res.me, handle: "" } : null, note: "Facebook data: " + why0 };
 }
 
 export function waitForLoad(tabId, ms) {
