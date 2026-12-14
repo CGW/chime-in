@@ -229,13 +229,76 @@ function findKey(obj, key, depth = 0) {
 // list could run past the limit and nothing at all came back), reads up to 2,000 groups, and when it finds none it
 // says what the page showed, so the reason reaches the server (EXT-BACKLOG #7, #9).
 const FB_GROUPS_MS = 240000;
+// 0.8.3: the list comes from Facebook's own data first, in a background tab with no window and no scrolling (321
+// groups in 33 s in testing, each with when you last visited it). Facebook's own "all joined groups" request is asked
+// for page by page through the page's own code, a second or two apart. Read only. If Facebook's page doesn't offer
+// that code, or the page moves away while loading (Kate, 12 Dec: "Frame with ID 0 was removed"), the old reader runs.
+async function readFbGroups(o) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const t0 = Date.now(), budget = Math.min(+o.budget || 100000, 200000), max = Math.min(+o.max || 2000, 3000);
+  const out = { groups: [], me: "", target: 0, data: { ok: false, pages: 0 }, diag: { url: location.href.slice(0, 200), title: document.title.slice(0, 100) } };
+  if (/\/login|checkpoint/.test(location.pathname)) { out.data.error = "not signed in to Facebook"; return out; }
+  const req = (n) => { try { return window.require(n); } catch (e) { return null; } };
+  let rr = null, env = null, q = null;
+  for (let i = 0; i < 40 && !(rr && env && q); i++) { rr = req("relay-runtime"); env = req("CometRelayEnvironment"); q = req("GroupsCometAllJoinedGroupsSectionPaginationQuery.graphql"); if (!(rr && env && q)) await sleep(500); }
+  try { const u = req("CurrentUserInitialData"); if (u && u.NAME) out.me = String(u.NAME); } catch (e) {}
+  if (!(rr && rr.fetchQuery && env && q)) { out.data.error = "Facebook's page didn't offer its groups-list code"; return out; }
+  const raw = [];
+  const oo = XMLHttpRequest.prototype.open, os = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.open = function (m, u) { this.__ciu = u; return oo.apply(this, arguments); };
+  XMLHttpRequest.prototype.send = function () { if (String(this.__ciu || "").includes("/api/graphql")) this.addEventListener("load", () => { try { raw.push(this.responseText); } catch (e) {} }); return os.apply(this, arguments); };
+  const seen = new Map();
+  let cursor = null;
+  try {
+    for (let page = 0; page < 200 && seen.size < max && Date.now() - t0 < budget; page++) {
+      const before = raw.length;
+      try { await rr.fetchQuery(env, q, { count: 20, cursor, ordering: ["viewer_added"], scale: 2 }, { fetchPolicy: "network-only" }).toPromise(); }
+      catch (e) { if (!page) { out.data.error = "Facebook said no: " + String((e && e.message) || e).slice(0, 120); return out; } break; }
+      await sleep(400);
+      out.data.pages++;
+      let next = null, more = false;
+      for (const chunk of raw.slice(before)) for (const line of chunk.split("\n")) {
+        if (!line.trim()) continue;
+        let j; try { j = JSON.parse(line); } catch (e) { continue; }
+        const walk = (x, d) => {
+          if (!x || typeof x !== "object" || d > 40) return;
+          if (Array.isArray(x)) { for (const y of x) walk(y, d + 1); return; }
+          if (x.__typename === "Group" && x.id && x.name) {
+            const m = /facebook\.com\/groups\/([^/?#]+)/.exec(String(x.url || ""));
+            const id = m ? decodeURIComponent(m[1]) : String(x.id);
+            if (!seen.has(id)) seen.set(id, { id, name: String(x.name).slice(0, 150), url: "https://www.facebook.com/groups/" + id + "/", ...(typeof x.viewer_last_visited_time === "number" ? { last_visit: x.viewer_last_visited_time } : {}) });
+          }
+          if (x.page_info && x.page_info.end_cursor && x.edges) { next = x.page_info.end_cursor; more = !!x.page_info.has_next_page; }
+          for (const k in x) walk(x[k], d + 1);
+        };
+        walk(j, 0);
+      }
+      if (!next || !more || next === cursor) break;
+      cursor = next;
+      await sleep(1200 + Math.random() * 1200);
+    }
+  } finally { XMLHttpRequest.prototype.open = oo; XMLHttpRequest.prototype.send = os; }
+  out.groups = Array.from(seen.values()).slice(0, max);
+  out.data.ok = out.groups.length > 0;
+  if (!out.data.ok) out.data.error = "Facebook's data had no groups";
+  out.diag.secs = Math.round((Date.now() - t0) / 1000);
+  return out;
+}
+
 async function facebookGroups() {
-  const res = await harvestInTab("https://www.facebook.com/groups/joins/?nav_source=tab&ordering=viewer_added", harvestFacebookGroups, FB_GROUPS_MS, true, "ISOLATED", [{ budget: FB_GROUPS_MS - 25000, max: 2000 }]);
+  let first = null;
+  try { first = await harvestInTab("https://www.facebook.com/groups/joins/?nav_source=tab&ordering=viewer_added", readFbGroups, 150000, false, "MAIN", [{ budget: 130000, max: 2000 }]); } catch (e) { first = { data: { error: String((e && e.message) || e).slice(0, 120) } }; }
+  if (first && first.data && first.data.ok) return { groups: first.groups, target: first.groups.length, account: first.me ? { name: first.me, handle: "" } : null, via: "data" };
+  const why0 = (first && first.data && first.data.error) || "no answer";
+  // The page can move away while it loads ("Frame with ID 0 was removed"): wait a moment and try once more.
+  const old = () => harvestInTab("https://www.facebook.com/groups/joins/?nav_source=tab&ordering=viewer_added", harvestFacebookGroups, FB_GROUPS_MS, true, "ISOLATED", [{ budget: FB_GROUPS_MS - 25000, max: 2000 }]);
+  let res;
+  try { res = await old(); } catch (e) { if (!/Frame with ID|was removed|No frame/i.test(String((e && e.message) || e))) throw e; await new Promise((r) => setTimeout(r, 4000)); res = await old(); }
   const list = (res && res.groups) || [];
   if (!list.length) {
     const d = (res && res.diag) || {};
     const why = /login|checkpoint/.test(d.url || "") ? "Facebook asked you to sign in or check your account" : d.links ? "the page had " + d.links + " group links but none in the list" : "the page showed no groups";
-    throw new Error("facebook: no groups found (" + why + (d.title ? "; page: " + String(d.title).slice(0, 60) : "") + ")");
+    throw new Error("facebook: no groups found (" + why + (d.title ? "; page: " + String(d.title).slice(0, 60) : "") + "; Facebook data: " + why0 + ")");
   }
   return { groups: list, target: res.target || 0, account: res.me ? { name: res.me, handle: "" } : null };
 }
