@@ -598,18 +598,22 @@ async function doPage(job, ch) {
   const args = [{ scrolls: Math.min(job.scrolls || 0, 15), wait: job.wait || 0, html: !!job.html, links: !!job.links, pick: job.pick || null, posts: job.posts && typeof job.posts === "object" ? job.posts : null, budget: maxMs - 12000, data: !!job.data, root: job.root ? String(job.root).slice(0, 80) : "" }];
   // try_hidden (0.8.3, e.g. Messenger's inbox): read in a background tab first; the small window only if the page
   // came back empty there (no text, or none of the links the server asked for).
+  let hiddenTry = null;
   if (job.try_hidden && visible) {
-    let h = null;
-    try { h = await harvestInTab(job.url, readPage, maxMs, false, "ISOLATED", args, !!job.wide); } catch (e) {}
+    let h = null, herr = "";
+    try { h = await harvestInTab(job.url, readPage, maxMs, false, "ISOLATED", args, !!job.wide); } catch (e) { herr = String((e && e.message) || e).slice(0, 160); }
     const want = job.try_hidden && typeof job.try_hidden === "string" ? job.try_hidden : "";
     const good = h && typeof h === "object" && String(h.text || "").length >= 200 && (!want || (Array.isArray(h.links) && h.links.some((l) => String(l[0] || "").includes(want))));
     if (good) return { ok: true, status: 200, url: h.url || job.url, body: JSON.stringify({ ...h, hidden: true }).slice(0, MAX_BYTES), channel: ch.id };
+    // Why the window was needed, for the run log (14 Dec).
+    hiddenTry = { len: h && typeof h === "object" ? String(h.text || "").length : -1, links: h && Array.isArray(h.links) ? h.links.length : -1, error: herr };
   }
   const res = await harvestInTab(job.url, readPage, maxMs, visible, "ISOLATED", args, !!job.wide);
   // 0.8.1: too big to send whole? Drop what matters least first (data blocks, then HTML, then links), so the page text
   // and the posts always arrive as readable JSON instead of being cut mid-way.
   const r0 = res && typeof res === "object" && !Array.isArray(res) ? res : {};
   if (fbErr) r0.fbdata = { ok: false, error: fbErr, fell_back: true };
+  if (hiddenTry) r0.hidden_try = hiddenTry; else if (job.try_hidden) r0.hidden = false;
   let body = JSON.stringify(r0);
   for (const k of ["data", "html", "links"]) {
     if (body.length <= MAX_BYTES) break;
