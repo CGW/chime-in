@@ -16,7 +16,41 @@
 //   loads posts in a visible window) and closed when done.
 // - You can pause it any time from the Chime In button in Chrome's toolbar.
 
-import { CHANNELS, harvestInTab } from "./channels.js";
+import { CHANNELS, harvestInTab, withHiddenTab } from "./channels.js";
+
+// 0.8.3: drive fbStep from here, batch by batch, with the pause between batches kept in the extension.
+async function fbStepped(tabId, until, opts) {
+  const pause = Array.isArray(opts.pause) ? opts.pause : [2500, 4500];
+  const ex = async (arg, ms) => {
+    const r = await Promise.race([
+      chrome.scripting.executeScript({ target: { tabId }, world: "MAIN", func: fbStep, args: [arg] }).then((x) => (x && x[0] && x[0].result) || { error: "no answer" }),
+      new Promise((res) => setTimeout(() => res({ error: "no answer in " + Math.round(ms / 1000) + " s", slow: true }), ms)),
+    ]);
+    return r;
+  };
+  const moved = (e) => /Frame with ID|was removed|No frame with id|Execution context was destroyed/i.test(String((e && e.message) || e));
+  let init = null;
+  for (let t = 0; t < 3; t++) {
+    try { init = await ex({ op: "init", group_id: opts.group_id || "", stop_days: opts.stop_days, max: opts.max }, 25000); } catch (e) { if (!moved(e)) throw e; init = { error: String(e.message || e), moved: true }; }
+    if (init && init.ok) break;
+    if (!(init && init.moved)) break;
+    await new Promise((r) => setTimeout(r, 3000)); // the page reloaded itself: read it again once it settles
+  }
+  if (!init || !init.ok) return { fbdata: { ok: false, error: (init && init.error) || "no answer" } };
+  let stopped = "";
+  for (let i = 0; i < 30 && Date.now() < until - 20000; i++) {
+    let r;
+    try { r = await ex({ op: "page" }, Math.min(30000, until - Date.now() - 15000)); } catch (e) { stopped = String((e && e.message) || e).slice(0, 120); break; }
+    if (r.lost) { stopped = "the page reloaded"; break; }
+    if (r.error) { stopped = r.error; break; }
+    if (r.done) break;
+    await new Promise((res) => setTimeout(res, pause[0] + Math.random() * Math.max(0, pause[1] - pause[0])));
+  }
+  let out = null;
+  try { out = await ex({ op: "collect" }, 15000); } catch (e) { out = { fbdata: { ok: false, error: String((e && e.message) || e).slice(0, 200) } }; }
+  if (out && out.fbdata && stopped) out.fbdata.stopped = stopped;
+  return out || { fbdata: { ok: false, error: "no answer" } };
+}
 
 const MAX_JOBS = 25;
 const MAX_BYTES = 1_500_000;
@@ -363,6 +397,89 @@ async function readIgData(o) {
   return fail("unknown mode");
 }
 
+// 0.8.3 (14 Dec): the same Facebook group reader, one step per call. Chrome rations how much a background tab may run,
+// and on a heavy group the page's own timers were delayed so long that the whole read overran its limit and was lost.
+// Now the extension paces the read (its timers aren't rationed) and keeps every batch as it arrives.
+// op "init": find Facebook's load-more code and the group; "page": ask for one batch; "collect": hand back the posts.
+async function fbStep(o) {
+  const req = (n) => { try { return window.require(n); } catch (e) { return null; } };
+  const QN = "GroupsCometFeedRegularStoriesPaginationQuery.graphql";
+  if (o.op === "init") {
+    if (/\/login|checkpoint/.test(location.pathname)) return { error: "not signed in to Facebook" };
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    let rr = null, env = null, q = null, asked = false;
+    for (let i = 0; i < 30 && !(rr && env && q); i++) {
+      rr = req("relay-runtime"); env = req("CometRelayEnvironment"); q = req(QN);
+      if (!q && !asked && i >= 4) { asked = true; try { const bl = req("Bootloader"); if (bl && bl.loadModules) bl.loadModules([QN], () => {}, "ChimeIn"); } catch (e) {} }
+      if (!(rr && env && q)) await sleep(500);
+    }
+    if (!(rr && rr.fetchQuery && env && q)) return { error: "Facebook's page didn't offer its load-more code (" + [rr ? "" : "relay", env ? "" : "env", q ? "" : "query", "tab " + document.visibilityState].filter(Boolean).join(", ") + ")" };
+    let gid = /^\d+$/.test(String(o.group_id || "")) ? String(o.group_id) : "";
+    if (!gid) { const m = /\/groups\/(\d+)/.exec(location.pathname); if (m) gid = m[1]; }
+    if (!gid) for (const sc of document.querySelectorAll('script[type="application/json"]')) { const m = /"groupID":"(\d+)"/.exec(sc.textContent); if (m) { gid = m[1]; break; } }
+    if (!gid) return { error: "couldn't find the group's number on the page" };
+    const st = { rr, env, q, gid, raw: [], seen: 0, byId: new Map(), cursor: null, done: false, pages: 0, oldRun: 0, stopDays: +o.stop_days || 0, max: Math.min(+o.max || 40, 80) };
+    st.oo = XMLHttpRequest.prototype.open; st.os = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function (m, u) { this.__ciu = u; return st.oo.apply(this, arguments); };
+    XMLHttpRequest.prototype.send = function () { if (String(this.__ciu || "").includes("/api/graphql")) this.addEventListener("load", () => { try { st.raw.push(this.responseText); } catch (e) {} }); return st.os.apply(this, arguments); };
+    window.__ciFb = st;
+    return { ok: true };
+  }
+  const st = window.__ciFb;
+  if (!st) return { error: "lost", lost: true };
+  const now = Date.now() / 1000;
+  if (o.op === "page") {
+    if (st.done) return { done: true, n: st.byId.size };
+    const firstText = (x, d, own) => { if (!x || typeof x !== "object" || d > 40) return ""; if (x.message && typeof x.message.text === "string" && x.message.text) return x.message.text; for (const k in x) { if ((own && k === "attached_story") || k === "feedback" || k === "comments") continue; const t = firstText(x[k], d + 1, own); if (t) return t; } return ""; };
+    const comments = (x, d) => { if (!x || typeof x !== "object" || d > 40) return -1; if (typeof x.total_comment_count === "number") return x.total_comment_count; if (x.comments && typeof x.comments.total_count === "number") return x.comments.total_count; if (x.comment_rendering_instance && x.comment_rendering_instance.comments && typeof x.comment_rendering_instance.comments.total_count === "number") return x.comment_rendering_instance.comments.total_count; let b = -1; for (const k in x) { if (k === "attached_story") continue; const n = comments(x[k], d + 1); if (n > b) b = n; } return b; };
+    const walk = (x, d, inStory) => {
+      if (!x || typeof x !== "object" || d > 80) return;
+      if (Array.isArray(x)) { for (const y of x) walk(y, d + 1, inStory); return; }
+      if (!inStory && x.__typename === "Story" && x.post_id && typeof x.creation_time === "number") {
+        const p = st.byId.get(x.post_id) || { id: x.post_id };
+        p.time = x.creation_time;
+        const link = String(x.permalink_url || x.url || ""); if (/\/(posts|permalink)\//.test(link)) p.link = link.slice(0, 400);
+        const a = Array.isArray(x.actors) && x.actors[0]; if (a && a.name) p.author = String(a.name).slice(0, 120);
+        const t = firstText(x, 0, true) || firstText(x, 0, false); if (t && t.length > (p.text || "").length) p.text = t.slice(0, 4000);
+        const c = comments(x, 0); if (c >= 0) p.cc = Math.max(p.cc || 0, c);
+        st.byId.set(x.post_id, p);
+        for (const k in x) if (k !== "attached_story") walk(x[k], d + 1, true);
+        return;
+      }
+      for (const k in x) walk(x[k], d + 1, inStory);
+    };
+    const vars = { count: 3, cursor: st.cursor, feedLocation: "GROUP", feedType: "DISCUSSION", feedbackSource: 0, filterTopicId: null, focusCommentID: null, id: st.gid, privacySelectorRenderLocation: "COMET_STREAM", referringStoryRenderLocation: null, renderLocation: "group", scale: 2, sortingSetting: "CHRONOLOGICAL", stream_initial_count: 1, useDefaultActor: false, youthIntegrityHostID: st.gid };
+    const before = st.raw.length;
+    try { await st.rr.fetchQuery(st.env, st.q, vars, { fetchPolicy: "network-only" }).toPromise(); }
+    catch (e) { st.done = true; return { error: "Facebook said no: " + String((e && e.message) || e).slice(0, 120), n: st.byId.size }; }
+    // Facebook's answer can finish before our copy of it arrives: give it a moment.
+    for (let w = 0; w < 10 && st.raw.length === before; w++) await new Promise((r) => setTimeout(r, 300));
+    st.pages++;
+    const n0 = st.byId.size;
+    let next = null, more = false;
+    for (const chunk of st.raw.slice(st.seen)) for (const line of chunk.split("\n")) {
+      if (!line.trim()) continue;
+      let j; try { j = JSON.parse(line); } catch (e) { continue; }
+      walk(j, 0, false);
+      const d0 = j && j.data;
+      const pi = (d0 && d0.node && d0.node.group_feed && d0.node.group_feed.page_info) || (Array.isArray(j && j.path) && j.path.includes("group_feed") && !j.path.includes("comments") && d0 && d0.page_info) || null;
+      if (pi && pi.end_cursor) { next = pi.end_cursor; if (pi.has_next_page) more = true; }
+    }
+    st.seen = st.raw.length;
+    for (const p of Array.from(st.byId.values()).slice(n0)) st.oldRun = st.stopDays && (now - p.time) / 86400 > st.stopDays ? st.oldRun + 1 : 0;
+    if ((st.stopDays && st.oldRun >= 3) || !next || !more || next === st.cursor || st.byId.size >= st.max) st.done = true;
+    st.cursor = next;
+    return { n: st.byId.size, done: st.done, pages: st.pages };
+  }
+  if (o.op === "collect") {
+    try { XMLHttpRequest.prototype.open = st.oo; XMLHttpRequest.prototype.send = st.os; } catch (e) {}
+    const age = (t) => { const x = Math.max(0, now - t); return x < 3600 ? Math.max(1, Math.round(x / 60)) + "m" : x < 86400 ? Math.round(x / 3600) + "h" : Math.floor(x / 86400) + "d"; };
+    const posts = Array.from(st.byId.values()).sort((a, b) => b.time - a.time).slice(0, 80).map((p) => ({ ...p, text: p.text || "", age: age(p.time) }));
+    return { url: location.href, title: document.title, text: "", posts, fbdata: { ok: posts.length > 0, pages: st.pages, stepped: true, ...(posts.length ? {} : { error: "Facebook's answers had no posts (" + st.pages + " pages)" }) } };
+  }
+  return { error: "unknown step" };
+}
+
 async function readFbData(o) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const t0 = Date.now();
@@ -664,7 +781,7 @@ async function doPage(job, ch) {
   let fbErr = "";
   if (ch.id === "facebook" && job.fbdata && typeof job.fbdata === "object") {
     let r1 = null;
-    try { r1 = await harvestInTab(job.url, readFbData, maxMs, false, "MAIN", [{ ...job.fbdata, budget: maxMs - 12000 }]); } catch (e) { fbErr = String((e && e.message) || e).slice(0, 500); }
+    try { r1 = await withHiddenTab(job.url, Math.max(maxMs, 150000), (tabId, until) => fbStepped(tabId, until, job.fbdata)); } catch (e) { fbErr = String((e && e.message) || e).slice(0, 500); }
     if (r1 && r1.fbdata && r1.fbdata.ok) return { ok: true, status: 200, url: r1.url || job.url, body: JSON.stringify(r1).slice(0, MAX_BYTES), channel: ch.id };
     fbErr = fbErr || (r1 && r1.fbdata && r1.fbdata.error) || "no answer from the page";
     if (!job.posts || job.no_window) return { ok: false, error: "Facebook data: " + fbErr, channel: ch.id };

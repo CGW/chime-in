@@ -193,6 +193,23 @@ function quietMedia() {
   setInterval(q, 2000);
 }
 
+// 0.8.3: open a muted background tab, wait for it to load, let run(tabId, until) do its reads, and close it.
+export async function withHiddenTab(url, maxMs, run) {
+  const tab = await chrome.tabs.create({ url, active: false });
+  chrome.tabs.update(tab.id, { muted: true }).catch(() => {});
+  const quiet = () => chrome.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", injectImmediately: true, func: quietMedia }).catch(() => {});
+  const onUpd = (id, info) => { if (id === tab.id && (info.status === "loading" || info.status === "complete")) quiet(); };
+  chrome.tabs.onUpdated.addListener(onUpd);
+  try {
+    quiet();
+    await waitForLoad(tab.id, 25000);
+    return await run(tab.id, Date.now() + maxMs);
+  } finally {
+    chrome.tabs.onUpdated.removeListener(onUpd);
+    chrome.tabs.remove(tab.id).catch(() => {});
+  }
+}
+
 export async function harvestInTab(url, func, maxMs = 60000, visible = false, world = "ISOLATED", args = [], wide = false) {
   let win = null, tab;
   if (visible) {
