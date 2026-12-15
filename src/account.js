@@ -1477,7 +1477,7 @@ var chMsg=document.getElementById('ch-msg'),chBody=document.getElementById('ch-b
 function checking(tr){tr.dataset.busy='1';var s=tr.querySelector('[data-f=state]');if(!s)return;s.innerHTML='<span class="spin" aria-hidden="true"></span>Checking\u2026'+(tr.dataset.ch==='facebook'?' <span class="m">(Facebook takes a minute or two)</span>':'');s.className='state checking';
   Array.prototype.forEach.call(s.parentNode.children,function(el){if(el!==s)el.hidden=true;});}
 function hdr(){return {'content-type':'application/json','x-ci-csrf':root.dataset.csrf};}
-function paint(st){var ch=(st&&st.channels)||{};
+function paint(st){if(st&&st.channels)lastSt=st;var ch=(st&&st.channels)||{};
   Array.prototype.forEach.call(chBody.rows,function(tr){if(tr.dataset.busy==='1')return;var c=ch[tr.dataset.ch]||{},r=c.row||{};if((r.account||'').indexOf('Account not read (')===0)r={status:r.status,found:r.found,account:'Signed in (name not read yet: press Recheck)'};
     var stt=r.status||'Off',txt,cls;
     if(stt==='Off'){txt='Off';cls='off';}else if(stt==='Ready'&&c.groups_error){txt=[r.account,r.found,c.groups_error].filter(Boolean).join(' \u00b7 ');cls='warn';}else if(stt==='Ready'){txt=[r.account,r.found].filter(Boolean).join(' \u00b7 ')||'Connected';cls='ok';}else{txt=stt+(r.account?' ('+r.account+')':'')+(stt==='Signed out'?': sign in on the site, then Recheck':'');cls='warn';}
@@ -1485,7 +1485,8 @@ function paint(st){var ch=(st&&st.channels)||{};
     Array.prototype.forEach.call(s.parentNode.children,function(el){el.hidden=false;});tr.querySelector('[data-f=id]').textContent=c.home_id||'';
     var acts=tr.querySelector('.acts');if(panelOn&&acts&&tr.querySelector('.swc iframe')){acts.innerHTML=c.enabled?'<button type="button" class="btn3" data-act="recheck">Recheck</button>':'';}
     else if(acts&&!acts.querySelector('.addnote')){var on=!!c.enabled;
-      acts.innerHTML=on?'<button type="button" class="btn3" data-act="recheck">Recheck</button><button type="button" class="btn3 rm" data-act="remove">Remove</button>':'<button type="button" class="btn3 addc" data-act="add">Add</button>';}});
+      acts.innerHTML=on?'<button type="button" class="btn3" data-act="recheck">Recheck</button><button type="button" class="btn3 rm" data-act="remove">Remove</button>':'<button type="button" class="btn3 addc" data-act="add">Add</button>';}
+    if(acts&&c.enabled&&(tr.dataset.ch==='facebook'||tr.dataset.ch==='skool')&&!acts.querySelector('[data-act=groups]')){var gb=document.createElement('button');gb.type='button';gb.className='btn3';gb.dataset.act='groups';gb.textContent='Refresh groups list';gb.title=c.groups_read_at?'Groups list read '+String(c.groups_read_at).slice(0,10):'';acts.appendChild(gb);}});
   var offRows=Array.prototype.filter.call(chBody.rows,function(tr){var c=ch[tr.dataset.ch]||{};return !c.enabled;});
   document.getElementById('ch-addall').hidden=panelOn||!(offRows.length>1&&document.documentElement.getAttribute('data-chimein-connected')==='1');
   drawSwitches(ch);
@@ -1497,7 +1498,7 @@ ${devLineJs}
 // with the button greyed out meanwhile so a second press can't start a second round.
 var prog={on:false,done:0,total:0,bad:0,at:0,tick:null},allBtn=document.getElementById('ch-all');
 function ago(t){var m=Math.round((Date.now()-t)/60000);return m<1?'just now':m===1?'1 min ago':m<60?m+' min ago':'over an hour ago';}
-function progShow(){if(prog.on){chMsg.textContent='Checking'+(prog.name?' '+prog.name:'')+'\u2026 '+Math.min(prog.done+1,prog.total)+' of '+prog.total+(prog.name==='Facebook'?' (Facebook takes a minute or two)':'');return;}
+function progShow(){if(prog.on){chMsg.textContent='Checking'+(prog.name?' '+prog.name:'')+'\u2026 '+Math.min(prog.done+1,prog.total)+' of '+prog.total+(/^Facebook and/.test(prog.name||'')?' (reading 300+ groups takes a minute or two)':'');return;}
   if(prog.at)chMsg.textContent=(prog.slow&&prog.slow.length?prog.slow.join(', ')+' didn\u2019t answer in time (skipped; press Recheck on that row to try again) \u00b7 ':'')+(prog.bad?'Checked '+prog.total+' \u00b7 '+prog.bad+' need'+(prog.bad===1?'s':'')+' a look below':'All checked \u2713')+' '+ago(prog.at);}
 function progStart(n){clearInterval(prog.tick);prog={on:true,done:0,total:n,bad:0,at:0,tick:null,name:'',slow:[]};if(allBtn){allBtn.disabled=true;allBtn.classList.add('busy');}progShow();}
 function progStep(done,name){if(!prog.on)return;prog.done=Math.max(prog.done,done);if(name!==undefined)prog.name=name;progShow();}
@@ -1543,7 +1544,12 @@ var fbOk=false,fbWait=null;
 // 0.8.4+ reads the Facebook groups list in a background tab, never a window: no heads-up needed (S759).
 function fbNotice(){if(fbOk||!CI.less(document.documentElement.getAttribute('data-chimein-version')||'0','0.8.3'))return Promise.resolve();if(fbWait)return fbWait;var d=document.getElementById('fb-dlg');fbWait=new Promise(function(res){d.addEventListener('close',function(){fbOk=true;fbWait=null;res();},{once:true});try{d.showModal()}catch(x){d.setAttribute('open','');}});return fbWait;}
 // Check channels here, one at a time (Facebook last, after Got it), then repaint from the server.
-function checkHere(ids){ids=ids.slice().sort(function(a,b){return (a==='facebook')-(b==='facebook');});
+// S759 (Christopher: "limit the number of Facebook groups checked"): Recheck confirms the sign-in in seconds; the
+// whole Skool/Facebook group list (Facebook: 300+ groups, a minute or two) is re-read only when it's over a week
+// old, was never read, or they press "Refresh groups list". New joins still arrive through the daily re-read.
+var GROUP_DAYS=7,lastSt=null;
+function needGroups(id,force){if(force)return true;if(id!=='facebook'&&id!=='skool')return false;var c=((lastSt||{}).channels||{})[id]||{};return !c.groups||!c.groups_read_at||(Date.now()-Date.parse(c.groups_read_at))>GROUP_DAYS*864e5;}
+function checkHere(ids,force){ids=ids.slice().sort(function(a,b){return (a==='facebook')-(b==='facebook');});
   if(!ids.length)return Promise.resolve();
   ids.forEach(function(id){var tr=chBody.querySelector('tr[data-ch="'+id+'"]');if(tr)checking(tr);});
   var many=ids.length>1,errs=[],last=null;if(many)progStart(ids.length);
@@ -1551,8 +1557,8 @@ function checkHere(ids){ids=ids.slice().sort(function(a,b){return (a==='facebook
   // S759 (Christopher: "it just stalls"): one channel that doesn't answer no longer holds the rest for 5 minutes.
   // Each gets a time limit (Facebook reads its whole groups list, so longer); a slow one is named and skipped.
   var slow=[];
-  function limit(id){var ms=id==='facebook'?240000:90000;return new Promise(function(res){setTimeout(function(){res({ok:false,slow:true});},ms);});}
-  return ids.reduce(function(p,id,i){return p.then(function(){var tr=chBody.querySelector('tr[data-ch="'+id+'"]'),nm=tr?tr.querySelector('b').textContent:id;if(many)progStep(i,nm);return (id==='facebook'&&fb?fb:Promise.resolve()).then(function(){return Promise.race([CI.call('check',{chId:id,groups:true}),limit(id)]);}).then(function(r){if(tr)delete tr.dataset.busy;if(r&&r.slow){slow.push(nm);}else if(r&&r.ok===false&&r.message){errs.push(r.message);if(!many)chMsg.textContent=r.message;}return fetch('/account/status').then(function(x){return x.json()}).then(function(st){last=st;paint(st);});},function(){if(tr)delete tr.dataset.busy;errs.push(id);});});},Promise.resolve())
+  function limit(id){var ms=needGroups(id,force)&&id==='facebook'?240000:90000;return new Promise(function(res){setTimeout(function(){res({ok:false,slow:true});},ms);});}
+  return ids.reduce(function(p,id,i){return p.then(function(){var tr=chBody.querySelector('tr[data-ch="'+id+'"]'),nm=tr?tr.querySelector('b').textContent:id;if(many)progStep(i,nm+(needGroups(id,force)?' and its groups list':''));return (id==='facebook'&&fb?fb:Promise.resolve()).then(function(){return Promise.race([CI.call('check',{chId:id,groups:needGroups(id,force)}),limit(id)]);}).then(function(r){if(tr)delete tr.dataset.busy;if(r&&r.slow){slow.push(nm);}else if(r&&r.ok===false&&r.message){errs.push(r.message);if(!many)chMsg.textContent=r.message;}return fetch('/account/status').then(function(x){return x.json()}).then(function(st){last=st;paint(st);});},function(){if(tr)delete tr.dataset.busy;errs.push(id);});});},Promise.resolve())
     .then(function(){Array.prototype.forEach.call(chBody.rows,function(t){delete t.dataset.busy;});if(many){prog.slow=slow;progEnd(Math.max(errs.length,badCount(last,ids)));if(errs.length&&typeof errs[0]==='string'&&errs[0].length>12)chMsg.textContent+=' \u00b7 '+errs[0];}CI.call('workNow');}).catch(function(){if(many)progEnd(ids.length);});}
 window.addEventListener('message',function(e){var d=e.data||{};if(!d.chimein||String(e.origin).indexOf('chrome-extension://')!==0)return;
   var ids=(d.ch||[]).filter(function(id){return chBody.querySelector('tr[data-ch="'+id+'"]');});
@@ -1608,6 +1614,7 @@ document.getElementById('ch-all').addEventListener('click',function(){var btn=th
   var onN=Object.keys(st.channels||{}).filter(function(k){return st.channels[k].enabled;}).length;if(onN>1)progStart(onN);
   ask({},'Rechecking every channel.').then(function(ok){if(!ok&&prog.on)progEnd(0);});}).catch(function(){btn.disabled=false;chMsg.textContent='Couldn\u2019t reach Chime In. Check your connection and try again.';});});
 chBody.addEventListener('click',function(e){var b=e.target.closest('button[data-act]');if(!b)return;var tr=b.closest('tr'),p=tr.dataset.ch,name=tr.querySelector('b').textContent;
+  if(b.dataset.act==='groups'&&panelOn){checkHere([p],true);return;}
   if(b.dataset.act==='recheck'&&panelOn){checkHere([p]);}
   else if(b.dataset.act==='recheck'){checking(tr);ask({channels:[p]},'Rechecking '+name+'.');}
   else if(b.dataset.act==='remove'){if(!window.confirm('Remove '+name+' from Chime In? You can add it back any time.'))return;

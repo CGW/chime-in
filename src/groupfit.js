@@ -69,7 +69,10 @@ export async function autoPick(env, m, st) {
   const next = JSON.parse(JSON.stringify(st || {}));
   for (const k of ["watch", "auto_watch", "unwatch", "auto_dropped", "keep_watch"]) next[k] = next[k] || {};
   for (const p of AUTO_CHANNELS) {
-    const groups = (await db.prepare("SELECT group_id, name, fit FROM member_groups WHERE member_id=? AND channel=? AND COALESCE(admin,0)=0 ORDER BY fit DESC, members DESC, name").bind(m.id, p).all().catch(() => ({ results: [] }))).results || [];
+    // S759: Facebook's last-visit time is only a tie-breaker: among groups that fit equally well, the ones they
+    // open come first. Nothing is skipped for not being visited (Christopher: they may have joined a group exactly
+    // because their customers are there, and never open it themselves: that's the group Chime In should cover).
+    const groups = ((await db.prepare("SELECT group_id, name, fit, COALESCE(last_visit,0) AS last_visit FROM member_groups WHERE member_id=? AND channel=? AND COALESCE(admin,0)=0 ORDER BY fit DESC, last_visit DESC, members DESC, name").bind(m.id, p).all().catch(() => db.prepare("SELECT group_id, name, fit FROM member_groups WHERE member_id=? AND channel=? AND COALESCE(admin,0)=0 ORDER BY fit DESC, members DESC, name").bind(m.id, p).all()).catch(() => ({ results: [] }))).results || []);
     if (!groups.some((g) => g.fit != null && g.fit >= 0)) continue; // nothing scored yet: leave their ticks as they are
     const known = new Set(groups.map((g) => String(g.group_id)));
     const keep = ((next.keep_watch[p] || []).map(String));

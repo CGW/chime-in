@@ -329,6 +329,11 @@ console.log(process.exitCode ? "\nSOME TESTS FAILED" : "\nALL TESTS PASSED");
   const lv2 = (await DB.prepare("SELECT last_visit FROM member_groups WHERE member_id=? AND channel='facebook' AND group_id=?").bind(m.id, cur[1].id).first()).last_visit;
   ok("a list without last_visit (old reader) keeps the stored one", lv2 === t - 86400 * 3, String(lv2));
 }
+{ const { extStatus } = await import(process.cwd() + "/src/beta.js");
+  const es = await extStatus(env, m);
+  ok("a group list sent by the extension stamps groups_read_at (Recheck re-reads it weekly, S759)", !!(es.channels.facebook && es.channels.facebook.groups_read_at), JSON.stringify(es.channels.facebook).slice(0, 200)); }
+{ const src = (await import("node:fs")).readFileSync(process.cwd() + "/src/groupfit.js", "utf8");
+  ok("group picks use last_visit only as a tie-breaker, nothing skipped for not being visited (S759)", /ORDER BY fit DESC, last_visit DESC, members DESC/.test(src) && !/visitedLongAgo|last_visit<\?/.test(src)); }
 // 13. Size of what a daily run is handed at the start.
 {
   const st2 = await callBeta(env, origin, m, "chimein_start", {});
