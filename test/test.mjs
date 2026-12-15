@@ -263,6 +263,7 @@ ok("it is offered only once", p3.new_groups.length === 0);
 const post = (body) => worker.fetch(new Request(origin + "/ext/channels", { method: "POST", headers: { authorization: "Bearer " + tok, "content-type": "application/json" }, body: JSON.stringify(body) }), env);
 const fbCount = async () => (await DB.prepare("SELECT COUNT(*) AS n FROM member_groups WHERE member_id=? AND channel='facebook'").bind(m.id).first()).n;
 const fbList = (n, extra = []) => fbAll.slice(0, n).map((id) => ({ id, name: "FB " + id, url: "https://www.facebook.com/groups/" + id + "/", members: 5 })).concat(extra);
+{ const r0 = await post({ channels: {} }); const j0 = await r0.json(); ok("/ext/channels tells the extension the store's newest version (0.8.4+ updates itself)", j0.ok && j0.latest === (await import(process.cwd() + "/src/channelsui.js")).LATEST_EXT, JSON.stringify(j0).slice(0, 120)); }
 let rr = await post({ channels: {}, groups: { facebook: fbList(30, [{ id: "newfb1", name: "New FB", url: "https://www.facebook.com/groups/newfb1/", members: 9 }]) } });
 ok("extension report accepted", rr.status === 200, "status " + rr.status);
 ok("partial read (31 of 364) keeps the full list and adds the new one", (await fbCount()) === 365, (await fbCount()) + " groups");

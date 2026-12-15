@@ -939,7 +939,7 @@ async function finishRun(env, m, run, st) {
   // Every run gets its email (10 Dec, Christopher, after Kate's silent empty day: "Should a daily run with no cards
   // email members an explanation?" "Yes"). An empty run's email says, per channel, why nothing came up.
   // Owner test runs (/account/admin/run) don't email (11 Dec, Christopher: "Two alerts back to back?").
-  if (!stats.quiet) await readyEmail(env, m, on.total, on.today, on.total ? [] : lines.map((l) => l.original), asleepChannels(stats)).catch(() => {});
+  if (!stats.quiet) await readyEmail(env, m, on.total, on.today, on.total ? [] : lines.map((l) => l.original), asleepChannels(stats), await newestExtVersion(env, m.id)).catch(() => {});
 }
 // Which channels need the member's computer (S759, Christopher: "say it plainly everywhere"): setup, run email,
 // landing page and presentation use these words.
@@ -950,12 +950,16 @@ export function asleepChannels(stats) {
   return Object.entries((stats && stats.ch) || {}).filter(([ch, c]) => !(CLOUD_CH.has(ch) && (ch !== "skool" || stats.skool_cloud)) && c && c.read === 0 && !c.nogroups && !Object.keys(c.dropped || {}).some((k) => /switched off/i.test(k))).map(([ch]) => ch);
 }
 // "Your list is ready": so they can close the tab and come back.
+async function newestExtVersion(env, memberId) {
+  const r = await env.DB.prepare("SELECT version FROM devices WHERE member_id=? ORDER BY last_seen DESC LIMIT 1").bind(memberId).first().catch(() => null);
+  return s(r && r.version);
+}
 export function computerNote(asleep = []) {
   const names = asleep.map((c) => LABEL[c] || c);
   const list = names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : names[0] || "";
   return (names.length ? `${list} couldn't be read this time: was your computer asleep or Chrome closed? Those sites are read in Chrome on your computer, so they're skipped when it's off. ` : "") + "Skool works anytime (it runs in the cloud, even with your laptop closed); Facebook, Instagram, LinkedIn and YouTube read when your computer is on with Chrome open.";
 }
-async function readyEmail(env, m, kept, onToday = 0, why = [], asleep = []) {
+async function readyEmail(env, m, kept, onToday = 0, why = [], asleep = [], extVer = "") {
   if (!env.RESEND_API_KEY) return;
   let email = m.email;
   if (!email) { const r = await env.DB.prepare("SELECT email FROM members WHERE id=?").bind(m.id).first().catch(() => null); email = r && r.email; }
@@ -967,7 +971,8 @@ async function readyEmail(env, m, kept, onToday = 0, why = [], asleep = []) {
   const whyTxt = why.length ? "\n\n" + why.map((w) => "- " + w).join("\n") : "";
   const escH = (x) => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const whyHtml = why.length ? "<ul>" + why.map((w) => "<li>" + escH(w) + "</li>").join("") + "</ul>" : "";
-  const pc = computerNote(asleep);
+  const { LATEST_EXT } = await import("./channelsui.js");
+  const pc = computerNote(asleep) + (extVer && verAtLeast(LATEST_EXT, extVer) && extVer !== LATEST_EXT ? ` Your Chime In extension is ${extVer}; the newest is ${LATEST_EXT}. Open Chime In on your computer and click Update now (or restart Chrome).` : "");
   await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json" },

@@ -369,7 +369,8 @@ export async function handleExt(request, env, url, path) {
   let b = {};
   if (request.method === "POST") { try { b = await request.json(); } catch { b = {}; } }
   if (path === "/ext/me" && request.method === "GET") return json(await meFor(env, d, m));
-  if (path === "/ext/channels" && request.method === "POST") { await saveChannels(env, d, m, b); return json({ ok: true, ...(await meFor(env, d, m)) }); }
+  // latest (S759): the store's newest version; 0.8.4+ fetches and installs it by itself when it's behind.
+  if (path === "/ext/channels" && request.method === "POST") { await saveChannels(env, d, m, b); const { LATEST_EXT } = await import("./channelsui.js"); return json({ ok: true, latest: LATEST_EXT, ...(await meFor(env, d, m)) }); }
   // The extension asks every minute whether Claude wants a recheck. One read; a write only when there is one.
   if (path === "/ext/work") return json(await handleWork(env, request, m, b, d));
   if (path === "/ext/poll" && request.method === "GET") {

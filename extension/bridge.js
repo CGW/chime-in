@@ -16,10 +16,10 @@
   }
   // 0.7.0: every Chime In page (settings, setup) can ask this extension things directly, so the pages draw
   // everything themselves. Only these requests, only from the page itself:
-  //   state, check {id, groups}, disable {id}, workNow, pause {paused}
+  //   state, check {id, groups}, disable {id}, workNow, pause {paused}, updateNow (0.8.4)
   // The page posts {ci:"req", id, type, ...} and gets {ci:"res", id, result}. Channel changes are pushed
   // as {ci:"event", kind:"channels", channels}.
-  const RPC = new Set(["state", "check", "disable", "workNow", "pause"]);
+  const RPC = new Set(["state", "check", "disable", "workNow", "pause", "updateNow"]);
   window.addEventListener("message", (e) => {
     const d = e.data;
     if (e.source !== window || !d || d.ci !== "req" || !RPC.has(d.type)) return;

@@ -4,7 +4,7 @@
 // and a change made in chat shows up here. Signed in with the same browser sign-in as /setup.
 
 import { tooOld } from "./fresh.js";
-import { CI_CLIENT, MIN_EXT, CH_DEFS } from "./channelsui.js";
+import { CI_CLIENT, MIN_EXT, CH_DEFS, LATEST_EXT } from "./channelsui.js";
 import { ICON_LINKS } from "./icon.js";
 import { getSettings, cleanSettings, extStatus, linkFor, PLAN_ITEMS, maxItemsFor, nextRunText } from "./beta.js";
 import { communityKey } from "./v4.js";
@@ -528,7 +528,8 @@ async function accountPage(env, url, m) {
 <a href="#list" data-go="list" class="on">Today's List</a><a href="#channels" data-go="channels">Channels</a><a href="#settings" data-go="settings">Settings</a><a href="#targets" data-go="targets">Targets</a><a href="#claude" data-go="claude">Get the MCP</a>${m.access === "owner" ? `<a href="#admin" data-go="admin">Admin</a>` : ""}${await (async () => { const { creditsUsed, MONTHLY_CREDITS } = await import("./compare.js"); const used = await creditsUsed(env, m.id); const own = m.access === "owner"; const raw = used / MONTHLY_CREDITS * 100; const pct = Math.min(100, raw < 10 ? Math.round(raw * 10) / 10 : Math.round(raw)); return `<div class="susage" title="How much of this month's AI Chime In has used for you: reading, picking and drafting${own ? " (owners have no limit)" : ""}"><div class="su-top"><span>Monthly AI usage</span><b>${used > 0 && pct < 0.1 ? "<0.1" : pct}%</b></div><div class="su-bar"><i style="width:${Math.max(pct, used > 0 ? 1 : 0)}%"></i></div><p>${own ? "no limit (owner)" : pct >= 100 ? "All used: runs start again on the 1st." : "resets on the 1st"}</p></div>`; })()}
 <div class="sfoot"><span class="who">Signed in as <b>${esc(m.email)}</b></span><button type="button" class="logout" id="logout">Log out</button></div></nav>
 <dialog id="fb-dlg" class="dlg"><h2>Heads up</h2><p>Scanning Facebook requires opening some windows in your browser. If you see small windows pop up for a moment, this is normal: Chime In is reading your groups, and they close by themselves.</p><div class="dbtns"><button type="button" class="btn3 addc" id="fb-ok">Got it</button></div></dialog>
-<main id="acct" data-csrf="${esc(csrf)}" data-email="${esc(m.email)}" data-run="${esc((await runStatus(env, m)).status)}">
+<div class="extupd" id="ext-upd" role="status" hidden><div><b>Your Chime In extension needs an update</b> <span class="m" id="ext-upd-v"></span></div><div class="extupd-r" id="ext-upd-r"></div></div>
+<main id="acct" data-latest="${esc(LATEST_EXT)}" data-csrf="${esc(csrf)}" data-email="${esc(m.email)}" data-run="${esc((await runStatus(env, m)).status)}">
 <div class="page" data-page="list">${listPage(drafts, st.timezone, homeKeys(st, groups), { ...(m.access === "owner" ? { today: false, left: 99 } : await rerunUse(env, m, st.timezone)), next: nextRunText(st), cloud: cloudOn && st.skool_cloud_state === "ok", dailyToday: m.access !== "owner" && await dailyRanToday(env, m, st.timezone), ...(await (async () => { const rs = await runStatus(env, m); return { running: rs.status === "running", runId: rs.id || "" }; })()) })}</div>
 <div class="page" data-page="channels" hidden>
 <section class="lead"><div class="eye">Your account</div><h1>Channels</h1>
@@ -1312,6 +1313,7 @@ input.num{width:72px}textarea{resize:vertical}input[type=checkbox]{width:17px;he
 @keyframes ci-spin{to{transform:rotate(360deg)}}.state.ok{color:#166534}.state.off{color:#6B645B}.state.warn{color:#9A3412}
 .btn{background:#B54A22;color:#fff;border:none;border-radius:12px;padding:12px 22px;font:600 15px Inter,sans-serif;cursor:pointer}.btn:disabled{opacity:.45;cursor:default}
 .btn2{background:#fff;border:1px solid #DDD5C9;border-radius:10px;padding:8px 14px;font:600 14px Inter,sans-serif;cursor:pointer}
+.extupd{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;background:#FFF1E8;border:1px solid #F4B48C;border-radius:12px;padding:12px 16px;margin:12px 16px}.extupd[hidden]{display:none}.extupd-r{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.ciupd-msg{font-size:14px;color:#1C1A17;max-width:560px}.ciupd-msg code{background:#fff;border:1px solid #E4DED4;border-radius:6px;padding:1px 6px}
 .btn2.busy,.btn2:disabled{opacity:.55;cursor:default}#ch-msg{font-weight:600;color:#1C1A17;margin-left:10px}
 details{border-top:1px solid #F0EBE3;padding:10px 0}summary{cursor:pointer}pre{white-space:pre-wrap;word-break:break-word;background:#FAF8F5;border-radius:10px;padding:14px;font:13px/1.5 ui-monospace,Menlo,monospace;max-height:480px;overflow:auto}
 .bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #E9E3DA;display:flex;justify-content:flex-end;align-items:center;gap:16px;padding:12px 32px}
@@ -1518,7 +1520,7 @@ var pairing=false,pairedNow=false,panelOn=false;
 // The extension's own channel switches, shown right here (Chrome only lets the extension ask to Allow a site).
 function showPanel(){var r=document.documentElement,id=r.getAttribute('data-chimein-id');if(panelOn||!id||!/^[a-p]{32}$/.test(id))return;
   // 0.7.0+: this page draws the channels; the extension only draws the switch that asks Chrome for site access.
-  if(CI.less(r.getAttribute('data-chimein-version')||'0',CI_MIN)){chMsg.textContent='Please update your Chime In extension to '+CI_MIN+' or newer: open chrome://extensions, click the reload arrow on Chime In, then reload this page.';return;}
+  if(CI.less(r.getAttribute('data-chimein-version')||'0',CI_MIN)){chMsg.textContent='Please update your Chime In extension to '+CI_MIN+' or newer. ';CI.updBtn(chMsg);return;}
   panelOn=true;
   // What this browser's extension really has switched on wins over the last report the server got.
   Promise.all([fetch('/account/status').then(function(x){return x.json()}),CI.call('state')]).then(function(r){var st=r[0],ex=r[1];
@@ -1563,6 +1565,12 @@ function extChanged(){var r=document.documentElement;
   else if(c==='1'&&pairedNow){pairedNow=false;pairing=false;ask({},'This browser is connected (extension '+(r.getAttribute('data-chimein-version')||'')+'). Reading your channels.');}
   if(c==='1')showPanel();
   if(c==='1')fetch('/account/status').then(function(x){return x.json()}).then(function(st){paint(st);}).catch(function(){});}
+// "Update now" banner (S759): this browser's extension is older than the store's (LATEST_EXT). The button is
+// CI.updBtn: 0.8.4+ fetches and installs the store version in one click; older ones are told to restart Chrome.
+(function(){var box=document.getElementById('ext-upd'),slot=document.getElementById('ext-upd-r'),vv=document.getElementById('ext-upd-v'),latest=root.dataset.latest||'',made=false;
+  function look(){var v=document.documentElement.getAttribute('data-chimein-version')||'';if(!v||!latest||!CI.less(v,latest)){box.hidden=true;return;}
+    box.hidden=false;vv.textContent='You have '+v+'; the newest is '+latest+'. Your settings and sign-ins are kept.';if(!made){made=true;CI.updBtn(slot);}}
+  new MutationObserver(look).observe(document.documentElement,{attributes:true,attributeFilter:['data-chimein-version']});look();setTimeout(look,2000);})();
 new MutationObserver(extChanged).observe(document.documentElement,{attributes:true,attributeFilter:['data-chimein-ext','data-chimein-connected','data-chimein-pairerr']});extChanged();
 // The extension marks the page a moment after it loads; look again in case that was missed.
 setTimeout(extChanged,1500);setTimeout(extChanged,4000);

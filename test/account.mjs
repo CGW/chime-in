@@ -61,6 +61,7 @@ ok("channel line reads like the extension", />Test User · 1,431 followers · 50
   ok("devLine: one browser, no older note; none → empty", devLine({ browsers: [{ browser: "Chrome", version: "0.8.3", last_seen: "2026-12-15T14:02:11Z" }] }) === "Browser: Chrome · extension 0.8.3 · last seen 2026-12-15 14:02 UTC" && devLine({ browsers: [] }) === "");
   ok("Recheck all shows progress and a finish line, and the page redraws the device line (S759)", /Checking… '\+Math\.min\(prog\.done\+1,prog\.total\)\+' of '\+prog\.total/.test(pg) && /All checked ✓/.test(pg) && /'just now'/.test(pg) && /getElementById\('ch-dev'\)/.test(pg) && /function devLine\(st\)/.test(pg), "");
   ok("Facebook heads-up dialog skipped for 0.8.4+ (no window)", /CI\.less\(document\.documentElement\.getAttribute\('data-chimein-version'\)\|\|'0','0\.8\.4'\)/.test(pg));
+  ok("Update now banner: hidden until this browser's extension is older than the store's, then CI.updBtn", /id="ext-upd" role="status" hidden/.test(pg) && /data-latest="0\.8\.3"/.test(pg) && /CI\.updBtn\(slot\)/.test(pg) && /CI\.updBtn\(chMsg\)/.test(pg));
   await DB.prepare("DELETE FROM devices WHERE id='d0'").run(); }
 const rc = (body) => worker.fetch(new Request(O + "/account/recheck", { method: "POST", headers: { ...ck, origin: O, "content-type": "application/json", "x-ci-csrf": csrf }, body: JSON.stringify(body) }), env);
 r = await rc({ channels: ["linkedin"], groups: false });let dv = JSON.parse((await DB.prepare("SELECT recheck FROM devices WHERE id='d1'").first()).recheck);

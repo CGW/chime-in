@@ -5,6 +5,12 @@
 // The page talks to the extension through bridge.js: CI.call("state" | "check" | "disable" | "workNow").
 
 export const MIN_EXT = "0.7.0";
+// The version live in the Chrome Web Store (S759). Bump it the day a new version is published: browsers below it
+// get the "Update now" banner on the Chime In page and a line in their run email. Never set it ahead of the store
+// (the button would find nothing to install).
+export const LATEST_EXT = "0.8.3";
+// The extension version that has the one-click "Update now" (older ones are told to restart Chrome).
+export const UPDATE_BTN_EXT = "0.8.4";
 
 export const CH_DEFS = [
   { id: "skool", label: "Skool", groupWord: "communities", signIn: "https://www.skool.com/login", switchUrl: "https://www.skool.com/settings", icon: "https://www.skool.com/favicon.ico" },
@@ -28,7 +34,20 @@ function ready(){var r=document.documentElement;return new Promise(function(res)
   if(++k>40)return res({here:r.getAttribute('data-chimein-ext')==='1',old:r.getAttribute('data-chimein-ext')==='1',version:r.getAttribute('data-chimein-version')||'',id:r.getAttribute('data-chimein-id')||''});setTimeout(t,150);})();});}
 function less(a,b){a=String(a||'0').split('.').map(Number);b=String(b).split('.').map(Number);for(var i=0;i<3;i++){if((a[i]||0)!==(b[i]||0))return (a[i]||0)<(b[i]||0);}return false;}
 function allowSrc(p){var r=document.documentElement,q=[];for(var k in p)q.push(k+'='+encodeURIComponent(p[k]));return 'chrome-extension://'+r.getAttribute('data-chimein-id')+'/allow.html?'+q.join('&');}
-return {call:call,ready:ready,on:function(f){subs.push(f)},less:less,allowSrc:allowSrc};})();
+// "Update now" (S759). The Chrome Web Store page has no Update button and removing + re-adding wipes the extension's
+// settings, so never send people there. 0.8.4+ installs the store's newest version itself, in one click; older ones
+// can't be told to, so the button explains the one step that works: restart Chrome (or chrome://extensions → Update).
+function updBtn(wrap){var r=document.documentElement,b=document.createElement('button'),m=document.createElement('span');b.type='button';b.className='btn3 addc ciupd';b.textContent='Update now';m.className='ciupd-msg';
+  function manual(){m.textContent='';m.appendChild(document.createTextNode(' Close every Chrome window, then open Chrome again: Chrome installs the update as it starts, and keeps your settings. (Or open '));
+    var c=document.createElement('code');c.textContent='chrome://extensions';m.appendChild(c);var cp=document.createElement('button');cp.type='button';cp.className='btn3';cp.textContent='Copy';cp.style.margin='0 4px';cp.addEventListener('click',function(){try{navigator.clipboard.writeText('chrome://extensions');cp.textContent='Copied';}catch(x){}});m.appendChild(cp);
+    m.appendChild(document.createTextNode('in a new tab, switch on Developer mode at the top right and click Update.) No need to remove it.'));}
+  b.addEventListener('click',function(){var v=r.getAttribute('data-chimein-version')||'0';if(less(v,'${UPDATE_BTN_EXT}')||r.getAttribute('data-chimein-rpc')!=='1'){manual();return;}
+    b.disabled=true;m.textContent=' Asking Chrome for the new version\u2026';
+    call('updateNow').then(function(x){x=x||{};if(x.status==='updating'){m.textContent=' Updating'+(x.version?' to '+x.version:'')+'\u2026 this page reloads by itself.';setTimeout(function(){location.reload();},6000);return;}
+      b.disabled=false;if(x.status==='throttled')m.textContent=' Chrome asks to wait a little before checking again. Try in a few minutes, or restart Chrome.';
+      else if(x.status==='no_update')m.textContent=' Chrome doesn\u2019t have a newer version for you yet (the store can take a few hours to hand it out). Try again later, or restart Chrome.';else manual();});});
+  wrap.appendChild(b);wrap.appendChild(m);return b;}
+return {call:call,ready:ready,on:function(f){subs.push(f)},less:less,allowSrc:allowSrc,updBtn:updBtn};})();
 `;
 
 // The channel list. Needs: #chl (list), #chl-msg, #chl-all (button slot), #chl-go (Continue), #fb-dlg + #fb-ok.
@@ -92,8 +111,8 @@ window.addEventListener('message',function(e){var d=e.data||{};if(String(e.origi
 CI.on(function(d){if(d.kind==='channels'&&!Object.keys(busy).length){for(var k in d.channels)state.channels[k]=Object.assign({enabled:false,state:'off'},d.channels[k]);render();}});
 if(go)go.addEventListener('click',function(){if(!go.disabled)location.href=NEXT;});
 CI.ready().then(function(x){var box=document.getElementById('chl-ext');
-  if(!x.here){box.hidden=false;box.innerHTML='';box.appendChild(el('b',null,'No answer from the Chime In extension (version '+MIN+' or newer).'));box.appendChild(document.createTextNode(' If it’s installed, update it: open chrome://extensions, click the reload arrow on Chime In, then reload this page. If it isn’t installed yet, add it first.'));var a=el('a','btn','Add the extension');a.href='/setup';box.appendChild(el('br'));box.appendChild(a);list.hidden=true;return;}
-  if(x.old||CI.less(x.version,MIN)){box.hidden=false;box.textContent='';box.appendChild(el('b',null,'Please update your Chime In extension (you have '+(x.version||'an older version')+', this page needs '+MIN+').'));box.appendChild(document.createTextNode(' Open chrome://extensions, click the reload arrow on Chime In (or update it from the Chrome Web Store), then reload this page.'));list.hidden=true;return;}
+  if(!x.here){box.hidden=false;box.innerHTML='';box.appendChild(el('b',null,'No answer from the Chime In extension (version '+MIN+' or newer).'));box.appendChild(document.createTextNode(' If it isn’t installed yet, add it first. If it is, close every Chrome window and open Chrome again (that also installs any waiting update), then reload this page.'));var a=el('a','btn','Add the extension');a.href='/setup';box.appendChild(el('br'));box.appendChild(a);list.hidden=true;return;}
+  if(x.old||CI.less(x.version,MIN)){box.hidden=false;box.textContent='';box.appendChild(el('b',null,'Please update your Chime In extension (you have '+(x.version||'an older version')+', this page needs '+MIN+').'));box.appendChild(el('br'));CI.updBtn(box);list.hidden=true;return;}
   // Not connected to their account (new install or a reset): connect it first, by itself, or switches wouldn't save.
   function connectThenRefresh(){box.hidden=false;box.textContent='';box.appendChild(el('span','spin'));box.appendChild(document.createTextNode('Connecting the Chime In extension in this browser to your account…'));list.hidden=true;
     var root=document.documentElement;root.removeAttribute('data-chimein-pairerr');

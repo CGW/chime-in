@@ -93,7 +93,19 @@ async function channelState() {
 async function report(extra = {}) {
   const channels = await channelState();
   const body = { channels: Object.fromEntries(Object.entries(channels).map(([id, c]) => [id, { enabled: c.enabled, state: c.enabled ? c.state : "off", account: c.enabled ? c.account || "" : "", home_id: c.enabled ? c.home_id || "" : "" }])), ...extra };
-  try { await call("/ext/channels", body); } catch (e) { console.warn("[Chime In] report failed", e.message); }
+  let res = null;
+  try { res = await call("/ext/channels", body); } catch (e) { console.warn("[Chime In] report failed", e.message); }
+  if (res && res.latest) autoUpdate(String(res.latest)).catch(() => {});
+}
+// 0.8.4 (S759): when the server says the store has a newer version, ask Chrome for it now (at most once an hour;
+// Chrome also limits how often) and install it as soon as it's downloaded (onUpdateAvailable), between reading rounds.
+const newer = (a, b) => { a = String(a).split(".").map(Number); b = String(b).split(".").map(Number); for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0); return false; };
+async function autoUpdate(latest) {
+  if (!newer(latest, VERSION)) return;
+  const { updAskedAt = 0 } = await get(["updAskedAt"]);
+  if (Date.now() - updAskedAt < 60 * 60 * 1000) return;
+  await set({ updAskedAt: Date.now() });
+  try { await chrome.runtime.requestUpdateCheck(); } catch (e) { /* unpacked copies have no store to ask */ }
 }
 
 async function check(id, withGroups) {
@@ -191,6 +203,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       }
       case "check": return check(msg.id, !!msg.groups);
       case "workNow": runWork(); return { ok: true };
+      // 0.8.4 (S759, Christopher: "there should be a button that says click here to update"): the Chime In page's
+      // "Update now" asks Chrome for the newest store version and installs it at once (reload). Nothing else changes:
+      // sign-ins, switches and the connection are kept, as with any store update.
+      case "updateNow": return updateNow();
       case "pause": await set({ paused: !!msg.paused }); return { ok: true, paused: !!msg.paused };
       case "disable": return disable(msg.id);
       // From the Chime In settings page: open the Channels screen at one channel, so they can switch it on
@@ -212,6 +228,28 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   })().then(reply, (e) => reply({ ok: false, message: e.message || String(e) }));
   return true;
 });
+
+// ---------- updates (0.8.4) ----------
+// Chrome downloads a store update by itself but installs it only when the extension is idle or Chrome restarts.
+// When one is waiting and no reading round is going, install it now; "Update now" also asks Chrome to look.
+let updateWaiting = "";
+chrome.runtime.onUpdateAvailable.addListener((d) => {
+  updateWaiting = (d && d.version) || "new";
+  if (!working) setTimeout(() => chrome.runtime.reload(), 1500);
+});
+async function updateNow() {
+  const apply = (v) => { setTimeout(() => chrome.runtime.reload(), 800); return { ok: true, status: "updating", version: v || "" }; };
+  if (updateWaiting) return apply(updateWaiting);
+  let r = null;
+  try { r = await chrome.runtime.requestUpdateCheck(); } catch (e) { return { ok: false, status: "unavailable", version: VERSION, message: String((e && e.message) || e).slice(0, 120) }; }
+  const st = (r && (r.status || r[0])) || "";
+  if (st === "update_available") {
+    // Chrome now downloads it; onUpdateAvailable fires when it's ready (a few seconds).
+    for (let i = 0; i < 40 && !updateWaiting; i++) await new Promise((res) => setTimeout(res, 500));
+    return apply(updateWaiting || (r && r.version) || "");
+  }
+  return { ok: true, status: st || "no_update", version: VERSION };
+}
 
 // ---------- install / startup ----------
 chrome.runtime.onInstalled.addListener(async () => {
@@ -241,6 +279,8 @@ async function runWork() {
   working = true; workingSince = Date.now();
   try { await workRound(call, await channelState()); } catch (e) { console.warn("[Chime In] work", e && e.message); }
   finally { working = false; }
+  // 0.8.4: an update that arrived during the round is installed now that it's over.
+  if (updateWaiting) setTimeout(() => { if (!working) chrome.runtime.reload(); }, 1500);
 }
 // Every minute: has Claude asked for a recheck? (one tiny request; nothing runs unless it has)
 chrome.alarms.get("poll", (x) => { if (!x) chrome.alarms.create("poll", { periodInMinutes: 1 }); });

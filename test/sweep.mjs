@@ -282,6 +282,7 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const note1 = all.find((x) => x.run === run1.id && x.kind === "summary");
   ok("run notes count what's on the list, and say the list was full", note1 && note1.stats.kept === 2 && note1.dropped["today's list was already full"] === 2 && /4 fresh, 2 kept/.test(note1.original), note1 && note1.original);
   ok("the run email says plainly which channels need the computer on (S759)", mail && /Skool works anytime \(it runs in the cloud, even with your laptop closed\)/.test(mail.text) && /Chrome open/.test(mail.html) && !/couldn't be read this time/.test(mail.text), mail && mail.text.slice(-260));
+  ok("the run email says when the extension is behind the store, with the Update now step (S759)", mail && /Your Chime In extension is 0\.7\.1; the newest is 0\.8\.3\. Open Chime In on your computer and click Update now/.test(mail.text), mail && mail.text.slice(-300));
   ok("the email counts the cards on the list, not the drafts", mail && /: 2 new cards$/.test(mail.subject) && /there are 20 on today's list/.test(mail.text), mail && mail.subject + " / " + mail.text.slice(0, 220));
   ok("the group still gets credit for all four", (await DB.prepare("SELECT found FROM member_sweeps WHERE member_id='m3' AND group_id='club'").first()).found === 4);
   // The same threads the next run: already on the list, so nothing is drafted again.
@@ -766,6 +767,14 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   ok("0.8.4 (#15): Instagram account read from the page's own data (PolarisViewer / ds_user_id) in a background tab on the home page", /ds_user_id=\(\\d\+\)/.test(chs) && /script\[type="application\/json"\]/.test(chs) && /harvestInTab\("https:\/\/www\.instagram\.com\/", read, 30000, false, "MAIN"\)/.test(chs));
   const bg = fs.readFileSync(process.cwd() + "/extension/background.js", "utf8");
   ok("0.8.4: the partial-list message no longer asks to keep a Facebook window open", !/leave the Facebook window open/.test(bg)); }
+// S759: updating the extension without removing it ("there's no update button… you have to remove it and add it again").
+{ const fs = await import("node:fs");
+  const bg = fs.readFileSync(process.cwd() + "/extension/background.js", "utf8"), br = fs.readFileSync(process.cwd() + "/extension/bridge.js", "utf8");
+  ok("0.8.4: 'Update now' asks Chrome for the store version and installs it (requestUpdateCheck → onUpdateAvailable → reload)", /case "updateNow": return updateNow\(\)/.test(bg) && /chrome\.runtime\.requestUpdateCheck\(\)/.test(bg) && /chrome\.runtime\.onUpdateAvailable\.addListener/.test(bg) && /chrome\.runtime\.reload\(\)/.test(bg) && /"updateNow"\]\)/.test(br));
+  ok("0.8.4: updates itself when the server says the store is newer (at most hourly), and installs between reading rounds", /res\.latest\) autoUpdate/.test(bg) && /60 \* 60 \* 1000/.test(bg) && /if \(!working\) setTimeout\(\(\) => chrome\.runtime\.reload\(\)/.test(bg) && /if \(updateWaiting\) setTimeout/.test(bg));
+  const C = await import(SRC + "/channelsui.js");
+  ok("LATEST_EXT is the published store version; the one-click button needs 0.8.4", C.LATEST_EXT === "0.8.3" && C.UPDATE_BTN_EXT === "0.8.4" && /function updBtn\(wrap\)/.test(C.CI_CLIENT) && /less\(v,'0\.8\.4'\)/.test(C.CI_CLIENT) && /call\('updateNow'\)/.test(C.CI_CLIENT) && /Close every Chrome window, then open Chrome again/.test(C.CI_CLIENT) && !/reload arrow/.test(fs.readFileSync(process.cwd() + "/src/channelsui.js", "utf8")));
+  ok("nothing tells members to use the reload arrow or the store page to update", !/reload arrow on Chime In/.test(fs.readFileSync(process.cwd() + "/src/account.js", "utf8")) && !/update it from the Chrome Web Store/.test(fs.readFileSync(process.cwd() + "/src/channelsui.js", "utf8"))); }
 // S759: the computer-on rule, and which channels a sleeping computer skipped.
 { const S = await import(SRC + "/sweep.js");
   ok("COMPUTER_RULE: Skool cloud with the laptop closed; the other sites need the computer on, Chrome open, extension signed in", /Skool runs in the cloud through Skoolgrades/.test(S.COMPUTER_RULE) && /laptop closed/.test(S.COMPUTER_RULE) && /Facebook, Messenger, Instagram, LinkedIn and YouTube need your computer on, Chrome open/.test(S.COMPUTER_RULE) && /skipped for that run and Skool still arrives/.test(S.COMPUTER_RULE));
