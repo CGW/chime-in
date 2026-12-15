@@ -596,7 +596,7 @@ ${m.access === "owner" ? `<div class="page" data-page="admin" hidden><section cl
 
 </div>
 </main></div>
-<div class="bar"><span id="msg" class="m" role="status">No changes yet.</span><button type="button" class="btn" id="save" disabled>Save changes</button></div>`;
+<div class="bar" id="savebar" hidden><span id="msg" class="m" role="status">No changes yet.</span><button type="button" class="btn" id="save" disabled>Save changes</button></div>`;
 
   return new Response(shell("Your Chime In", body, nonce), {
     headers: {
@@ -1317,7 +1317,7 @@ input.num{width:72px}textarea{resize:vertical}input[type=checkbox]{width:17px;he
 .extupd{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;background:#FFF1E8;border:1px solid #F4B48C;border-radius:12px;padding:12px 16px;margin:0 0 16px}.extupd>div:first-child{flex:1 1 280px}.extupd-r{flex:1 1 320px}.extupd[hidden]{display:none}.extupd-r{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.ciupd-msg{font-size:14px;color:#1C1A17;max-width:560px}.ciupd-msg code{background:#fff;border:1px solid #E4DED4;border-radius:6px;padding:1px 6px}
 .btn2.busy,.btn2:disabled{opacity:.55;cursor:default}.btn2.chall{background:#B54A22;border-color:#B54A22;color:#fff}.btn2.chall:hover{background:#9A3412;border-color:#9A3412}.btn2.chall:disabled,.btn2.chall.busy{background:#E9E3DA;border-color:#E9E3DA;color:#6B645B;opacity:1}#ch-msg{font-weight:600;color:#1C1A17;margin-left:10px}
 details{border-top:1px solid #F0EBE3;padding:10px 0}summary{cursor:pointer}pre{white-space:pre-wrap;word-break:break-word;background:#FAF8F5;border-radius:10px;padding:14px;font:13px/1.5 ui-monospace,Menlo,monospace;max-height:480px;overflow:auto}
-.bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #E9E3DA;display:flex;justify-content:flex-end;align-items:center;gap:16px;padding:12px 32px}
+.bar[hidden]{display:none}.bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #E9E3DA;display:flex;justify-content:flex-end;align-items:center;gap:16px;padding:12px 32px}
 a{color:#B54A22}
 @media (max-width:640px){header,main,.bar{padding-left:16px;padding-right:16px}h1{font-size:30px}}
 .rwbg{position:fixed;inset:0;background:rgba(30,20,10,.35);display:flex;align-items:center;justify-content:center;z-index:50;padding:16px}.rwbox{background:#fffdf9;border-radius:14px;max-width:520px;width:100%;padding:20px 22px;box-shadow:0 10px 40px rgba(0,0,0,.2)}.rwbox h3{margin:0 0 6px}.rwbox textarea{width:100%;box-sizing:border-box;margin:10px 0;font:inherit;padding:10px;border-radius:10px;border:1px solid #ddd}.rwact{text-align:right}</style></head><body>${body}<script nonce="${nonce}">${CI_CLIENT}var CI_MIN='${MIN_EXT}';
@@ -1428,7 +1428,8 @@ function ask(){var t=(q.value||'').trim();if(!t)return;q.value='';line('me',t);v
 fetch('/account/chat',{method:'POST',headers:H(),body:JSON.stringify({q:t,history:hist.slice(-12)})}).then(function(r){return r.json()}).then(function(d){a.textContent=(d.answer||d.message||'No answer.')+(d.done&&d.done.length?'\\n\\n'+d.done.map(function(x){return '✓ '+x;}).join('\\n')+(d.other?'\\n(Used from your next run. Shown when you next open a page from the menu.)':''):'');a.style.whiteSpace='pre-line';hist.push({who:'me',text:t},{who:'ci',text:a.textContent});keep();log.scrollTop=log.scrollHeight;(d.cards||[]).forEach(function(c){var el=document.querySelector('.item[data-n="'+c.n+'"]');if(!el)return;if(c.skipped){el.classList.add('skipped');var st=el.querySelector('.st');if(st)st.textContent='skipped';return;}var ta=el.querySelector('textarea.draft');if(ta&&c.draft)ta.value=c.draft;});if(d.other)window.__ciStale=true;}).catch(function(){a.textContent='Something went wrong. Try again.';});}
 var clr=document.getElementById('chat-clear');if(clr)clr.addEventListener('click',function(){hist=[];keep();log.innerHTML='';});
 if(go){go.addEventListener('click',ask);q.addEventListener('keydown',function(e){if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();ask();}});}})();
-function mark(){dirty=true;save.disabled=false;msg.textContent='Unsaved changes.';}
+// S759 (Christopher): the Save bar only appears once something has changed.
+function mark(){dirty=true;save.disabled=false;msg.textContent='Unsaved changes.';var sb=document.getElementById('savebar');if(sb)sb.hidden=false;}
 function markIf(e){var x=e.target,pg=x&&x.closest&&x.closest('.page');if(!pg||pg.dataset.page==='list'||pg.dataset.page==='admin'||x.id==='chat-q'||(x.closest&&x.closest('.item')))return;mark();}
 root.addEventListener('input',markIf);root.addEventListener('change',markIf);
 function q(sel){return Array.prototype.slice.call(root.querySelectorAll(sel));}
@@ -1627,7 +1628,7 @@ chBody.addEventListener('click',function(e){var b=e.target.closest('button[data-
 save.addEventListener('click',function(){save.disabled=true;busy(msg,'Saving…');
   fetch('/account/save',{method:'POST',headers:{'content-type':'application/json','x-ci-csrf':root.dataset.csrf},body:JSON.stringify(collect())})
   .then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j}})})
-  .then(function(x){if(x.ok){dirty=false;msg.textContent='Saved. It applies from the next daily run.';}else{save.disabled=false;msg.textContent=(x.j&&x.j.message)||'Could not save. Try again.';}})
+  .then(function(x){if(x.ok){dirty=false;msg.textContent='Saved. It applies from the next daily run.';setTimeout(function(){var sb=document.getElementById('savebar');if(sb&&!dirty)sb.hidden=true;},4000);}else{save.disabled=false;msg.textContent=(x.j&&x.j.message)||'Could not save. Try again.';}})
   .catch(function(){save.disabled=false;msg.textContent='Could not save (no connection). Try again.';});});
 window.addEventListener('beforeunload',function(e){if(dirty){e.preventDefault();e.returnValue='';}});
 })();
