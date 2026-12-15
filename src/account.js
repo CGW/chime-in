@@ -544,7 +544,8 @@ async function accountPage(env, url, m) {
 <div class="cloudsk"><label class="sw"><input type="checkbox" data-k="skool_cloud"${cloudOn ? " checked" : ""}> <b>Skool runs in the cloud</b></label>
 <p class="m" id="cloud-state">${cloudLine(st, m, cloudOn, cloudHeld)}</p>
 <p class="m">With this on, Chime In reads Skool and sends the Skool replies, likes and messages you approve from Dreamtech's servers, through the Skool connection saved in your Skoolgrades account (same email), instead of from your own browser. It works at the same careful pace, stops at the first warning from Skool, and still sends nothing without your Approve. <a href="/privacy#skoolgrades" target="_blank" rel="noopener">What this shares</a></p></div>
-${ext.connected ? `<p class="m" id="ch-dev">${esc(devLine(ext))}</p>` : `<p class="warn" id="ch-dev">No browser connected yet. <a href="/setup">Set up the extension</a>.</p>`}</section>
+${ext.connected ? `<p class="m" id="ch-dev">${esc(devLine(ext))}</p>` : `<p class="warn" id="ch-dev">No browser connected yet. <a href="/setup">Set up the extension</a>.</p>`}
+<div class="tbar" id="ch-upd"></div></section>
 
 </div>
 <div class="page" data-page="settings" hidden><section class="lead"><div class="eye">Your account</div><h1>Settings</h1><p class="big">Changes apply from the next daily run.</p></section>
@@ -1573,7 +1574,9 @@ function extChanged(){var r=document.documentElement;
 // CI.updBtn: 0.8.4+ fetches and installs the store version in one click; older ones are told to restart Chrome.
 (function(){var box=document.getElementById('ext-upd'),slot=document.getElementById('ext-upd-r'),vv=document.getElementById('ext-upd-v'),latest=root.dataset.latest||'',made=false;
   function look(){var v=document.documentElement.getAttribute('data-chimein-version')||'';if(!v||!latest||!CI.less(v,latest)){box.hidden=true;return;}
-    box.hidden=false;vv.textContent='You have '+v+'; the newest is '+latest+'. Your settings and sign-ins are kept.';if(!made){made=true;CI.updBtn(slot);}}
+    box.hidden=false;vv.textContent='You have '+v+'; the newest is '+latest+'. Your settings and sign-ins are kept.';if(!made){made=true;CI.updBtn(slot);CI.updPopup();}}
+  // Always there on Channels (S759): "Check for updates", whatever the version.
+  var cu=document.getElementById('ch-upd');if(cu&&!cu.firstChild)CI.updBtn(cu,{check:true});
   new MutationObserver(look).observe(document.documentElement,{attributes:true,attributeFilter:['data-chimein-version']});look();setTimeout(look,2000);})();
 new MutationObserver(extChanged).observe(document.documentElement,{attributes:true,attributeFilter:['data-chimein-ext','data-chimein-connected','data-chimein-pairerr']});extChanged();
 // The extension marks the page a moment after it loads; look again in case that was missed.
