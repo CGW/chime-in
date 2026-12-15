@@ -1495,10 +1495,10 @@ ${devLineJs}
 // with the button greyed out meanwhile so a second press can't start a second round.
 var prog={on:false,done:0,total:0,bad:0,at:0,tick:null},allBtn=document.getElementById('ch-all');
 function ago(t){var m=Math.round((Date.now()-t)/60000);return m<1?'just now':m===1?'1 min ago':m<60?m+' min ago':'over an hour ago';}
-function progShow(){if(prog.on){chMsg.textContent='Checking\u2026 '+Math.min(prog.done+1,prog.total)+' of '+prog.total;return;}
-  if(prog.at)chMsg.textContent=(prog.bad?'Checked '+prog.total+' \u00b7 '+prog.bad+' need'+(prog.bad===1?'s':'')+' a look below':'All checked \u2713')+' '+ago(prog.at);}
-function progStart(n){clearInterval(prog.tick);prog={on:true,done:0,total:n,bad:0,at:0,tick:null};if(allBtn){allBtn.disabled=true;allBtn.classList.add('busy');}progShow();}
-function progStep(done){if(!prog.on)return;prog.done=Math.max(prog.done,done);progShow();}
+function progShow(){if(prog.on){chMsg.textContent='Checking'+(prog.name?' '+prog.name:'')+'\u2026 '+Math.min(prog.done+1,prog.total)+' of '+prog.total+(prog.name==='Facebook'?' (Facebook takes a minute or two)':'');return;}
+  if(prog.at)chMsg.textContent=(prog.slow&&prog.slow.length?prog.slow.join(', ')+' didn\u2019t answer in time (skipped; press Recheck on that row to try again) \u00b7 ':'')+(prog.bad?'Checked '+prog.total+' \u00b7 '+prog.bad+' need'+(prog.bad===1?'s':'')+' a look below':'All checked \u2713')+' '+ago(prog.at);}
+function progStart(n){clearInterval(prog.tick);prog={on:true,done:0,total:n,bad:0,at:0,tick:null,name:'',slow:[]};if(allBtn){allBtn.disabled=true;allBtn.classList.add('busy');}progShow();}
+function progStep(done,name){if(!prog.on)return;prog.done=Math.max(prog.done,done);if(name!==undefined)prog.name=name;progShow();}
 function progEnd(bad){if(!prog.on)return;prog.on=false;prog.bad=bad||0;prog.at=Date.now();if(allBtn){allBtn.disabled=false;allBtn.classList.remove('busy');}progShow();prog.tick=setInterval(progShow,30000);}
 function badCount(st,ids){var ch=(st&&st.channels)||{};return ids.filter(function(id){var c=ch[id]||{};return c.enabled&&(c.state!=='ready'||c.groups_error);}).length;}
 function watch(before,label){var n=0;clearInterval(poller);chMsg.textContent='';
@@ -1538,15 +1538,19 @@ function drawSwitches(ch){if(!panelOn)return;
   else{if(fa&&fa.parentNode)fa.parentNode.removeChild(fa);allb.hidden=false;}}
 var fbOk=false,fbWait=null;
 // 0.8.4+ reads the Facebook groups list in a background tab, never a window: no heads-up needed (S759).
-function fbNotice(){if(fbOk||!CI.less(document.documentElement.getAttribute('data-chimein-version')||'0','0.8.4'))return Promise.resolve();if(fbWait)return fbWait;var d=document.getElementById('fb-dlg');fbWait=new Promise(function(res){d.addEventListener('close',function(){fbOk=true;fbWait=null;res();},{once:true});try{d.showModal()}catch(x){d.setAttribute('open','');}});return fbWait;}
+function fbNotice(){if(fbOk||!CI.less(document.documentElement.getAttribute('data-chimein-version')||'0','0.8.3'))return Promise.resolve();if(fbWait)return fbWait;var d=document.getElementById('fb-dlg');fbWait=new Promise(function(res){d.addEventListener('close',function(){fbOk=true;fbWait=null;res();},{once:true});try{d.showModal()}catch(x){d.setAttribute('open','');}});return fbWait;}
 // Check channels here, one at a time (Facebook last, after Got it), then repaint from the server.
 function checkHere(ids){ids=ids.slice().sort(function(a,b){return (a==='facebook')-(b==='facebook');});
   if(!ids.length)return Promise.resolve();
   ids.forEach(function(id){var tr=chBody.querySelector('tr[data-ch="'+id+'"]');if(tr)checking(tr);});
   var many=ids.length>1,errs=[],last=null;if(many)progStart(ids.length);
   var fb=ids.indexOf('facebook')>=0?fbNotice():null;
-  return ids.reduce(function(p,id,i){return p.then(function(){if(many)progStep(i);return (id==='facebook'&&fb?fb:Promise.resolve()).then(function(){return CI.call('check',{chId:id,groups:true});}).then(function(r){if(r&&r.ok===false&&r.message){errs.push(r.message);if(!many)chMsg.textContent=r.message;}return fetch('/account/status').then(function(x){return x.json()}).then(function(st){last=st;paint(st);});},function(){errs.push(id);});});},Promise.resolve())
-    .then(function(){if(many){progEnd(Math.max(errs.length,badCount(last,ids)));if(errs.length&&typeof errs[0]==='string'&&errs[0].length>12)chMsg.textContent+=' \u00b7 '+errs[0];}CI.call('workNow');}).catch(function(){if(many)progEnd(ids.length);});}
+  // S759 (Christopher: "it just stalls"): one channel that doesn't answer no longer holds the rest for 5 minutes.
+  // Each gets a time limit (Facebook reads its whole groups list, so longer); a slow one is named and skipped.
+  var slow=[];
+  function limit(id){var ms=id==='facebook'?240000:90000;return new Promise(function(res){setTimeout(function(){res({ok:false,slow:true});},ms);});}
+  return ids.reduce(function(p,id,i){return p.then(function(){var tr=chBody.querySelector('tr[data-ch="'+id+'"]'),nm=tr?tr.querySelector('b').textContent:id;if(many)progStep(i,nm);return (id==='facebook'&&fb?fb:Promise.resolve()).then(function(){return Promise.race([CI.call('check',{chId:id,groups:true}),limit(id)]);}).then(function(r){if(r&&r.slow){slow.push(nm);}else if(r&&r.ok===false&&r.message){errs.push(r.message);if(!many)chMsg.textContent=r.message;}return fetch('/account/status').then(function(x){return x.json()}).then(function(st){last=st;paint(st);});},function(){errs.push(id);});});},Promise.resolve())
+    .then(function(){if(many){prog.slow=slow;progEnd(Math.max(errs.length,badCount(last,ids)));if(errs.length&&typeof errs[0]==='string'&&errs[0].length>12)chMsg.textContent+=' \u00b7 '+errs[0];}CI.call('workNow');}).catch(function(){if(many)progEnd(ids.length);});}
 window.addEventListener('message',function(e){var d=e.data||{};if(!d.chimein||String(e.origin).indexOf('chrome-extension://')!==0)return;
   var ids=(d.ch||[]).filter(function(id){return chBody.querySelector('tr[data-ch="'+id+'"]');});
   if(d.chimein==='allowed'){if(!d.granted){chMsg.textContent='Chrome didn’t get your OK for those sites. Click again and choose Allow.';return;}chMsg.textContent='';checkHere(ids);}
