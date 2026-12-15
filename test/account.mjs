@@ -52,6 +52,16 @@ await DB.prepare("INSERT INTO device_channels (device_id,channel,enabled,state,a
 const page2 = await (await worker.fetch(new Request(O + "/account", { headers: ck }), env)).text();
 if (process.env.DUMP2) (await import("node:fs")).writeFileSync(process.env.DUMP2, page2);
 ok("channel line reads like the extension", />Test User · 1,431 followers · 500\+ connections</.test(page2) && /Switch account on LinkedIn/.test(page2) && /data-act="recheck"/.test(page2) && /data-act="add"/.test(page2));
+// S759 (backlog #11): the device line shows the browser seen most recently, and Recheck all reports progress.
+{ await DB.prepare("INSERT INTO devices (id,member_id,token_hash,browser,version,created,last_seen) VALUES ('d0','m1','h0','Chrome','0.4.9','2026-12-01T10:00:00Z','2026-12-14T22:46:00Z')").run();
+  const pg = await (await worker.fetch(new Request(O + "/account", { headers: ck }), env)).text();
+  const line = (pg.match(/<p class="m" id="ch-dev">([^<]*)<\/p>/) || [])[1] || "";
+  ok("Channels device line: newest-seen browser's version, the stale one only counted (S759)", /extension 0\.5\.0/.test(line) && !/extension 0\.4\.9/.test(line) && /1 older browser entry not used \(last seen 2026-12-14 22:46 UTC\)/.test(line), line);
+  const { devLine } = await import(SRC + "/account.js");
+  ok("devLine: one browser, no older note; none → empty", devLine({ browsers: [{ browser: "Chrome", version: "0.8.3", last_seen: "2026-12-15T14:02:11Z" }] }) === "Browser: Chrome · extension 0.8.3 · last seen 2026-12-15 14:02 UTC" && devLine({ browsers: [] }) === "");
+  ok("Recheck all shows progress and a finish line, and the page redraws the device line (S759)", /Checking… '\+Math\.min\(prog\.done\+1,prog\.total\)\+' of '\+prog\.total/.test(pg) && /All checked ✓/.test(pg) && /'just now'/.test(pg) && /getElementById\('ch-dev'\)/.test(pg) && /function devLine\(st\)/.test(pg), "");
+  ok("Facebook heads-up dialog skipped for 0.8.4+ (no window)", /CI\.less\(document\.documentElement\.getAttribute\('data-chimein-version'\)\|\|'0','0\.8\.4'\)/.test(pg));
+  await DB.prepare("DELETE FROM devices WHERE id='d0'").run(); }
 const rc = (body) => worker.fetch(new Request(O + "/account/recheck", { method: "POST", headers: { ...ck, origin: O, "content-type": "application/json", "x-ci-csrf": csrf }, body: JSON.stringify(body) }), env);
 r = await rc({ channels: ["linkedin"], groups: false });let dv = JSON.parse((await DB.prepare("SELECT recheck FROM devices WHERE id='d1'").first()).recheck);
 ok("recheck queued for the extension", r.status === 200 && dv.channels[0] === "linkedin" && dv.groups === false);

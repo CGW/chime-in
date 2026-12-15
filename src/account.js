@@ -66,6 +66,18 @@ export const csrfFor = async (tok) => (await sha256hex("account:" + tok)).slice(
 
 // Post for me is on unless they switched it off (8 Dec, Christopher: "this should be auto-checked").
 const pfm = (st, p) => !(st.post_for_me && st.post_for_me[p] === false);
+// The "Browser · extension · last seen" line on Channels (S759, backlog #11): the browser that checked in most
+// recently (extStatus sorts by last_seen), so a removed copy or an old install never shows its stale version.
+// The page redraws it from /account/status after every recheck (devLineJs below, same wording).
+export function devLine(ext) {
+  const b = (ext && ext.browsers) || [];
+  if (!b.length) return "";
+  const t = (x) => s(x).slice(0, 16).replace("T", " ");
+  const n = b.length - 1;
+  return `Browser: ${b[0].browser || "Chrome"} · extension ${b[0].version || "?"} · last seen ${t(b[0].last_seen)} UTC` + (n ? ` · ${n} older browser ${n === 1 ? "entry" : "entries"} not used (last seen ${t(b[1].last_seen)} UTC)` : "");
+}
+const devLineJs = `function devLine(st){var b=(st&&st.browsers)||[];if(!b.length)return '';var t=function(x){return String(x||'').slice(0,16).replace('T',' ');};var n=b.length-1;
+  return 'Browser: '+(b[0].browser||'Chrome')+' \\u00b7 extension '+(b[0].version||'?')+' \\u00b7 last seen '+t(b[0].last_seen)+' UTC'+(n?' \\u00b7 '+n+' older browser '+(n===1?'entry':'entries')+' not used (last seen '+t(b[1].last_seen)+' UTC)':'');}`;
 // The line under the "Skool runs in the cloud" switch on Channels: how it's going for this member.
 function cloudLine(st, m, on, heldUntil) {
   if (!on) return "Off: Skool runs in Chrome, through the Chime In extension.";
@@ -531,7 +543,7 @@ async function accountPage(env, url, m) {
 <div class="cloudsk"><label class="sw"><input type="checkbox" data-k="skool_cloud"${cloudOn ? " checked" : ""}> <b>Skool runs in the cloud</b></label>
 <p class="m" id="cloud-state">${cloudLine(st, m, cloudOn, cloudHeld)}</p>
 <p class="m">With this on, Chime In reads Skool and sends the Skool replies, likes and messages you approve from Dreamtech's servers, through the Skool connection saved in your Skoolgrades account (same email), instead of from your own browser. It works at the same careful pace, stops at the first warning from Skool, and still sends nothing without your Approve. <a href="/privacy#skoolgrades" target="_blank" rel="noopener">What this shares</a></p></div>
-${ext.connected ? `<p class="m">Browser: ${esc((ext.browsers[0] || {}).browser || "")} · extension ${esc((ext.browsers[0] || {}).version || "")} · last seen ${esc(s((ext.browsers[0] || {}).last_seen).slice(0, 16).replace("T", " "))} UTC</p>` : `<p class="warn">No browser connected yet. <a href="/setup">Set up the extension</a>.</p>`}</section>
+${ext.connected ? `<p class="m" id="ch-dev">${esc(devLine(ext))}</p>` : `<p class="warn" id="ch-dev">No browser connected yet. <a href="/setup">Set up the extension</a>.</p>`}</section>
 
 </div>
 <div class="page" data-page="settings" hidden><section class="lead"><div class="eye">Your account</div><h1>Settings</h1><p class="big">Changes apply from the next daily run.</p></section>
@@ -1300,6 +1312,7 @@ input.num{width:72px}textarea{resize:vertical}input[type=checkbox]{width:17px;he
 @keyframes ci-spin{to{transform:rotate(360deg)}}.state.ok{color:#166534}.state.off{color:#6B645B}.state.warn{color:#9A3412}
 .btn{background:#B54A22;color:#fff;border:none;border-radius:12px;padding:12px 22px;font:600 15px Inter,sans-serif;cursor:pointer}.btn:disabled{opacity:.45;cursor:default}
 .btn2{background:#fff;border:1px solid #DDD5C9;border-radius:10px;padding:8px 14px;font:600 14px Inter,sans-serif;cursor:pointer}
+.btn2.busy,.btn2:disabled{opacity:.55;cursor:default}#ch-msg{font-weight:600;color:#1C1A17;margin-left:10px}
 details{border-top:1px solid #F0EBE3;padding:10px 0}summary{cursor:pointer}pre{white-space:pre-wrap;word-break:break-word;background:#FAF8F5;border-radius:10px;padding:14px;font:13px/1.5 ui-monospace,Menlo,monospace;max-height:480px;overflow:auto}
 .bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #E9E3DA;display:flex;justify-content:flex-end;align-items:center;gap:16px;padding:12px 32px}
 a{color:#B54A22}
@@ -1473,12 +1486,26 @@ function paint(st){var ch=(st&&st.channels)||{};
   var offRows=Array.prototype.filter.call(chBody.rows,function(tr){var c=ch[tr.dataset.ch]||{};return !c.enabled;});
   document.getElementById('ch-addall').hidden=panelOn||!(offRows.length>1&&document.documentElement.getAttribute('data-chimein-connected')==='1');
   drawSwitches(ch);
+  var dv=document.getElementById('ch-dev'),dl=devLine(st);if(dv&&dl){dv.textContent=dl;dv.className='m';}
   return Object.keys(ch).some(function(k){return ch[k].enabled;});}
+${devLineJs}
+// "Recheck all" progress (S759, backlog #11): "Checking… 3 of 6" while it runs, then "All checked ✓ just now",
+// with the button greyed out meanwhile so a second press can't start a second round.
+var prog={on:false,done:0,total:0,bad:0,at:0,tick:null},allBtn=document.getElementById('ch-all');
+function ago(t){var m=Math.round((Date.now()-t)/60000);return m<1?'just now':m===1?'1 min ago':m<60?m+' min ago':'over an hour ago';}
+function progShow(){if(prog.on){chMsg.textContent='Checking\u2026 '+Math.min(prog.done+1,prog.total)+' of '+prog.total;return;}
+  if(prog.at)chMsg.textContent=(prog.bad?'Checked '+prog.total+' \u00b7 '+prog.bad+' need'+(prog.bad===1?'s':'')+' a look below':'All checked \u2713')+' '+ago(prog.at);}
+function progStart(n){clearInterval(prog.tick);prog={on:true,done:0,total:n,bad:0,at:0,tick:null};if(allBtn){allBtn.disabled=true;allBtn.classList.add('busy');}progShow();}
+function progStep(done){if(!prog.on)return;prog.done=Math.max(prog.done,done);progShow();}
+function progEnd(bad){if(!prog.on)return;prog.on=false;prog.bad=bad||0;prog.at=Date.now();if(allBtn){allBtn.disabled=false;allBtn.classList.remove('busy');}progShow();prog.tick=setInterval(progShow,30000);}
+function badCount(st,ids){var ch=(st&&st.channels)||{};return ids.filter(function(id){var c=ch[id]||{};return c.enabled&&(c.state!=='ready'||c.groups_error);}).length;}
 function watch(before,label){var n=0;clearInterval(poller);chMsg.textContent='';
   poller=setInterval(function(){n++;fetch('/account/status').then(function(r){return r.json()}).then(function(st){
     var seen=Object.keys(st.channels||{}).some(function(k){var c=st.channels[k];return c.checked_at&&c.checked_at>before;});
     var heard=((st.browsers||[])[0]||{}).last_seen>before;
     var anyOn=Object.keys(st.channels||{}).some(function(k){return st.channels[k].enabled;});
+    var onIds=Object.keys(st.channels||{}).filter(function(k){return st.channels[k].enabled;}),fresh=onIds.filter(function(k){var c=st.channels[k];return c.checked_at&&c.checked_at>before;});
+    if(prog.on){progStep(fresh.length);if(onIds.length&&fresh.length>=onIds.length){clearInterval(poller);paint(st);progEnd(badCount(st,onIds));return;}if(n>=25){clearInterval(poller);paint(st);progEnd(onIds.length-fresh.length);chMsg.textContent='Checked '+fresh.length+' of '+onIds.length+'. The rest didn\u2019t answer yet: is Chrome open on the computer with the extension? This page updates when it next checks in.';return;}return;}
     if(seen||n>=25)paint(st);
     if(!anyOn&&(seen||heard)){clearInterval(poller);paint(st);chMsg.textContent='';}
     else if(seen){clearInterval(poller);chMsg.textContent='';}else if(n>=25){clearInterval(poller);paint(st);chMsg.textContent='No answer yet. Is Chrome open on the computer with the extension? It will update when it next checks in.';}
@@ -1508,13 +1535,16 @@ function drawSwitches(ch){if(!panelOn)return;
   if(off.length){fa=allowFrame('all',{mode:'button',ch:off.join(','),label:'Switch on and recheck all',look:'secondary'},'');fa.id='ch-all-ext';if(!fa.parentNode)allb.parentNode.insertBefore(fa,allb);allb.hidden=true;}
   else{if(fa&&fa.parentNode)fa.parentNode.removeChild(fa);allb.hidden=false;}}
 var fbOk=false,fbWait=null;
-function fbNotice(){if(fbOk)return Promise.resolve();if(fbWait)return fbWait;var d=document.getElementById('fb-dlg');fbWait=new Promise(function(res){d.addEventListener('close',function(){fbOk=true;fbWait=null;res();},{once:true});try{d.showModal()}catch(x){d.setAttribute('open','');}});return fbWait;}
+// 0.8.4+ reads the Facebook groups list in a background tab, never a window: no heads-up needed (S759).
+function fbNotice(){if(fbOk||!CI.less(document.documentElement.getAttribute('data-chimein-version')||'0','0.8.4'))return Promise.resolve();if(fbWait)return fbWait;var d=document.getElementById('fb-dlg');fbWait=new Promise(function(res){d.addEventListener('close',function(){fbOk=true;fbWait=null;res();},{once:true});try{d.showModal()}catch(x){d.setAttribute('open','');}});return fbWait;}
 // Check channels here, one at a time (Facebook last, after Got it), then repaint from the server.
 function checkHere(ids){ids=ids.slice().sort(function(a,b){return (a==='facebook')-(b==='facebook');});
+  if(!ids.length)return Promise.resolve();
   ids.forEach(function(id){var tr=chBody.querySelector('tr[data-ch="'+id+'"]');if(tr)checking(tr);});
+  var many=ids.length>1,errs=[],last=null;if(many)progStart(ids.length);
   var fb=ids.indexOf('facebook')>=0?fbNotice():null;
-  return ids.reduce(function(p,id){return p.then(function(){return (id==='facebook'&&fb?fb:Promise.resolve()).then(function(){return CI.call('check',{chId:id,groups:true});}).then(function(r){if(r&&r.ok===false&&r.message)chMsg.textContent=r.message;return fetch('/account/status').then(function(x){return x.json()}).then(paint);});});},Promise.resolve())
-    .then(function(){CI.call('workNow');}).catch(function(){});}
+  return ids.reduce(function(p,id,i){return p.then(function(){if(many)progStep(i);return (id==='facebook'&&fb?fb:Promise.resolve()).then(function(){return CI.call('check',{chId:id,groups:true});}).then(function(r){if(r&&r.ok===false&&r.message){errs.push(r.message);if(!many)chMsg.textContent=r.message;}return fetch('/account/status').then(function(x){return x.json()}).then(function(st){last=st;paint(st);});},function(){errs.push(id);});});},Promise.resolve())
+    .then(function(){if(many){progEnd(Math.max(errs.length,badCount(last,ids)));if(errs.length&&typeof errs[0]==='string'&&errs[0].length>12)chMsg.textContent+=' \u00b7 '+errs[0];}CI.call('workNow');}).catch(function(){if(many)progEnd(ids.length);});}
 window.addEventListener('message',function(e){var d=e.data||{};if(!d.chimein||String(e.origin).indexOf('chrome-extension://')!==0)return;
   var ids=(d.ch||[]).filter(function(id){return chBody.querySelector('tr[data-ch="'+id+'"]');});
   if(d.chimein==='allowed'){if(!d.granted){chMsg.textContent='Chrome didn’t get your OK for those sites. Click again and choose Allow.';return;}chMsg.textContent='';checkHere(ids);}
@@ -1547,7 +1577,8 @@ document.getElementById('ch-addall').addEventListener('click',function(){
 // per site in the Chime In tab that opens), and every channel is rechecked.
 document.getElementById('ch-all').addEventListener('click',function(){var btn=this;
   // 0.7.0: everything is on (the "switch on" part is the extension's button): recheck them all right here.
-  if(panelOn){fetch('/account/status').then(function(x){return x.json()}).then(function(st){checkHere(Object.keys(st.channels||{}).filter(function(k){return st.channels[k].enabled;}));});return;}
+  if(prog.on)return;
+  if(panelOn){btn.disabled=true;fetch('/account/status').then(function(x){return x.json()}).then(function(st){var on=Object.keys(st.channels||{}).filter(function(k){return st.channels[k].enabled;});if(on.length<2)btn.disabled=false;if(!on.length){chMsg.textContent='No channels are on yet: switch one on first.';return;}return checkHere(on);}).catch(function(){btn.disabled=false;chMsg.textContent='Couldn\u2019t reach Chime In. Check your connection and try again.';});return;}
   btn.disabled=true;
   fetch('/account/status').then(function(x){return x.json()}).then(function(st){btn.disabled=false;paint(st);
   var off=Object.keys(st.channels||{}).filter(function(k){return !st.channels[k].enabled;});
@@ -1557,7 +1588,8 @@ document.getElementById('ch-all').addEventListener('click',function(){var btn=th
   if(off.length&&document.documentElement.getAttribute('data-chimein-connected')==='1'){document.documentElement.setAttribute('data-chimein-open',off.join(','));window.dispatchEvent(new Event('chimein-open'));
     chMsg.textContent='In the Chime In tab that just opened: press Switch on all, then Allow for each site. It closes by itself, then every channel is rechecked here.';watch(new Date().toISOString(),'Switching on your channels.');}
   else if(off.length){chMsg.textContent='This browser isn\u2019t connected to your Chime In account yet. Connecting\u2026 then press the button again.';connect();return;}
-  ask({},'Rechecking every channel.');}).catch(function(){btn.disabled=false;chMsg.textContent='Couldn\u2019t reach Chime In. Check your connection and try again.';});});
+  var onN=Object.keys(st.channels||{}).filter(function(k){return st.channels[k].enabled;}).length;if(onN>1)progStart(onN);
+  ask({},'Rechecking every channel.').then(function(ok){if(!ok&&prog.on)progEnd(0);});}).catch(function(){btn.disabled=false;chMsg.textContent='Couldn\u2019t reach Chime In. Check your connection and try again.';});});
 chBody.addEventListener('click',function(e){var b=e.target.closest('button[data-act]');if(!b)return;var tr=b.closest('tr'),p=tr.dataset.ch,name=tr.querySelector('b').textContent;
   if(b.dataset.act==='recheck'&&panelOn){checkHere([p]);}
   else if(b.dataset.act==='recheck'){checking(tr);ask({channels:[p]},'Rechecking '+name+'.');}
