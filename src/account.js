@@ -539,7 +539,7 @@ async function accountPage(env, url, m) {
 <section><h2>Channels</h2>
 <p class="m">Your channels, as the Chime In extension sees them in this browser. A channel that's on is one Chime In uses. Flip a switch to turn it on (Chrome asks you to Allow the site the first time) or off. Recheck after signing in or switching accounts.</p>
 
-<div class="tbar"><button type="button" class="btn3 addc" id="ch-addall" hidden>Switch on all</button><button type="button" class="btn2" id="ch-all">Switch on and recheck all</button><span class="m" id="ch-msg" role="status"></span></div>
+<div class="tbar"><button type="button" class="btn3 addc" id="ch-addall" hidden>Switch on all</button><button type="button" class="btn2 chall" id="ch-all">Recheck all</button><span class="m" id="ch-msg" role="status"></span></div>
 <div class="tw"><table><thead><tr><th>Channel</th><th>Account</th><th>On</th><th></th><th>DMs</th></tr></thead><tbody id="ch-body">${chRows}</tbody></table></div>
 <div class="cloudsk"><label class="sw"><input type="checkbox" data-k="skool_cloud"${cloudOn ? " checked" : ""}> <b>Skool runs in the cloud</b></label>
 <p class="m" id="cloud-state">${cloudLine(st, m, cloudOn, cloudHeld)}</p>
@@ -1315,7 +1315,7 @@ input.num{width:72px}textarea{resize:vertical}input[type=checkbox]{width:17px;he
 .btn{background:#B54A22;color:#fff;border:none;border-radius:12px;padding:12px 22px;font:600 15px Inter,sans-serif;cursor:pointer}.btn:disabled{opacity:.45;cursor:default}
 .btn2{background:#fff;border:1px solid #DDD5C9;border-radius:10px;padding:8px 14px;font:600 14px Inter,sans-serif;cursor:pointer}
 .extupd{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;background:#FFF1E8;border:1px solid #F4B48C;border-radius:12px;padding:12px 16px;margin:0 0 16px}.extupd>div:first-child{flex:1 1 280px}.extupd-r{flex:1 1 320px}.extupd[hidden]{display:none}.extupd-r{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.ciupd-msg{font-size:14px;color:#1C1A17;max-width:560px}.ciupd-msg code{background:#fff;border:1px solid #E4DED4;border-radius:6px;padding:1px 6px}
-.btn2.busy,.btn2:disabled{opacity:.55;cursor:default}#ch-msg{font-weight:600;color:#1C1A17;margin-left:10px}
+.btn2.busy,.btn2:disabled{opacity:.55;cursor:default}.btn2.chall{background:#B54A22;border-color:#B54A22;color:#fff}.btn2.chall:hover{background:#9A3412;border-color:#9A3412}.btn2.chall:disabled,.btn2.chall.busy{background:#E9E3DA;border-color:#E9E3DA;color:#6B645B;opacity:1}#ch-msg{font-weight:600;color:#1C1A17;margin-left:10px}
 details{border-top:1px solid #F0EBE3;padding:10px 0}summary{cursor:pointer}pre{white-space:pre-wrap;word-break:break-word;background:#FAF8F5;border-radius:10px;padding:14px;font:13px/1.5 ui-monospace,Menlo,monospace;max-height:480px;overflow:auto}
 .bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #E9E3DA;display:flex;justify-content:flex-end;align-items:center;gap:16px;padding:12px 32px}
 a{color:#B54A22}
@@ -1474,11 +1474,11 @@ q('.chn img').forEach(function(img){function swap(){var s=document.createElement
   if(img.complete&&!img.naturalWidth)swap();else img.addEventListener('error',swap);});
 var chMsg=document.getElementById('ch-msg'),chBody=document.getElementById('ch-body'),poller=null;
 // While a recheck runs, the row's Account cell shows only "Checking…"; paint() puts the content back.
-function checking(tr){var s=tr.querySelector('[data-f=state]');if(!s)return;s.innerHTML='<span class="spin" aria-hidden="true"></span>Checking\u2026'+(tr.dataset.ch==='facebook'?' <span class="m">(Facebook takes a minute or two)</span>':'');s.className='state checking';
+function checking(tr){tr.dataset.busy='1';var s=tr.querySelector('[data-f=state]');if(!s)return;s.innerHTML='<span class="spin" aria-hidden="true"></span>Checking\u2026'+(tr.dataset.ch==='facebook'?' <span class="m">(Facebook takes a minute or two)</span>':'');s.className='state checking';
   Array.prototype.forEach.call(s.parentNode.children,function(el){if(el!==s)el.hidden=true;});}
 function hdr(){return {'content-type':'application/json','x-ci-csrf':root.dataset.csrf};}
 function paint(st){var ch=(st&&st.channels)||{};
-  Array.prototype.forEach.call(chBody.rows,function(tr){var c=ch[tr.dataset.ch]||{},r=c.row||{};if((r.account||'').indexOf('Account not read (')===0)r={status:r.status,found:r.found,account:'Signed in (name not read yet: press Recheck)'};
+  Array.prototype.forEach.call(chBody.rows,function(tr){if(tr.dataset.busy==='1')return;var c=ch[tr.dataset.ch]||{},r=c.row||{};if((r.account||'').indexOf('Account not read (')===0)r={status:r.status,found:r.found,account:'Signed in (name not read yet: press Recheck)'};
     var stt=r.status||'Off',txt,cls;
     if(stt==='Off'){txt='Off';cls='off';}else if(stt==='Ready'&&c.groups_error){txt=[r.account,r.found,c.groups_error].filter(Boolean).join(' \u00b7 ');cls='warn';}else if(stt==='Ready'){txt=[r.account,r.found].filter(Boolean).join(' \u00b7 ')||'Connected';cls='ok';}else{txt=stt+(r.account?' ('+r.account+')':'')+(stt==='Signed out'?': sign in on the site, then Recheck':'');cls='warn';}
     var s=tr.querySelector('[data-f=state]');s.textContent=txt;s.className='state '+cls;
@@ -1489,6 +1489,7 @@ function paint(st){var ch=(st&&st.channels)||{};
   var offRows=Array.prototype.filter.call(chBody.rows,function(tr){var c=ch[tr.dataset.ch]||{};return !c.enabled;});
   document.getElementById('ch-addall').hidden=panelOn||!(offRows.length>1&&document.documentElement.getAttribute('data-chimein-connected')==='1');
   drawSwitches(ch);
+  var ab=document.getElementById('ch-all');if(ab)ab.textContent=Object.keys(ch).length&&Array.prototype.every.call(chBody.rows,function(t){return (ch[t.dataset.ch]||{}).enabled;})?'Recheck all':'Switch on and recheck all';
   var dv=document.getElementById('ch-dev'),dl=devLine(st);if(dv&&dl){dv.textContent=dl;dv.className='m';}
   return Object.keys(ch).some(function(k){return ch[k].enabled;});}
 ${devLineJs}
@@ -1508,7 +1509,8 @@ function watch(before,label){var n=0;clearInterval(poller);chMsg.textContent='';
     var heard=((st.browsers||[])[0]||{}).last_seen>before;
     var anyOn=Object.keys(st.channels||{}).some(function(k){return st.channels[k].enabled;});
     var onIds=Object.keys(st.channels||{}).filter(function(k){return st.channels[k].enabled;}),fresh=onIds.filter(function(k){var c=st.channels[k];return c.checked_at&&c.checked_at>before;});
-    if(prog.on){progStep(fresh.length);if(onIds.length&&fresh.length>=onIds.length){clearInterval(poller);paint(st);progEnd(badCount(st,onIds));return;}if(n>=25){clearInterval(poller);paint(st);progEnd(onIds.length-fresh.length);chMsg.textContent='Checked '+fresh.length+' of '+onIds.length+'. The rest didn\u2019t answer yet: is Chrome open on the computer with the extension? This page updates when it next checks in.';return;}return;}
+    if(prog.on){Array.prototype.forEach.call(chBody.rows,function(t){var c=(st.channels||{})[t.dataset.ch];if(!c||!c.enabled||(c.checked_at&&c.checked_at>before))delete t.dataset.busy;});paint(st);progStep(fresh.length);if(onIds.length&&fresh.length>=onIds.length){clearInterval(poller);paint(st);progEnd(badCount(st,onIds));return;}if(n>=25){clearInterval(poller);paint(st);progEnd(onIds.length-fresh.length);chMsg.textContent='Checked '+fresh.length+' of '+onIds.length+'. The rest didn\u2019t answer yet: is Chrome open on the computer with the extension? This page updates when it next checks in.';return;}return;}
+    Array.prototype.forEach.call(chBody.rows,function(t){var c=(st.channels||{})[t.dataset.ch];if(n>=25||!c||!c.enabled||(c.checked_at&&c.checked_at>before))delete t.dataset.busy;});
     if(seen||n>=25)paint(st);
     if(!anyOn&&(seen||heard)){clearInterval(poller);paint(st);chMsg.textContent='';}
     else if(seen){clearInterval(poller);chMsg.textContent='';}else if(n>=25){clearInterval(poller);paint(st);chMsg.textContent='No answer yet. Is Chrome open on the computer with the extension? It will update when it next checks in.';}
@@ -1550,8 +1552,8 @@ function checkHere(ids){ids=ids.slice().sort(function(a,b){return (a==='facebook
   // Each gets a time limit (Facebook reads its whole groups list, so longer); a slow one is named and skipped.
   var slow=[];
   function limit(id){var ms=id==='facebook'?240000:90000;return new Promise(function(res){setTimeout(function(){res({ok:false,slow:true});},ms);});}
-  return ids.reduce(function(p,id,i){return p.then(function(){var tr=chBody.querySelector('tr[data-ch="'+id+'"]'),nm=tr?tr.querySelector('b').textContent:id;if(many)progStep(i,nm);return (id==='facebook'&&fb?fb:Promise.resolve()).then(function(){return Promise.race([CI.call('check',{chId:id,groups:true}),limit(id)]);}).then(function(r){if(r&&r.slow){slow.push(nm);}else if(r&&r.ok===false&&r.message){errs.push(r.message);if(!many)chMsg.textContent=r.message;}return fetch('/account/status').then(function(x){return x.json()}).then(function(st){last=st;paint(st);});},function(){errs.push(id);});});},Promise.resolve())
-    .then(function(){if(many){prog.slow=slow;progEnd(Math.max(errs.length,badCount(last,ids)));if(errs.length&&typeof errs[0]==='string'&&errs[0].length>12)chMsg.textContent+=' \u00b7 '+errs[0];}CI.call('workNow');}).catch(function(){if(many)progEnd(ids.length);});}
+  return ids.reduce(function(p,id,i){return p.then(function(){var tr=chBody.querySelector('tr[data-ch="'+id+'"]'),nm=tr?tr.querySelector('b').textContent:id;if(many)progStep(i,nm);return (id==='facebook'&&fb?fb:Promise.resolve()).then(function(){return Promise.race([CI.call('check',{chId:id,groups:true}),limit(id)]);}).then(function(r){if(tr)delete tr.dataset.busy;if(r&&r.slow){slow.push(nm);}else if(r&&r.ok===false&&r.message){errs.push(r.message);if(!many)chMsg.textContent=r.message;}return fetch('/account/status').then(function(x){return x.json()}).then(function(st){last=st;paint(st);});},function(){if(tr)delete tr.dataset.busy;errs.push(id);});});},Promise.resolve())
+    .then(function(){Array.prototype.forEach.call(chBody.rows,function(t){delete t.dataset.busy;});if(many){prog.slow=slow;progEnd(Math.max(errs.length,badCount(last,ids)));if(errs.length&&typeof errs[0]==='string'&&errs[0].length>12)chMsg.textContent+=' \u00b7 '+errs[0];}CI.call('workNow');}).catch(function(){if(many)progEnd(ids.length);});}
 window.addEventListener('message',function(e){var d=e.data||{};if(!d.chimein||String(e.origin).indexOf('chrome-extension://')!==0)return;
   var ids=(d.ch||[]).filter(function(id){return chBody.querySelector('tr[data-ch="'+id+'"]');});
   if(d.chimein==='allowed'){if(!d.granted){chMsg.textContent='Chrome didn’t get your OK for those sites. Click again and choose Allow.';return;}chMsg.textContent='';checkHere(ids);}
