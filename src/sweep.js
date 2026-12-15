@@ -41,6 +41,13 @@ export function igUser(url, id) { const m = /instagram\.com\/([^/?#]+)/.exec(s(u
 export const FB_POSTS = { feed: '[role="feed"]', item: '[role="article"]', link: 'a[href*="/posts/"], a[href*="/permalink/"]', max: 40, steps: 30, pause: 1300, stop_days: FRESH_DAYS + 1 };
 // "0.8.0" >= "0.7.1"
 export const verAtLeast = (v, want) => !!s(v) && !versionLess(v, want);
+// YouTube Studio's comments inbox for the signed-in channel ("channel/UC" is Studio's own shortcut for it):
+// Unresponded, newest first, videos + Shorts + posts. Checked in Christopher's Studio, 15 Dec 2026.
+export const YT_STUDIO_COMMENTS = "https://studio.youtube.com/channel/UC/comments/inbox?filter=" + encodeURIComponent(JSON.stringify([
+  { name: "SORT_BY", value: "SORT_BY_NEWEST" },
+  { name: "ENGAGED_STATUS", value: ["COMMENT_CATEGORY_NOT_ENGAGED"] },
+  { name: "PARENT_ENTITY_CONTENT_TYPE", value: ["PARENT_ENTITY_CONTENT_TYPE_WATCH", "PARENT_ENTITY_CONTENT_TYPE_SHORT", "PARENT_ENTITY_CONTENT_TYPE_CREATOR_POST"] },
+]));
 export function sweepJobs(plan, st) {
   const jobs = [];
   const chans = new Set(plan.channels || []);
@@ -51,7 +58,11 @@ export function sweepJobs(plan, st) {
     if (h.platform === "skool") add({ kind: "fetch", url: "https://www.skool.com/" + h.id, meta: { ...meta, step: "skool_feed" } });
     else if (h.platform === "instagram") add({ kind: "page", url: h.url || "https://www.instagram.com/" + String(h.id).replace(/^@/, "") + "/", links: true, visible: true, wait: 2500, igdata: { mode: "profile", username: igUser(h.url, h.id) }, meta: { ...meta, step: "ig_profile" } });
     else if (h.platform === "linkedin") add({ kind: "page", url: "https://www.linkedin.com/notifications/", visible: true, scrolls: 3, wait: 2000, links: true, meta: { ...meta, step: "text", what: "notifications: comments, replies and mentions on their own LinkedIn posts" } });
-    else if (h.platform === "youtube") add({ kind: "page", url: (h.url || "https://www.youtube.com/" + h.id).replace(/\/$/, "") + "/videos", links: true, wait: 2000, meta: { ...meta, step: "yt_videos" } });
+    // YouTube (S759, Christopher: "it should check all of my comments on all of my videos… and the Shorts too…
+    // some people have dozens of pages of videos, we should have a max limit"): YouTube Studio's comments list,
+    // unanswered only, newest first, across videos, Shorts and posts. One page, no scrolling: the same cost for 10
+    // videos or 2,000. Replaces opening the 2 newest videos, whose comments don't load in a background tab.
+    else if (h.platform === "youtube") add({ kind: "page", url: YT_STUDIO_COMMENTS, wait: 4000, scrolls: 0, links: false, meta: { ...meta, step: "text", what: "YouTube Studio's comments list for their own channel: comments on their videos, Shorts and posts that they haven't answered yet, newest first. Each comment shows the commenter's @handle, how long ago, the comment, and then the title of the video it's on (use that as post_title). Their own channel is the post author." } });
     else if (h.platform === "facebook") add({ kind: "page", url: h.url, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "their own page: comments waiting on their recent posts" } });
     // Substack in the cloud (src/sscloud.js, S757): their publication's recent posts and comments, no Chrome needed.
     else if (h.platform === "substack") { const u = h.url || (h.id ? "https://substack.com/@" + String(h.id).replace(/^@/, "") : ""); const fb = { kind: "page", url: u, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "their own page: comments waiting on their recent posts" } }; const j = ssStart(u, meta, fb); if (j) add(j); }
