@@ -54,7 +54,7 @@ export function runVersion(browsers) {
 // Unresponded, newest first, videos + Shorts + posts. Checked in Christopher's Studio, 15 Dec 2026.
 // Studio is its own site (studio.youtube.com): extensions from this version may open it (S759 test: 0.8.3 refused it
 // as "not a Chime In site"). Older ones keep opening the newest videos.
-export const YT_STUDIO_EXT = "0.8.4";
+export const YT_STUDIO_EXT = "0.8.5"; // S759 test on 0.8.4: Studio opens hidden but its comments list only draws in a visible tab → needs a Studio data reader (0.8.5)
 export const YT_STUDIO_COMMENTS = "https://studio.youtube.com/channel/UC/comments/inbox?filter=" + encodeURIComponent(JSON.stringify([
   { name: "SORT_BY", value: "SORT_BY_NEWEST" },
   { name: "ENGAGED_STATUS", value: ["COMMENT_CATEGORY_NOT_ENGAGED"] },
