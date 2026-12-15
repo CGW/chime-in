@@ -1373,7 +1373,7 @@ function poll(){fetch('/account/claude').then(function(r){return r.json()}).then
 a.addEventListener('click',function(){if(on.hidden){w.hidden=false;n=0;setTimeout(poll,4000);}});})();
 // Left menu: pages remembered in the address (#list, #channels, #settings, #targets, #claude).
 (function(){var pages=[].slice.call(document.querySelectorAll('.page')),links=[].slice.call(document.querySelectorAll('#side a')),bar=document.querySelector('.bar');
-function go(id){if(!pages.some(function(p){return p.dataset.page===id}))id='list';pages.forEach(function(p){p.hidden=p.dataset.page!==id});links.forEach(function(a){a.classList.toggle('on',a.dataset.go===id)});if(bar)bar.hidden=id==='list';}
+function go(id){if(!pages.some(function(p){return p.dataset.page===id}))id='list';pages.forEach(function(p){p.hidden=p.dataset.page!==id});links.forEach(function(a){a.classList.toggle('on',a.dataset.go===id)});if(bar)bar.hidden=id==='list'||!dirty;}
 links.forEach(function(a){a.addEventListener('click',function(e){e.preventDefault();history.replaceState(null,'','#'+a.dataset.go);if(window.__ciStale&&!dirtyNow()){window.__ciStale=false;location.reload();return;}go(a.dataset.go);window.scrollTo(0,0);});});
 function dirtyNow(){var m=document.getElementById('msg');return !!(m&&/Unsaved/.test(m.textContent));}
 go((location.hash||'#list').slice(1));})();
