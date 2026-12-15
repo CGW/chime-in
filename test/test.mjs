@@ -314,6 +314,20 @@ console.log(process.exitCode ? "\nSOME TESTS FAILED" : "\nALL TESTS PASSED");
   ok("re-reading an unchanged list of " + cur.length + " groups costs a handful of statements", r.status === 200 && DB.count <= 8, DB.count + " statements (was " + (cur.length + 2) + ")");
   ok("and the list is intact", (await fbCount()) === cur.length);
 }
+// 12b. S759 (#18): Facebook's last-visit time from the groups list is stored; small moves cost no writes.
+{
+  const cur = (await DB.prepare("SELECT group_id AS id, name, url, members FROM member_groups WHERE member_id=? AND channel='facebook'").bind(m.id).all()).results;
+  const t = 1765800000;
+  let r = await post({ channels: {}, groups: { facebook: cur.map((g, i) => ({ ...g, ...(i < 3 ? { last_visit: t - i * 86400 * 3 } : {}) })) } });
+  const lv = (await DB.prepare("SELECT last_visit FROM member_groups WHERE member_id=? AND channel='facebook' AND group_id=?").bind(m.id, cur[1].id).first()).last_visit;
+  ok("last_visit from the Facebook groups list is stored (Unix seconds)", r.status === 200 && lv === t - 86400 * 3, String(lv));
+  DB.count = 0;
+  r = await post({ channels: {}, groups: { facebook: cur.map((g, i) => ({ ...g, ...(i < 3 ? { last_visit: t - i * 86400 * 3 + 600 } : {}) })) } });
+  ok("a last_visit that moved less than a day writes nothing new", r.status === 200 && DB.count <= 8, DB.count + " statements");
+  r = await post({ channels: {}, groups: { facebook: cur } });
+  const lv2 = (await DB.prepare("SELECT last_visit FROM member_groups WHERE member_id=? AND channel='facebook' AND group_id=?").bind(m.id, cur[1].id).first()).last_visit;
+  ok("a list without last_visit (old reader) keeps the stored one", lv2 === t - 86400 * 3, String(lv2));
+}
 // 13. Size of what a daily run is handed at the start.
 {
   const st2 = await callBeta(env, origin, m, "chimein_start", {});

@@ -351,23 +351,28 @@ async function readFbGroups(o) {
   return out;
 }
 
+// 0.8.4 (S759): never a window. Facebook's own data first (a muted background tab), once more if the page moved
+// ("Frame with ID 0 was removed"), then the old list reader, also in a background tab. If none of them can read
+// the list hidden, say so and keep the groups we already have (the server keeps the last good list).
 async function facebookGroups() {
+  const URL0 = "https://www.facebook.com/groups/joins/?nav_source=tab&ordering=viewer_added";
+  const moved = (e) => /Frame with ID|was removed|No frame/i.test(String((e && e.message) || e));
+  const data = () => harvestInTab(URL0, readFbGroups, 150000, false, "MAIN", [{ budget: 130000, max: 2000 }]);
   let first = null;
-  try { first = await harvestInTab("https://www.facebook.com/groups/joins/?nav_source=tab&ordering=viewer_added", readFbGroups, 150000, false, "MAIN", [{ budget: 130000, max: 2000 }]); } catch (e) { first = { data: { error: String((e && e.message) || e).slice(0, 120) } }; }
+  try { first = await data(); } catch (e) { first = { data: { error: String((e && e.message) || e).slice(0, 120) } }; if (moved(e)) { await new Promise((r) => setTimeout(r, 4000)); try { first = await data(); } catch (e2) { first = { data: { error: String((e2 && e2.message) || e2).slice(0, 120) } }; } } }
   if (first && first.data && first.data.ok) return { groups: first.groups, target: first.groups.length, account: first.me ? { name: first.me, handle: "" } : null, via: "data" };
   const why0 = (first && first.data && first.data.error) || "no answer";
-  // The page can move away while it loads ("Frame with ID 0 was removed"): wait a moment and try once more.
-  const old = () => harvestInTab("https://www.facebook.com/groups/joins/?nav_source=tab&ordering=viewer_added", harvestFacebookGroups, FB_GROUPS_MS, true, "ISOLATED", [{ budget: FB_GROUPS_MS - 25000, max: 2000 }]);
-  let res;
-  try { res = await old(); } catch (e) { if (!/Frame with ID|was removed|No frame/i.test(String((e && e.message) || e))) throw e; await new Promise((r) => setTimeout(r, 4000)); res = await old(); }
+  const old = () => harvestInTab(URL0, harvestFacebookGroups, FB_GROUPS_MS, false, "ISOLATED", [{ budget: FB_GROUPS_MS - 25000, max: 2000 }]);
+  let res = null;
+  try { res = await old(); } catch (e) { if (!moved(e)) throw e; await new Promise((r) => setTimeout(r, 4000)); res = await old(); }
   const list = (res && res.groups) || [];
   if (!list.length) {
     const d = (res && res.diag) || {};
-    const why = /login|checkpoint/.test(d.url || "") ? "Facebook asked you to sign in or check your account" : d.links ? "the page had " + d.links + " group links but none in the list" : "the page showed no groups";
-    throw new Error("facebook: no groups found (" + why + (d.title ? "; page: " + String(d.title).slice(0, 60) : "") + "; Facebook data: " + why0 + ")");
+    const why = /login|checkpoint/.test(d.url || "") ? "Facebook asked you to sign in or check your account" : d.links ? "the page had " + d.links + " group links but none in the list" : "the page showed no groups in a background tab";
+    throw new Error("facebook: no groups found without opening a window (" + why + (d.title ? "; page: " + String(d.title).slice(0, 60) : "") + "; Facebook data: " + why0 + ")");
   }
-  console.warn("[Chime In] Facebook groups read the old way. Facebook data: " + why0);
-  return { groups: list, target: res.target || 0, account: res.me ? { name: res.me, handle: "" } : null, note: "Facebook data: " + why0 };
+  console.warn("[Chime In] Facebook groups read the old way, in a background tab. Facebook data: " + why0);
+  return { groups: list, target: res.target || 0, account: res.me ? { name: res.me, handle: "" } : null, note: "Facebook data: " + why0 + " (old reader, background tab)" };
 }
 
 export function waitForLoad(tabId, ms) {
@@ -458,6 +463,19 @@ export async function whoAmI(id) {
         const H = { "x-ig-app-id": "936619743392459", "x-requested-with": "XMLHttpRequest", ...(csrf ? { "x-csrftoken": csrf } : {}) };
         const base = typeof location !== "undefined" && /instagram\.com$/.test(location.hostname) ? "" : "https://www.instagram.com";
         const why = [];
+        // 0) 0.8.4 (#15): inside an Instagram tab, the data the page was sent with. The signed-in account's id is
+        // the ds_user_id cookie; its username sits next to that id in the page's own JSON (like readIgData).
+        if (typeof document !== "undefined" && base === "") {
+          try {
+            const uid = (document.cookie.match(/ds_user_id=(\d+)/) || [])[1] || "";
+            const blobs = Array.from(document.querySelectorAll('script[type="application/json"]')).map((x) => x.textContent || "");
+            const pv = blobs.find((t) => t.includes('"PolarisViewer"'));
+            const tryIn = (t, k) => { const w = t.slice(Math.max(0, k - 1500), k + 3000); const un = (w.match(/"username":"([A-Za-z0-9._]{1,30})"/) || [])[1]; const fn = (w.match(/"full_name":"((?:[^"\\]|\\.)*)"/) || [])[1]; let name = ""; try { name = fn ? JSON.parse('"' + fn + '"') : ""; } catch (e) { name = ""; } return un ? { username: un, name } : null; };
+            if (pv) { const r0 = tryIn(pv, pv.indexOf('"PolarisViewer"')); if (r0) return r0; }
+            if (uid) for (const t of blobs) for (const pat of ['"id":"' + uid + '"', '"pk":"' + uid + '"', '"pk_id":"' + uid + '"', '"viewerId":"' + uid + '"']) { const k = t.indexOf(pat); if (k >= 0) { const r1 = tryIn(t, k); if (r1) return r1; } }
+            why.push("page data without username" + (uid ? "" : " (no ds_user_id)"));
+          } catch (e) { why.push("page data " + String((e && e.message) || e).slice(0, 40)); }
+        }
         // 1) The signed-in viewer is embedded in Instagram's own page ("PolarisViewer"). Tested 4 Dec 2026.
         try {
           const r = await fetch(base + "/accounts/edit/", { credentials: "include" });
@@ -490,7 +508,7 @@ export async function whoAmI(id) {
       try { u = await read(); } catch (e) { u = { why: String(e && e.message) }; }
       if (!u || !u.username) {
         why.push("background: " + ((u && u.why) || "nothing"));
-        try { u = await harvestInTab("https://www.instagram.com/accounts/edit/", read, 30000, false, "MAIN"); } catch (e) { u = { why: String((e && e.message) || e) }; }
+        try { u = await harvestInTab("https://www.instagram.com/", read, 30000, false, "MAIN"); } catch (e) { u = { why: String((e && e.message) || e) }; }
         if (!u || !u.username) why.push("tab: " + ((u && u.why) || "nothing"));
       }
       // Say why in the Account column instead of a silent blank, so it can be fixed.

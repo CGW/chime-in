@@ -265,7 +265,8 @@ async function saveChannels(env, d, m, b) {
     // stops when its window is covered): keep what we have and only add or refresh. A full-size list replaces it.
     // Only rows that are new, gone or really changed are written, so a daily re-read costs almost nothing.
     const existing = new Map();
-    try { for (const r of (await env.DB.prepare("SELECT group_id, name, url, members, admin FROM member_groups WHERE member_id=? AND channel=?").bind(m.id, c).all()).results) existing.set(r.group_id, r); } catch (e) { /* treat as empty */ }
+    try { for (const r of (await env.DB.prepare("SELECT group_id, name, url, members, admin, last_visit FROM member_groups WHERE member_id=? AND channel=?").bind(m.id, c).all()).results) existing.set(r.group_id, r); } catch (e) {
+      try { for (const r of (await env.DB.prepare("SELECT group_id, name, url, members, admin FROM member_groups WHERE member_id=? AND channel=?").bind(m.id, c).all()).results) existing.set(r.group_id, r); } catch (e2) { /* treat as empty */ } }
     const partial = existing.size >= 20 && groups[c].length < existing.size * 0.6;
     const seen = new Set();
     for (const g of groups[c].slice(0, 2000)) {
@@ -275,10 +276,15 @@ async function saveChannels(env, d, m, b) {
       const name = s(g.name).slice(0, 200), gurl = /^https:\/\//.test(s(g.url)) ? s(g.url).slice(0, 300) : "", members = Math.max(0, parseInt(g.members, 10) || 0);
       // admin: they own or run it (Skool marks their role); about: its description. Setup's Targeting uses both.
       const admin = g.admin ? 1 : 0, about = s(g.about).slice(0, 500);
+      // last_visit (S759, #18): Facebook's last-visit time from the 0.8.3+ data reader, Unix seconds. A visit
+      // newer by over a day is worth a write; smaller moves aren't (keeps a daily re-read nearly free).
+      const lv = Number.isFinite(+g.last_visit) && +g.last_visit > 1e9 && +g.last_visit < 4e9 ? Math.floor(+g.last_visit) : 0;
       const old = existing.get(gid);
-      if (old && old.name === name && old.url === gurl && (old.admin || 0) === admin && Math.abs((old.members || 0) - members) <= Math.max(5, (old.members || 0) * 0.1)) continue;
-      stmts.push(env.DB.prepare("INSERT INTO member_groups (member_id,channel,group_id,name,url,members,imported_at,admin,about) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(member_id,channel,group_id) DO UPDATE SET name=excluded.name, url=excluded.url, members=excluded.members, imported_at=excluded.imported_at, admin=excluded.admin, about=excluded.about")
-        .bind(m.id, c, gid, name, gurl, members, now(), admin, about));
+      const lvMoved = lv && (!old || Math.abs(lv - (+old.last_visit || 0)) > 86400);
+      if (old && !lvMoved && old.name === name && old.url === gurl && (old.admin || 0) === admin && Math.abs((old.members || 0) - members) <= Math.max(5, (old.members || 0) * 0.1)) continue;
+      const keepLv = lv || (old && +old.last_visit) || 0;
+      stmts.push(env.DB.prepare("INSERT INTO member_groups (member_id,channel,group_id,name,url,members,imported_at,admin,about,last_visit) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(member_id,channel,group_id) DO UPDATE SET name=excluded.name, url=excluded.url, members=excluded.members, imported_at=excluded.imported_at, admin=excluded.admin, about=excluded.about, last_visit=excluded.last_visit")
+        .bind(m.id, c, gid, name, gurl, members, now(), admin, about, keepLv));
     }
     if (!partial) for (const gid of existing.keys()) if (!seen.has(gid)) stmts.push(env.DB.prepare("DELETE FROM member_groups WHERE member_id=? AND channel=? AND group_id=?").bind(m.id, c, gid));
   }

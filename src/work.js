@@ -26,6 +26,9 @@ export const WORK_MIGRATIONS = [
   `ALTER TABLE member_sweeps ADD COLUMN reads INTEGER DEFAULT 0`,
   `ALTER TABLE member_sweeps ADD COLUMN found INTEGER DEFAULT 0`,
   `ALTER TABLE devices ADD COLUMN groups_req TEXT DEFAULT ''`,
+  // 0.8.3+ Facebook groups list: when they last visited each group (Facebook's viewer_last_visited_time, Unix
+  // seconds; 0 = not known). For group picks (backlog #18, S759).
+  `ALTER TABLE member_groups ADD COLUMN last_visit INTEGER DEFAULT 0`,
 ];
 
 const s = (x) => (x == null ? "" : String(x));
