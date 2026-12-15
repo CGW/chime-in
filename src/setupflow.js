@@ -5,7 +5,7 @@
 
 import { installShell, htmlResponse, header, isPhone, phoneNotice } from "./ext.js";
 import { getSettings, cleanSettings, extStatus, todayPlan, nextRunText } from "./beta.js";
-import { startSweep } from "./sweep.js";
+import { startSweep, COMPUTER_RULE } from "./sweep.js";
 import { startFind, startFindOnce, findStatus, accountFromUrl } from "./findme.js";
 import { PLATFORMS, LABEL, DEFAULT_CAPS, PLANS, csrfFor, USAGE_CHOICE } from "./account.js";
 import { CH_DEFS, MIN_EXT, CI_CLIENT, channelsListJs, CHANNELS_CSS, FB_DIALOG } from "./channelsui.js";
@@ -145,7 +145,7 @@ ${error ? `<p class="err">${esc(error)}</p>` : ""}
 <div class="days">${DAYS.map((d) => `<label class="chip"><input type="checkbox" name="day" value="${d}"${days.map((x) => s(x).slice(0, 3).toLowerCase()).includes(d.toLowerCase()) ? " checked" : ""}> ${d}</label>`).join("")}</div>
 <div class="grid2"><label class="f">Start time<input type="time" name="run_time" value="${esc(time)}" required></label>
 <label class="f">Time zone<input type="text" name="timezone" id="tz" value="${esc(tz)}" placeholder="Europe/Rome" required></label></div>
-<p class="m">Early morning works best: your list is ready when you start your day. Your computer needs to be on and awake at that time, with Chrome open: your Chime In extension does the reading.</p></div>
+<p class="m">Early morning works best: your list is ready when you start your day.</p><p class="m"><b>Does my computer need to be on?</b> ${esc(COMPUTER_RULE)}</p></div>
 <div class="box"><h3>A quick, honest word about your accounts</h3>
 <div class="risk"><p>Facebook, Instagram, LinkedIn, YouTube, Substack and Skool all watch for automated activity. If a platform thinks an account is acting like a bot, it can temporarily block you from commenting or messaging, remove posts, or in rare cases restrict the account. Big communities also remove posts that look AI-written. Here's how Chime In keeps that risk low:</p>
 <ul><li><b>Nothing goes out without your yes.</b> You see the exact text first.</li>
@@ -269,7 +269,7 @@ ${steps(5)}
 <p class="big">You're all set. Your first run is scheduled for <b>${esc(nextRunText(st))}</b>. Or go now: your Chime In extension reads your channels in Chrome, and your list fills in within about 10 to 20 minutes.</p>
 <p class="promise" role="note"><span class="i" aria-hidden="true">🔒</span><span>Chime In will NEVER post without your explicit approval.</span></p>
 <form method="post" action="/setup/launch" class="row"><input type="hidden" name="csrf" value="${esc(await csrfFor(m._setupTok))}"><button class="btn" type="submit">Go now</button><a class="btn ghost" href="/account#list">Wait until ${esc(nextRunText(st).replace(/ \(.*\)$/, ""))}</a></form>
-<p class="m">Keep Chrome open while it runs. You can change anything later on your Settings page.</p></section>
+<p class="m">Skool runs in the cloud, so it works even with your laptop closed. Facebook, Instagram, LinkedIn and YouTube are read in Chrome: keep your computer on and Chrome open while it runs. You can change anything later on your Settings page.</p></section>
 <aside><h3 style="font-size:20px">Done</h3>
 <div class="st"><span class="n">✓</span><div><p>Extension</p><p>Connected in this browser.</p></div></div>
 <div class="st"><span class="n">✓</span><div><p>Channels</p><p>Where Chime In listens.</p></div></div>

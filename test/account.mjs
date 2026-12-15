@@ -85,6 +85,7 @@ const runHtml = await r.text();
 if (process.env.DUMP3) (await import("node:fs")).writeFileSync(process.env.DUMP3, runHtml);
 ok("opening Settings already started the account search", !!(await DB.prepare("SELECT run FROM member_find WHERE member_id='m1'").first()));
 ok("step 3 (of 5) Settings shows how much each day, days and the account note, no caps, no Claude steps", r.status === 200 && /Your settings/.test(runHtml) && /Step 3 of 5/.test(runHtml) && /4\. Targeting/.test(runHtml) && /name="usage" value="heavy"/.test(runHtml) && !/Add to Claude/.test(runHtml) && /NEVER post without your explicit approval/.test(runHtml) && /name="day"/.test(runHtml) && !/cap_linkedin|Most posts per day/.test(runHtml) && /name="risk_ok"/.test(runHtml) && /3\. Settings/.test(runHtml));
+ok("setup Settings says plainly which channels need the computer on (S759)", /Does my computer need to be on\?<\/b> Skool runs in the cloud through Skoolgrades, so it works with your laptop closed/.test(runHtml) && /skipped for that run and Skool still arrives/.test(runHtml));
 const runCsrf = (runHtml.match(/name="csrf" value="([a-f0-9]+)"/) || [])[1];
 const form = (o) => { const f = new URLSearchParams(); for (const [k, v] of Object.entries(o)) (Array.isArray(v) ? v : [v]).forEach((x) => f.append(k, x)); return f; };
 const postRun = (o) => worker.fetch(new Request(O + "/setup/run", { method: "POST", headers: { ...ck, origin: O, "content-type": "application/x-www-form-urlencoded" }, body: form(o) }), env);

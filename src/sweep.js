@@ -939,10 +939,23 @@ async function finishRun(env, m, run, st) {
   // Every run gets its email (10 Dec, Christopher, after Kate's silent empty day: "Should a daily run with no cards
   // email members an explanation?" "Yes"). An empty run's email says, per channel, why nothing came up.
   // Owner test runs (/account/admin/run) don't email (11 Dec, Christopher: "Two alerts back to back?").
-  if (!stats.quiet) await readyEmail(env, m, on.total, on.today, on.total ? [] : lines.map((l) => l.original)).catch(() => {});
+  if (!stats.quiet) await readyEmail(env, m, on.total, on.today, on.total ? [] : lines.map((l) => l.original), asleepChannels(stats)).catch(() => {});
+}
+// Which channels need the member's computer (S759, Christopher: "say it plainly everywhere"): setup, run email,
+// landing page and presentation use these words.
+export const COMPUTER_RULE = "Skool runs in the cloud through Skoolgrades, so it works with your laptop closed. Substack reading is in the cloud too. Facebook, Messenger, Instagram, LinkedIn and YouTube need your computer on, Chrome open and the Chime In extension signed in to each site at run time: they're read in quiet background tabs. If your computer is asleep, those are skipped for that run and Skool still arrives.";
+const CLOUD_CH = new Set(["skool", "substack"]);
+// Channels the extension should have read but didn't (nothing read, not switched off): most often a sleeping computer.
+export function asleepChannels(stats) {
+  return Object.entries((stats && stats.ch) || {}).filter(([ch, c]) => !(CLOUD_CH.has(ch) && (ch !== "skool" || stats.skool_cloud)) && c && c.read === 0 && !c.nogroups && !Object.keys(c.dropped || {}).some((k) => /switched off/i.test(k))).map(([ch]) => ch);
 }
 // "Your list is ready": so they can close the tab and come back.
-async function readyEmail(env, m, kept, onToday = 0, why = []) {
+export function computerNote(asleep = []) {
+  const names = asleep.map((c) => LABEL[c] || c);
+  const list = names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : names[0] || "";
+  return (names.length ? `${list} couldn't be read this time: was your computer asleep or Chrome closed? Those sites are read in Chrome on your computer, so they're skipped when it's off. ` : "") + "Skool works anytime (it runs in the cloud, even with your laptop closed); Facebook, Instagram, LinkedIn and YouTube read when your computer is on with Chrome open.";
+}
+async function readyEmail(env, m, kept, onToday = 0, why = [], asleep = []) {
   if (!env.RESEND_API_KEY) return;
   let email = m.email;
   if (!email) { const r = await env.DB.prepare("SELECT email FROM members WHERE id=?").bind(m.id).first().catch(() => null); email = r && r.email; }
@@ -954,10 +967,11 @@ async function readyEmail(env, m, kept, onToday = 0, why = []) {
   const whyTxt = why.length ? "\n\n" + why.map((w) => "- " + w).join("\n") : "";
   const escH = (x) => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const whyHtml = why.length ? "<ul>" + why.map((w) => "<li>" + escH(w) + "</li>").join("") + "</ul>" : "";
+  const pc = computerNote(asleep);
   await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json" },
-    body: JSON.stringify({ from: env.MAIL_FROM || "Chime In <onboarding@resend.dev>", to: [email], subject: head, text: `${head}.\n\n${body}${whyTxt}\n\nOpen your list: ${url}\n\nChime In by Dreamtech`, html: `<p style="font-size:17px"><b>${head}.</b></p><p>${body}</p>${whyHtml}<p><a href="${url}" style="display:inline-block;background:#C2410C;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:700">Open today's list</a></p><p style="color:#888">Chime In by Dreamtech</p>` }),
+    body: JSON.stringify({ from: env.MAIL_FROM || "Chime In <onboarding@resend.dev>", to: [email], subject: head, text: `${head}.\n\n${body}${whyTxt}\n\nOpen your list: ${url}\n\n${pc}\n\nChime In by Dreamtech`, html: `<p style="font-size:17px"><b>${head}.</b></p><p>${body}</p>${whyHtml}<p><a href="${url}" style="display:inline-block;background:#C2410C;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:700">Open today's list</a></p><p style="color:#555;font-size:14px">${escH(pc)}</p><p style="color:#888">Chime In by Dreamtech</p>` }),
   });
 }
 const HOW_MORE = {

@@ -281,6 +281,7 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   ok("four posts worth answering, room for two: only two are drafted", drafts === 2 && mine.length === 2, `drafts ${drafts}, cards ${mine.length}`);
   const note1 = all.find((x) => x.run === run1.id && x.kind === "summary");
   ok("run notes count what's on the list, and say the list was full", note1 && note1.stats.kept === 2 && note1.dropped["today's list was already full"] === 2 && /4 fresh, 2 kept/.test(note1.original), note1 && note1.original);
+  ok("the run email says plainly which channels need the computer on (S759)", mail && /Skool works anytime \(it runs in the cloud, even with your laptop closed\)/.test(mail.text) && /Chrome open/.test(mail.html) && !/couldn't be read this time/.test(mail.text), mail && mail.text.slice(-260));
   ok("the email counts the cards on the list, not the drafts", mail && /: 2 new cards$/.test(mail.subject) && /there are 20 on today's list/.test(mail.text), mail && mail.subject + " / " + mail.text.slice(0, 220));
   ok("the group still gets credit for all four", (await DB.prepare("SELECT found FROM member_sweeps WHERE member_id='m3' AND group_id='club'").first()).found === 4);
   // The same threads the next run: already on the list, so nothing is drafted again.
@@ -755,3 +756,12 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const fs = await import("node:fs");
   ok("Instagram posting types into the comment box that has the focus (Instagram swaps the box when clicked) (S757)", /Instagram swaps its comment box/.test(fs.readFileSync(process.cwd() + "/extension/work.js", "utf8")));
 }
+
+// S759: the computer-on rule, and which channels a sleeping computer skipped.
+{ const S = await import(SRC + "/sweep.js");
+  ok("COMPUTER_RULE: Skool cloud with the laptop closed; the other sites need the computer on, Chrome open, extension signed in", /Skool runs in the cloud through Skoolgrades/.test(S.COMPUTER_RULE) && /laptop closed/.test(S.COMPUTER_RULE) && /Facebook, Messenger, Instagram, LinkedIn and YouTube need your computer on, Chrome open/.test(S.COMPUTER_RULE) && /skipped for that run and Skool still arrives/.test(S.COMPUTER_RULE));
+  const a = S.asleepChannels({ skool_cloud: true, ch: { skool: { read: 0, dropped: {} }, substack: { read: 0, dropped: {} }, facebook: { read: 0, dropped: {} }, instagram: { read: 0, dropped: { "switched off in your Chime In extension": 1 } }, linkedin: { read: 3, dropped: {} } } });
+  ok("asleepChannels: extension channels with nothing read (not switched off); cloud Skool and Substack never", a.join() === "facebook", a.join());
+  ok("asleepChannels: Skool without the cloud counts as an extension channel", S.asleepChannels({ ch: { skool: { read: 0, dropped: {} } } }).join() === "skool");
+  const n = S.computerNote(["facebook", "linkedin"]);
+  ok("computerNote names the skipped sites and the rule", /^Facebook and LinkedIn couldn't be read this time: was your computer asleep or Chrome closed\?/.test(n) && /Skool works anytime/.test(n), n); }
