@@ -501,6 +501,7 @@ async function ytVideos(env, m, runId, meta, r, add) {
 // the post or comment. LinkedIn's notification links are "/feed/?highlightedUpdateUrn=<urn>", so cutting the query
 // left the bare feed; they become the post's own address. The parts that open a post at one comment are kept
 // (LinkedIn commentUrn/replyUrn, Facebook comment_id/reply_comment_id); everything else (tracking) is dropped.
+export { keyOf };
 export function cardUrl(u) {
   try {
     const x = new URL(s(u));
@@ -791,7 +792,8 @@ function dateOf(d, days) {
   const n = parseFloat(days);
   return isFinite(n) && n >= 0 ? new Date(Date.now() - n * 864e5).toISOString().slice(0, 10) : "";
 }
-const keyOf = (it) => s(it.link) + "|" + s(it.person).toLowerCase();
+// YouTube Studio cards all link to the comments list (S759), so the video and the comment's start tell them apart.
+const keyOf = (it) => s(it.link) + "|" + s(it.person).toLowerCase() + (/studio\.youtube\.com/.test(s(it.link)) ? "|" + s(it.post_title).toLowerCase().slice(0, 80) + "|" + s(it.original).toLowerCase().replace(/\s+/g, " ").slice(0, 60) : "");
 const FULL = "today's list was already full";
 const DUP = "already on your list";
 // Today's list as saving sees it: what's already there (same link and person), the next number, and how many
