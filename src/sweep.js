@@ -41,6 +41,15 @@ export function igUser(url, id) { const m = /instagram\.com\/([^/?#]+)/.exec(s(u
 export const FB_POSTS = { feed: '[role="feed"]', item: '[role="article"]', link: 'a[href*="/posts/"], a[href*="/permalink/"]', max: 40, steps: 30, pause: 1300, stop_days: FRESH_DAYS + 1 };
 // "0.8.0" >= "0.7.1"
 export const verAtLeast = (v, want) => !!s(v) && !versionLess(v, want);
+// Which extension version a run plans for (S759, Ina: two browsers on, 0.8.3 and 0.8.2; the run went by the one that
+// checked in last, 0.8.2, so her Facebook groups were read the old way in windows). The newest version among the
+// browsers seen within an hour of the latest one; jobs that need it carry min_version, so only that browser takes them.
+export function runVersion(browsers) {
+  const b = (browsers || []).filter((x) => x && x.version);
+  if (!b.length) return "";
+  const top = Math.max(...b.map((x) => Date.parse(x.last_seen) || 0));
+  return b.filter((x) => (Date.parse(x.last_seen) || 0) >= top - 3600e3).map((x) => s(x.version)).reduce((a, v) => (versionLess(a, v) ? v : a));
+}
 // YouTube Studio's comments inbox for the signed-in channel ("channel/UC" is Studio's own shortcut for it):
 // Unresponded, newest first, videos + Shorts + posts. Checked in Christopher's Studio, 15 Dec 2026.
 // Studio is its own site (studio.youtube.com): extensions from this version may open it (S759 test: 0.8.3 refused it
@@ -122,9 +131,11 @@ export async function startSweep(env, m, plan, st, kind = "rerun", opts = {}) {
   // came back from the extension, so there was nothing to auto-pick, the run read nothing and the note blamed the
   // sign-in): say so in the run notes, and ask the extension to read the list again now.
   const noGroups = await groupless(env, m.id, on);
-  const extVer = (ext.browsers && ext.browsers[0] && ext.browsers[0].version) || "";
+  const extVer = runVersion(ext.browsers);
   const fbData = verAtLeast(extVer, "0.8.3") && (FB_DATA_ALL || await isOwner(env, m.id));
   const jobs = sweepJobs({ ...plan, channels: on, fb_posts: verAtLeast(extVer, "0.8.0"), fb_data: fbData, no_window: verAtLeast(extVer, "0.8.3"), yt_studio: verAtLeast(extVer, YT_STUDIO_EXT) }, st);
+  // S759: planned for 0.8.3+ (no windows) → every read goes to a browser that has it, never an older one on the same account.
+  if (verAtLeast(extVer, "0.8.3")) for (const j of jobs) if (!j.via && !(j.min_version && verAtLeast(j.min_version, "0.8.3"))) j.min_version = "0.8.3";
   const ids = await queueJobs(env, m.id, jobs, "sweep:" + id);
   const stats = { ch: {}, likes: [], ...(skoolCloud && on.includes("skool") ? { skool_cloud: true } : {}), ...(opts.quiet ? { quiet: true } : {}) };
   for (const c of plan.channels || []) stats.ch[c] = { read: 0, failed: 0, found: 0, kept: 0, dropped: {} };
