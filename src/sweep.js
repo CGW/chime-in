@@ -43,6 +43,9 @@ export const FB_POSTS = { feed: '[role="feed"]', item: '[role="article"]', link:
 export const verAtLeast = (v, want) => !!s(v) && !versionLess(v, want);
 // YouTube Studio's comments inbox for the signed-in channel ("channel/UC" is Studio's own shortcut for it):
 // Unresponded, newest first, videos + Shorts + posts. Checked in Christopher's Studio, 15 Dec 2026.
+// Studio is its own site (studio.youtube.com): extensions from this version may open it (S759 test: 0.8.3 refused it
+// as "not a Chime In site"). Older ones keep opening the newest videos.
+export const YT_STUDIO_EXT = "0.8.5";
 export const YT_STUDIO_COMMENTS = "https://studio.youtube.com/channel/UC/comments/inbox?filter=" + encodeURIComponent(JSON.stringify([
   { name: "SORT_BY", value: "SORT_BY_NEWEST" },
   { name: "ENGAGED_STATUS", value: ["COMMENT_CATEGORY_NOT_ENGAGED"] },
@@ -62,6 +65,7 @@ export function sweepJobs(plan, st) {
     // some people have dozens of pages of videos, we should have a max limit"): YouTube Studio's comments list,
     // unanswered only, newest first, across videos, Shorts and posts. One page, no scrolling: the same cost for 10
     // videos or 2,000. Replaces opening the 2 newest videos, whose comments don't load in a background tab.
+    else if (h.platform === "youtube" && !plan.yt_studio) add({ kind: "page", url: (h.url || "https://www.youtube.com/" + h.id).replace(/\/$/, "") + "/videos", links: true, wait: 2000, meta: { ...meta, step: "yt_videos" } });
     else if (h.platform === "youtube") add({ kind: "page", url: YT_STUDIO_COMMENTS, wait: 4000, scrolls: 0, links: false, meta: { ...meta, step: "text", what: "YouTube Studio's comments list for their own channel: comments on their videos, Shorts and posts that they haven't answered yet, newest first. Each comment shows the commenter's @handle, how long ago, the comment, and then the title of the video it's on (use that as post_title). Their own channel is the post author." } });
     else if (h.platform === "facebook") add({ kind: "page", url: h.url, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "their own page: comments waiting on their recent posts" } });
     // Substack in the cloud (src/sscloud.js, S757): their publication's recent posts and comments, no Chrome needed.
@@ -120,7 +124,7 @@ export async function startSweep(env, m, plan, st, kind = "rerun", opts = {}) {
   const noGroups = await groupless(env, m.id, on);
   const extVer = (ext.browsers && ext.browsers[0] && ext.browsers[0].version) || "";
   const fbData = verAtLeast(extVer, "0.8.3") && (FB_DATA_ALL || await isOwner(env, m.id));
-  const jobs = sweepJobs({ ...plan, channels: on, fb_posts: verAtLeast(extVer, "0.8.0"), fb_data: fbData, no_window: verAtLeast(extVer, "0.8.3") }, st);
+  const jobs = sweepJobs({ ...plan, channels: on, fb_posts: verAtLeast(extVer, "0.8.0"), fb_data: fbData, no_window: verAtLeast(extVer, "0.8.3"), yt_studio: verAtLeast(extVer, YT_STUDIO_EXT) }, st);
   const ids = await queueJobs(env, m.id, jobs, "sweep:" + id);
   const stats = { ch: {}, likes: [], ...(skoolCloud && on.includes("skool") ? { skool_cloud: true } : {}), ...(opts.quiet ? { quiet: true } : {}) };
   for (const c of plan.channels || []) stats.ch[c] = { read: 0, failed: 0, found: 0, kept: 0, dropped: {} };

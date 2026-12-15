@@ -777,7 +777,9 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   ok("nothing tells members to use the reload arrow or the store page to update", !/reload arrow on Chime In/.test(fs.readFileSync(process.cwd() + "/src/account.js", "utf8")) && !/update it from the Chrome Web Store/.test(fs.readFileSync(process.cwd() + "/src/channelsui.js", "utf8"))); }
 // S759: YouTube reads Studio's comments list (all videos and Shorts, unanswered, newest first, one page).
 { const S = await import(SRC + "/sweep.js");
-  const j = S.sweepJobs({ channels: ["youtube"], home: [{ platform: "youtube", id: "@DreamTechBFF", name: "Dreamtech" }], check_today: [], feeds: [] }, {});
+  const old = S.sweepJobs({ channels: ["youtube"], home: [{ platform: "youtube", id: "@DreamTechBFF", name: "Dreamtech" }], check_today: [], feeds: [] }, {});
+  ok("YouTube: extensions without Studio access keep opening the channel's videos (0.8.3 refused studio.youtube.com, S759 test)", old.length === 1 && /youtube\.com\/@DreamTechBFF\/videos$/.test(old[0].url) && old[0].meta.step === "yt_videos");
+  const j = S.sweepJobs({ channels: ["youtube"], yt_studio: true, home: [{ platform: "youtube", id: "@DreamTechBFF", name: "Dreamtech" }], check_today: [], feeds: [] }, {});
   const f = JSON.parse(decodeURIComponent(new URL(j[0].url).searchParams.get("filter")));
   ok("YouTube home: one Studio comments page, unanswered + newest + videos/Shorts/posts, no scrolling, no video-by-video reads", j.length === 1 && /^https:\/\/studio\.youtube\.com\/channel\/UC\/comments\/inbox\?filter=/.test(j[0].url) && j[0].scrolls === 0 && j[0].meta.step === "text" && f.find((x) => x.name === "SORT_BY").value === "SORT_BY_NEWEST" && f.find((x) => x.name === "ENGAGED_STATUS").value[0] === "COMMENT_CATEGORY_NOT_ENGAGED" && f.find((x) => x.name === "PARENT_ENTITY_CONTENT_TYPE").value.includes("PARENT_ENTITY_CONTENT_TYPE_SHORT") && /Shorts/.test(j[0].meta.what), JSON.stringify(j[0]).slice(0, 200)); }
 { const { keyOf, YT_STUDIO_COMMENTS } = await import(SRC + "/sweep.js");
