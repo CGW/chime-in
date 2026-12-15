@@ -18,7 +18,7 @@ async function account() {
 // start over like a fresh install. Channels off, site permissions handed back, no account.
 async function forgetEverything() {
   await set({ token: "", email: "", channels: {} });
-  try { await chrome.permissions.remove({ origins: CHANNELS.flatMap((c) => c.origins) }); } catch (e) { /* some may not have been granted */ }
+  try { await chrome.permissions.remove({ origins: CHANNELS.flatMap((c) => c.origins.concat(c.extra || [])) }); } catch (e) { /* some may not have been granted */ }
   try { chrome.action.setBadgeText({ text: "" }); } catch (e) {}
 }
 
@@ -155,7 +155,7 @@ async function check(id, withGroups) {
 async function disable(id) {
   // Hand the site access back too (0.7.0: the Chime In page asks for this; no prompt needed to give it up).
   const def = byId(id);
-  if (def) { try { await chrome.permissions.remove({ origins: def.origins }); } catch (e) {} }
+  if (def) { try { await chrome.permissions.remove({ origins: def.origins.concat(def.extra || []) }); } catch (e) {} }
   const channels = await channelState();
   channels[id] = { ...channels[id], enabled: false, state: "off" };
   await set({ channels });

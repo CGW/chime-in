@@ -785,6 +785,10 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
 { const { keyOf, YT_STUDIO_COMMENTS } = await import(SRC + "/sweep.js");
   const a1 = { link: YT_STUDIO_COMMENTS, person: "@ann", post_title: "Video A", original: "How do I start?" }, a2 = { ...a1, post_title: "Short B" }, a3 = { ...a1 };
   ok("YouTube Studio cards: the same person on two videos makes two cards; the same comment twice is one (S759)", keyOf(a1) !== keyOf(a2) && keyOf(a1) === keyOf(a3) && keyOf({ link: "https://x.com/p/1", person: "Ann" }) === "https://x.com/p/1|ann"); }
+{ const fs = await import("node:fs"); const rd = (f) => fs.readFileSync(process.cwd() + "/extension/" + f, "utf8");
+  const man = JSON.parse(rd("manifest.json"));
+  ok("0.8.4: YouTube Studio is an optional site (asked with YouTube's Allow), not an install-time permission", man.optional_host_permissions.includes("https://studio.youtube.com/*") && !man.host_permissions.some((h) => /youtube/.test(h)) && /youtube: \["https:\/\/www\.youtube\.com\/\*", "https:\/\/studio\.youtube\.com\/\*"\]/.test(rd("allow.js")));
+  ok("0.8.4: Studio kept apart from YouTube's own origins (members who allowed YouTube before stay on), with its own check and a clear way to allow it", /extra: \["https:\/\/studio\.youtube\.com\/\*"\]/.test(rd("channels.js")) && /c\.origins\.concat\(c\.extra \|\| \[\]\)/.test(rd("work.js")) && /Studio: on the Channels page switch/.test(rd("work.js")) && /def\.origins\.concat\(def\.extra \|\| \[\]\)/.test(rd("background.js"))); }
 // S759: the computer-on rule, and which channels a sleeping computer skipped.
 { const S = await import(SRC + "/sweep.js");
   ok("COMPUTER_RULE: Skool cloud with the laptop closed; the other sites need the computer on, Chrome open, extension signed in", /Skool runs in the cloud through Skoolgrades/.test(S.COMPUTER_RULE) && /laptop closed/.test(S.COMPUTER_RULE) && /Facebook, Messenger, Instagram, LinkedIn and YouTube need your computer on, Chrome open/.test(S.COMPUTER_RULE) && /skipped for that run and Skool still arrives/.test(S.COMPUTER_RULE));

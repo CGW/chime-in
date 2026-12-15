@@ -12,7 +12,7 @@ const ORIGINS = {
   facebook: ["https://www.facebook.com/*"],
   instagram: ["https://www.instagram.com/*"],
   linkedin: ["https://www.linkedin.com/*"],
-  youtube: ["https://www.youtube.com/*"],
+  youtube: ["https://www.youtube.com/*", "https://studio.youtube.com/*"],
   substack: ["https://substack.com/*"],
 };
 const q = new URLSearchParams(location.search);

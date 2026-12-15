@@ -64,7 +64,7 @@ const jitter = () => 2000 + Math.floor(Math.random() * 3000);
 function channelFor(url) {
   let host;
   try { host = new URL(url).origin; } catch { return null; }
-  return CHANNELS.find((c) => c.origins.some((o) => o.replace("/*", "") === host)) || null;
+  return CHANNELS.find((c) => c.origins.concat(c.extra || []).some((o) => o.replace("/*", "") === host)) || null;
 }
 
 // The site must be one of the member's switched-on channels, with Chrome's permission granted.
@@ -75,6 +75,10 @@ async function allowed(url, channels) {
   if (!st || !st.enabled) return { ok: false, why: ch.label + " is switched off" };
   const has = await chrome.permissions.contains({ origins: ch.origins }).catch(() => false);
   if (!has) return { ok: false, why: "no permission for " + ch.label };
+  // 0.8.4: an extra site of the channel (YouTube Studio) needs its own Allow; members who switched YouTube on before
+  // 0.8.4 give it by switching YouTube off and on again.
+  const extra = (ch.extra || []).find((o) => { try { return o.replace("/*", "") === new URL(url).origin; } catch { return false; } });
+  if (extra && !(await chrome.permissions.contains({ origins: [extra] }).catch(() => false))) return { ok: false, why: "no permission for " + ch.label + " Studio: on the Channels page switch " + ch.label + " off and on again and click Allow" };
   return { ok: true, ch };
 }
 

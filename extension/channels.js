@@ -41,6 +41,9 @@ export const CHANNELS = [
   {
     id: "youtube", label: "YouTube", mark: "YT", groupWord: null,
     origins: ["https://www.youtube.com/*"],
+    // 0.8.4 (S759): YouTube Studio's comments list (all unanswered comments, every video and Short). Asked for when
+    // YouTube is switched on; kept apart from origins so members who allowed YouTube before stay on and signed in.
+    extra: ["https://studio.youtube.com/*"],
     cookies: [{ url: "https://www.youtube.com", name: "SAPISID" }, { url: "https://www.youtube.com", name: "__Secure-3PAPISID" }],
     signIn: "https://accounts.google.com/ServiceLogin?service=youtube&continue=https://www.youtube.com/",
     icon: "https://www.youtube.com/favicon.ico",
