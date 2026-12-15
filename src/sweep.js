@@ -33,8 +33,8 @@ const LABEL = { skool: "Skool", facebook: "Facebook", instagram: "Instagram", li
 // What the 0.8.0 extension collects from a Facebook group while it scrolls (selectors live here, so a Facebook
 // change is fixed on the server): each top post of the feed, its permalink and that link's text (the post's age).
 // 0.8.3 (12 Dec): Facebook groups read from Facebook's own data in a background tab: no window, no scrolling, exact
-// times and permalinks. On for the owner's account first (a week's watch), then for members: flip FB_DATA_ALL.
-export const FB_DATA_ALL = false;
+// times and permalinks. On for the owner's account first, then for every member on 0.8.3+ (Christopher's yes, 15 Dec, S759).
+export const FB_DATA_ALL = true;
 export const FB_DATA = { max: 40, stop_days: FRESH_DAYS + 1, pause: [2500, 4500] };
 // 0.8.3: an Instagram account name from a profile address or id ("@name", "name", "https://www.instagram.com/name/").
 export function igUser(url, id) { const m = /instagram\.com\/([^/?#]+)/.exec(s(url)); return (m ? m[1] : s(id)).replace(/^@/, ""); }
