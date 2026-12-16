@@ -1675,7 +1675,7 @@ function extChanged(){var r=document.documentElement;
 // "Update now" banner (S759): this browser's extension is older than the store's (LATEST_EXT). The button is
 // CI.updBtn: 0.8.4+ fetches and installs the store version in one click; older ones are told to restart Chrome.
 (function(){var box=document.getElementById('ext-upd'),slot=document.getElementById('ext-upd-r'),vv=document.getElementById('ext-upd-v'),latest=root.dataset.latest||'',made=false;
-  function look(){var v=document.documentElement.getAttribute('data-chimein-version')||'';if(!v||!latest||!CI.less(v,latest)){box.hidden=true;return;}
+  function look(){var v=document.documentElement.getAttribute('data-chimein-version')||'';if(v)CI.updDone();if(!v||!latest||!CI.less(v,latest)){box.hidden=true;return;}
     box.hidden=false;vv.textContent='You have '+v+'; the newest is '+latest+'. Your settings and sign-ins are kept.';if(!made){made=true;CI.updBtn(slot);CI.updPopup();}}
   // Always there on Channels (S759): "Check for updates", whatever the version.
   var cu=document.getElementById('ch-upd');if(cu&&!cu.firstChild)CI.updBtn(cu,{check:true});
