@@ -165,17 +165,32 @@ export async function comparePage(env, id) {
 // best). Used for new drafts and for "Fix this" on Today's List.
 // keep (S760, Christopher: "rewrites it to clean it up without changing the meaning"): same points, facts and length,
 // only the wording that reads as AI changes.
+// Modes (S760, Christopher: "you should always be in the yellow range… red only if I paste text from somewhere else"):
+//  - new drafts (keep falsy): Haiku rewrites at 5+, then Sonnet if it's still red (6+), so a draft is never offered red.
+//  - "keep" (Fix AI risk): Sonnet, same meaning, aims for green (3 or lower), 3 tries, told what the detector flagged.
+//  - "green" (Make it green, after a warning): Sonnet, may trim or drop a minor point to reach green.
 export async function humanize(env, draft, original, why, keep) {
+  const mode = keep === "green" ? "green" : keep ? "keep" : "draft";
   let best = { text: String(draft || "").trim(), score: 10, why: why || "" };
   try { const d = await judge(env, best.text, original); best.score = d.score; best.why = d.why; } catch (e) {}
-  // keep ("Fix AI risk", S760): aims for green (3/10 or lower), since the pill turns yellow at 4; up to 3 tries.
-  for (let i = 0; i < (keep ? 3 : 2) && best.score >= (keep ? 4 : REWRITE_AT); i++) {
-    const re = await call(env, "haiku", keep ? "Rewrite this reply so it doesn't read as AI-written, without changing what it says: keep the same meaning, every point, fact, name, link, question and any [CHECK: ...], in the same order, about the same length or shorter. Change only the wording: plain and casual, no stock phrases, no slogans, no dashes, no lists, no sign-off. Output only the reply." : "Rewrite this reply so it reads like a busy person typed it quickly in a community: shorter, plainer, one point, casual, no stock phrases, no slogans, no dashes, no lists, no sign-off. Keep every fact, name and any [CHECK: ...]. Output only the reply.", `Original post:\n"""${String(original || "").slice(0, 1500)}"""\n\nWhy it reads as AI-written: ${best.why}\n\nReply to rewrite:\n"""${best.text}"""`);
+  const GREEN_PROMPT = "Rewrite this reply so an AI detector would read it as typed by a person: plain, casual, specific, short sentences, no stock phrases, no slogans, no dashes, no lists, no sign-off, no neat summary line. You may shorten it and drop a minor point or a flourish to get there, but keep the core answer to what they asked, every name and link, and any [CHECK: ...]. Output only the reply.";
+  const tryOnce = async (model, prompt) => {
+    const re = await call(env, model, prompt, `Original post:\n"""${String(original || "").slice(0, 1500)}"""\n\nWhat the AI detector flagged: ${best.why}\n\nReply to rewrite:\n"""${best.text}"""`);
+    const text = String(re.text || "").trim().replace(/^"+|"+$/g, "");
+    if (!text) return;
+    const d = await judge(env, text, original);
+    if (d.score < best.score) best = { text, score: d.score, why: d.why };
+  };
+  if (mode === "green") { for (let i = 0; i < 3 && best.score >= 4; i++) await tryOnce("sonnet", GREEN_PROMPT); return best; }
+  for (let i = 0; i < (mode === "keep" ? 3 : 2) && best.score >= (mode === "keep" ? 4 : REWRITE_AT); i++) {
+    const re = await call(env, mode === "keep" ? "sonnet" : "haiku", mode === "keep" ? "Rewrite this reply so it doesn't read as AI-written, without changing what it says: keep the same meaning, every point, fact, name, link, question and any [CHECK: ...], in the same order, about the same length or shorter. Change only the wording: plain and casual, no stock phrases, no slogans, no dashes, no lists, no sign-off. Output only the reply." : "Rewrite this reply so it reads like a busy person typed it quickly in a community: shorter, plainer, one point, casual, no stock phrases, no slogans, no dashes, no lists, no sign-off. Keep every fact, name and any [CHECK: ...]. Output only the reply.", `Original post:\n"""${String(original || "").slice(0, 1500)}"""\n\nWhy it reads as AI-written: ${best.why}\n\nReply to rewrite:\n"""${best.text}"""`);
     const text = String(re.text || "").trim().replace(/^"+|"+$/g, "");
     if (!text) break;
     const d = await judge(env, text, original);
     if (d.score < best.score) best = { text, score: d.score, why: d.why };
   }
+  // A new draft that's still red after Haiku: Sonnet, same meaning, until it's yellow or better (2 tries).
+  if (mode === "draft") for (let i = 0; i < 2 && best.score >= 6; i++) await tryOnce("sonnet", "Rewrite this reply so it doesn't read as AI-written, without changing what it says: same meaning, points, names, links and any [CHECK: ...]. Plain, casual, short sentences, no stock phrases, no dashes, no lists, no sign-off. Output only the reply.");
   return best;
 }
 
