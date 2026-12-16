@@ -746,12 +746,15 @@ async function itemAction(env, m, b) {
         const r = await askClaude(env, "sonnet", sys, `Platform: ${s(o.platform)} · Community: ${s(o.community)} · Reply type: ${s(o.kind)} · Writing to: ${s(o.person)}\nWhat they are answering:\n"""${s(it.original).slice(0, 3000)}"""\n\nWhat they want to say:\n"""${say}"""`);
         o.draft = s(r.text).replace(/^["“]|["”]$/g, "").trim() || o.draft;
       }
+      const before = o.draft;
       const f = await humanize(env, o.draft, it.original, "", !!b.keep && !say);
       o.draft = f.text; o.detector = f.score + "/10 - " + f.why; o.fixed = true;
+      const same = !!b.keep && !say && f.text.trim() === s(before).trim();
       const j0 = text.lastIndexOf(it.raw);
       if (j0 < 0) return { error: "changed", message: "Your list changed meanwhile. Reload the page." };
       await db.prepare("UPDATE member_notes SET content=?, updated=? WHERE member_id=? AND file='Drafts'").bind(text.slice(0, j0) + "ITEM " + JSON.stringify(o) + text.slice(j0 + it.raw.length), new Date().toISOString(), m.id).run();
-      return { ok: true, fixed: true, draft: f.text, score: f.score, message: f.score < WARN_AT ? `Rewritten. AI detector now ${f.score}/10. Read it, then Approve.` : `Rewritten, but it still scores ${f.score}/10. Make it sound more like you, then Approve.` };
+      if (same) return { ok: true, fixed: true, draft: f.text, score: f.score, message: f.score <= 3 ? `Already low: ${f.score}/10. Nothing to fix.` : `Couldn't get it below ${f.score}/10 without changing what it says. Change a phrase or two yourself, or use ✨ Rewrite.` };
+      return { ok: true, fixed: true, draft: f.text, score: f.score, message: b.keep && !say ? (f.score <= 3 ? `Fixed: AI risk now low (${f.score}/10), same meaning. Read it, then Approve.` : `Better: ${f.score}/10, same meaning. Change a phrase or two to get it lower, or Approve.`) : f.score < WARN_AT ? `Rewritten. AI detector now ${f.score}/10. Read it, then Approve.` : `Rewritten, but it still scores ${f.score}/10. Make it sound more like you, then Approve.` };
     }
     if (b.do === "approve" && !b.force && !b.edited && env.ANTHROPIC_API_KEY && (draft || it.draft)) {
       try { const d = storedScore(o, draft, it) || await judge(env, draft || it.draft, it.original); if (d.score >= WARN_AT) return { warn: true, score: d.score, why: d.why, message: `AI detector: ${d.score}/10 (${d.why}). Post it anyway, or edit it first?` }; } catch (e) { /* no warning if the detector is down */ }

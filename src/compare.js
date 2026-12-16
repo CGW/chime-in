@@ -168,7 +168,8 @@ export async function comparePage(env, id) {
 export async function humanize(env, draft, original, why, keep) {
   let best = { text: String(draft || "").trim(), score: 10, why: why || "" };
   try { const d = await judge(env, best.text, original); best.score = d.score; best.why = d.why; } catch (e) {}
-  for (let i = 0; i < 2 && best.score >= REWRITE_AT; i++) {
+  // keep ("Fix AI risk", S760): aims for green (3/10 or lower), since the pill turns yellow at 4; up to 3 tries.
+  for (let i = 0; i < (keep ? 3 : 2) && best.score >= (keep ? 4 : REWRITE_AT); i++) {
     const re = await call(env, "haiku", keep ? "Rewrite this reply so it doesn't read as AI-written, without changing what it says: keep the same meaning, every point, fact, name, link, question and any [CHECK: ...], in the same order, about the same length or shorter. Change only the wording: plain and casual, no stock phrases, no slogans, no dashes, no lists, no sign-off. Output only the reply." : "Rewrite this reply so it reads like a busy person typed it quickly in a community: shorter, plainer, one point, casual, no stock phrases, no slogans, no dashes, no lists, no sign-off. Keep every fact, name and any [CHECK: ...]. Output only the reply.", `Original post:\n"""${String(original || "").slice(0, 1500)}"""\n\nWhy it reads as AI-written: ${best.why}\n\nReply to rewrite:\n"""${best.text}"""`);
     const text = String(re.text || "").trim().replace(/^"+|"+$/g, "");
     if (!text) break;

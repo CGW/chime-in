@@ -87,6 +87,8 @@ ok("channel line reads like the extension", />Test User · 1,431 followers · 50
   ok("Allow Skool to run in the cloud; Post for me said plainly", /<b>Allow Skool to run in the cloud<\/b>/.test(pg) && /What happens when you click <b>Approve<\/b>/.test(pg) && /post my approved replies for me/.test(pg) && !/0\.7\.1 or newer/.test(pg));
   { const fs = await import("node:fs"); const cmp = fs.readFileSync(process.cwd() + "/src/compare.js", "utf8"), acc = fs.readFileSync(process.cwd() + "/src/account.js", "utf8");
     ok("Fix AI risk keeps the meaning (humanize keep mode); snippets write a brand-new reply that answers the post and follows their instructions", /keep \? "Rewrite this reply so it doesn't read as AI-written, without changing what it says/.test(cmp) && /humanize\(env, o\.draft, it\.original, "", !!b\.keep && !say\)/.test(acc) && /Write a brand-new reply to/.test(acc) && /Follow their instructions exactly, including whether to mention or name anything/.test(acc)); }
+  { const fs = await import("node:fs"); const cmp = fs.readFileSync(process.cwd() + "/src/compare.js", "utf8"), acc = fs.readFileSync(process.cwd() + "/src/account.js", "utf8");
+    ok("Fix AI risk works at 4/10 (aims for 3 or lower, up to 3 tries) and says so when it can't improve", /i < \(keep \? 3 : 2\) && best\.score >= \(keep \? 4 : REWRITE_AT\)/.test(cmp) && /Couldn't get it below/.test(acc) && /Fixed: AI risk now low/.test(acc)); }
   j = await sn({ action: "delete", id });
   ok("snippets: delete", j.ok && j.list.length === 0);
   const { riskHtml } = await import(SRC + "/account.js");
