@@ -730,6 +730,7 @@ async function itemAction(env, m, b) {
     // "Fix this": rewrite until the AI detector scores 4/10 or lower, save it, and show it (nothing is posted).
     if (b.do === "fix") {
       if (!env.ANTHROPIC_API_KEY || !(o.draft || "")) return { error: "no_fix", message: "Couldn't rewrite this one. Edit it yourself, then Approve." };
+      if ((b.keep || b.green) && !s(b.say).trim() && (+o.aifix || 0) >= 3) return { error: "limit", message: "This one has been fixed 3 times already. Change a phrase or two yourself, then Approve." };
       // "What would you like this to say?" (9 Dec, Christopher): their own words, rough or spoken, become the reply.
       const snips = Array.isArray(b.snips) ? b.snips.map((x) => s(x).slice(0, 60)).filter(Boolean).slice(0, 5) : [];
       const say = s(b.say).trim().slice(0, snips.length ? 9000 : 2000);
@@ -753,16 +754,17 @@ async function itemAction(env, m, b) {
       const f = await humanize(env, o.draft, it.original, "", b.green && !say ? "green" : !!b.keep && !say);
       o.draft = f.text; o.detector = f.score + "/10 - " + f.why; o.fixed = true;
       const same = (!!b.keep || !!b.green) && !say && f.text.trim() === s(before).trim();
-      const canGreen = !!b.keep && !b.green && !say && f.score >= 4;
+      const canGreen = !!b.keep && !b.green && !say && f.score >= 6;
+      if ((b.keep || b.green) && !say) o.aifix = (+o.aifix || 0) + 1;
       const j0 = text.lastIndexOf(it.raw);
       if (j0 < 0) return { error: "changed", message: "Your list changed meanwhile. Reload the page." };
       await db.prepare("UPDATE member_notes SET content=?, updated=? WHERE member_id=? AND file='Drafts'").bind(text.slice(0, j0) + "ITEM " + JSON.stringify(o) + text.slice(j0 + it.raw.length), new Date().toISOString(), m.id).run();
-      if (same) return { ok: true, fixed: true, draft: f.text, score: f.score, can_green: canGreen, message: f.score <= 3 ? `Already low: ${f.score}/10. Nothing to fix.` : b.green ? `Couldn't get it below ${f.score}/10. Change a phrase or two yourself.` : `Still ${f.score}/10 with exactly the same meaning.` };
-      if (b.green && !say) return { ok: true, fixed: true, greened: true, draft: f.text, score: f.score, message: `${f.score <= 3 ? "Green" : "Lower"}: ${f.score}/10. It's shorter now: read it to check nothing you need was cut, or Undo.` };
-      return { ok: true, fixed: true, draft: f.text, score: f.score, can_green: canGreen, message: b.keep && !say ? (f.score <= 3 ? `Fixed: AI risk now low (${f.score}/10), same meaning. Read it, then Approve.` : `Better: ${f.score}/10 with the same meaning.`) : f.score < WARN_AT ? `Rewritten. AI detector now ${f.score}/10. Read it, then Approve.` : `Rewritten, but it still scores ${f.score}/10. Make it sound more like you, then Approve.` };
+      if (same) return { ok: true, fixed: true, draft: f.text, score: f.score, can_green: canGreen, message: f.score < 6 ? `It's fine: ${f.score}/10. Nothing to fix.` : b.green ? `Still reads as AI (${f.score}/10). Change a phrase or two yourself.` : `Still reads as AI (${f.score}/10) with exactly the same meaning.` };
+      if (b.green && !say) return { ok: true, fixed: true, greened: true, draft: f.text, score: f.score, message: `${f.score < 6 ? "Fixed" : "Still reads as AI"} (${f.score}/10). It's shorter now: read it to check nothing you need was cut, or Undo.` };
+      return { ok: true, fixed: true, draft: f.text, score: f.score, can_green: canGreen, message: b.keep && !say ? (f.score < 6 ? `Fixed (${f.score}/10), same meaning. Read it, then Approve.` : `Still reads as AI (${f.score}/10) with the same meaning.`) : f.score < WARN_AT ? `Rewritten. AI detector now ${f.score}/10. Read it, then Approve.` : `Rewritten, but it still scores ${f.score}/10. Make it sound more like you, then Approve.` };
     }
     if (b.do === "approve" && !b.force && !b.edited && env.ANTHROPIC_API_KEY && (draft || it.draft)) {
-      try { const d = storedScore(o, draft, it) || await judge(env, draft || it.draft, it.original); if (d.score >= WARN_AT) return { warn: true, score: d.score, why: d.why, message: `AI detector: ${d.score}/10 (${d.why}). Post it anyway, or edit it first?` }; } catch (e) { /* no warning if the detector is down */ }
+      try { const d = storedScore(o, draft, it) || await judge(env, draft || it.draft, it.original); if (d.score >= 6) return { warn: true, score: d.score, why: d.why, message: `AI detector: ${d.score}/10 (${d.why}). Post it anyway, or edit it first?` }; } catch (e) { /* no warning if the detector is down */ }
     }
     const to2 = b.do === "approve" ? "approved" : b.do === "skip" ? "skipped" : null;
     if (to2) o.status = to2;
@@ -823,7 +825,7 @@ async function itemAction(env, m, b) {
   if (b.do === "approve" && !b.force && !b.edited && env.ANTHROPIC_API_KEY && (draft || it.draft)) {
     try {
       const d = storedScore(null, draft, it) || await judge(env, draft || it.draft, it.original);
-      if (d.score >= WARN_AT) return { warn: true, score: d.score, why: d.why, message: `AI detector: ${d.score}/10 (${d.why}). Post it anyway, or edit it first?` };
+      if (d.score >= 6) return { warn: true, score: d.score, why: d.why, message: `AI detector: ${d.score}/10 (${d.why}). Post it anyway, or edit it first?` };
     } catch (e) { /* no warning if the detector is down */ }
   }
   const to = b.do === "approve" ? "approved" : b.do === "skip" ? "skipped" : null;
@@ -1128,9 +1130,11 @@ export function riskHtml(it) {
   // S760 (Christopher: "one single indicator for AI detection risk"): the blind detector's score decides when there is
   // one; the rules-based label only when there isn't. Yellow or red gets a "Fix AI risk" button (same meaning, new wording).
   const level = score ? dlv : rl && !/^n\/?a$|^none$/i.test(rl) ? lv(rl) : "";
-  const pills = (level ? `<span class="risk ${level}" data-ai="1">AI risk: ${level}${score ? ` · ${esc(score)}/10` : ""}</span>` : "") + (o.draft ? `<button type="button" class="btn3 fixai" data-fix="1"${level === "medium" || level === "high" ? "" : " hidden"}>Fix AI risk</button><button type="button" class="btn3 rw" data-rw="1" title="Tell Chime In what to say, or add a snippet">✨ Rewrite</button>` : "");
+  // Green and yellow show nothing (S760, Christopher: "don't show green or yellow, just show red and fix").
+  const red = level === "high";
+  const pills = (red ? `<span class="risk high" data-ai="1">AI risk: high${score ? ` · ${esc(score)}/10` : ""}</span>` : "") + (o.draft ? `<button type="button" class="btn3 fixai" data-fix="1"${red ? "" : " hidden"}>Fix AI risk</button><button type="button" class="btn3 rw" data-rw="1" title="Tell Chime In what to say, or add a snippet">✨ Rewrite</button>` : "");
   if (!pills) return "<span></span>";
-  const why = [dwhy ? `<p>${esc(dwhy)}</p>` : "", rwhy && !dwhy ? `<p>${esc(rwhy)}</p>` : ""].join("");
+  const why = red ? [dwhy ? `<p>${esc(dwhy)}</p>` : "", rwhy && !dwhy ? `<p>${esc(rwhy)}</p>` : ""].join("") : "";
   return `<div class="riskbox"><div class="pills">${pills}</div>${why ? `<details class="why"><summary>Why?</summary>${why}</details>` : ""}</div>`;
 }
 
@@ -1469,8 +1473,8 @@ function ask(){var bg=document.createElement('div');bg.className='rwbg';bg.inner
 function send(what,force){busy(out,what==='approve'?(card.dataset.post==='1'?'Posting…':'Saving…'):what==='skip'?'Skipping…':what==='fix'?(keepFix?'Fixing the AI risk, same meaning…':'Rewriting it in your voice…'):'Saving…');var body={n:+card.dataset.n,key:card.dataset.k,do:what,edited:!!(ta&&ta.value!==first),force:!!force};if(ta)body.draft=ta.value;if(what==='fix'&&sayTxt){body.say=sayTxt;if(saySn.length)body.snips=saySn;sayTxt='';saySn=[];}if(what==='fix'&&keepFix){body.keep=true;keepFix=false;}if(what==='fix'&&greenFix){body.green=true;greenFix=false;}if(what==='fix')rwOn(body.green?'Making it green\u2026':body.keep?'Fixing the AI risk, same meaning\u2026':'Rewriting\u2026');var lks=card.querySelectorAll('input.lk');if(lks.length){body.pick=[].filter.call(lks,function(x){return x.checked}).map(function(x){return x.value});}
 fetch('/account/item',{method:'POST',headers:H(),body:JSON.stringify(body)}).then(function(r){return r.json()}).then(function(d){rwOff();
 if(d.warn){lock(false);out.innerHTML='';warnDlg(d,card.dataset.post==='1');return;var t=document.createElement('span');t.textContent='This draft may read as AI-written ('+d.score+'/10). ';var fx=document.createElement('button');fx.type='button';fx.className='btn3 addc';fx.textContent='Fix this';fx.onclick=function(){fix()};var b=document.createElement('button');b.type='button';b.className='btn3';b.textContent='Post anyway';b.onclick=function(){approveSoon(true)};out.appendChild(t);out.appendChild(fx);out.appendChild(document.createTextNode(' '));out.appendChild(b);return;}
-if(d.fixed){lock(false);if(ta){ta.value=d.draft;first=orig=d.draft;}if(d.score!=null){var lvl=d.score>=6?'high':d.score>=4?'medium':'low';[].forEach.call(card.querySelectorAll('.risk[data-ai]'),function(p){p.textContent='AI risk: '+lvl+' \u00b7 '+d.score+'/10';p.className='risk '+lvl;});[].forEach.call(card.querySelectorAll('[data-fix]'),function(b){b.hidden=lvl==='low';});var w=card.querySelector('details.why');if(w){[].forEach.call(w.querySelectorAll('p'),function(q){if(/^Detector/.test(q.textContent))q.textContent='Detector: '+d.score+'/10 after the rewrite.';});}}say(out,d.message);
-  if(d.can_green){var g=document.createElement('button');g.type='button';g.className='btn3 addc';g.textContent='Make it green';g.title='Shortens it and may drop a minor point to get the AI risk to green';g.onclick=function(){fix('green');};out.appendChild(document.createTextNode(' To reach green it would need to trim wording and may drop a minor point: '));out.appendChild(g);}
+if(d.fixed){lock(false);if(ta){ta.value=d.draft;first=orig=d.draft;}if(d.score!=null){var isRed=d.score>=6;[].forEach.call(card.querySelectorAll('.risk[data-ai]'),function(p){if(isRed)p.textContent='AI risk: high \u00b7 '+d.score+'/10';p.hidden=!isRed;});[].forEach.call(card.querySelectorAll('[data-fix]'),function(b){b.hidden=!isRed;});var wy=card.querySelector('details.why');if(wy&&!isRed)wy.hidden=true;var w=card.querySelector('details.why');if(w){[].forEach.call(w.querySelectorAll('p'),function(q){if(/^Detector/.test(q.textContent))q.textContent='Detector: '+d.score+'/10 after the rewrite.';});}}say(out,d.message);
+  if(d.can_green){var g=document.createElement('button');g.type='button';g.className='btn3 addc';g.textContent='Force it';g.title='Shortens it and may drop a minor point to get it out of red';g.onclick=function(){fix('green');};var lv=document.createElement('button');lv.type='button';lv.className='btn3';lv.textContent='Leave it';lv.onclick=function(){out.textContent='';};out.appendChild(document.createTextNode(' Forcing it may trim a detail: '));out.appendChild(g);out.appendChild(document.createTextNode(' '));out.appendChild(lv);}
   if(d.greened&&prevDraft!=null){var keepPrev=prevDraft,u=document.createElement('button');u.type='button';u.className='btn3';u.textContent='Undo';u.onclick=function(){ta.value=keepPrev;send('save');};out.appendChild(document.createTextNode(' '));out.appendChild(u);}
   return;}
 if(what==='approve'&&(!d.ok||d.status!=='approved'))lock(false);

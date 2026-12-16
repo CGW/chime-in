@@ -181,8 +181,9 @@ export async function humanize(env, draft, original, why, keep) {
     const d = await judge(env, text, original);
     if (d.score < best.score) best = { text, score: d.score, why: d.why };
   };
-  if (mode === "green") { for (let i = 0; i < 3 && best.score >= 4; i++) await tryOnce("sonnet", GREEN_PROMPT); return best; }
-  for (let i = 0; i < (mode === "keep" ? 3 : 2) && best.score >= (mode === "keep" ? 4 : REWRITE_AT); i++) {
+  // S760 (Christopher: "just show red and fix"): Fix and Force aim to get it out of red (below 6).
+  if (mode === "green") { for (let i = 0; i < 3 && best.score >= 6; i++) await tryOnce("sonnet", GREEN_PROMPT); return best; }
+  for (let i = 0; i < (mode === "keep" ? 3 : 2) && best.score >= (mode === "keep" ? 6 : REWRITE_AT); i++) {
     const re = await call(env, mode === "keep" ? "sonnet" : "haiku", mode === "keep" ? "Rewrite this reply so it doesn't read as AI-written, without changing what it says: keep the same meaning, every point, fact, name, link, question and any [CHECK: ...], in the same order, about the same length or shorter. Change only the wording: plain and casual, no stock phrases, no slogans, no dashes, no lists, no sign-off. Output only the reply." : "Rewrite this reply so it reads like a busy person typed it quickly in a community: shorter, plainer, one point, casual, no stock phrases, no slogans, no dashes, no lists, no sign-off. Keep every fact, name and any [CHECK: ...]. Output only the reply.", `Original post:\n"""${String(original || "").slice(0, 1500)}"""\n\nWhy it reads as AI-written: ${best.why}\n\nReply to rewrite:\n"""${best.text}"""`);
     const text = String(re.text || "").trim().replace(/^"+|"+$/g, "");
     if (!text) break;
