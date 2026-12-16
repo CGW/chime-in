@@ -68,6 +68,34 @@ ok("channel line reads like the extension", />Test User · 1,431 followers · 50
   ok("Recheck all never stalls on one channel: a time limit each (Facebook 4 min, others 90 s), the channel named, slow ones skipped and listed (S759)", /Promise\.race\(\[CI\.call\('check',\{chId:id,groups:needGroups\(id,force\)\}\),limit\(id\)\]\)/.test(pg) && /id==='facebook'\?240000:90000/.test(pg) && /progStep\(i,nm\+/.test(pg) && /didn.u2019t answer in time|didn’t answer in time/.test(pg));
   ok("Update now banner: hidden until this browser's extension is older than the store's, then CI.updBtn", /id="ext-upd" role="status" hidden/.test(pg) && /data-latest="0\.8\.3"/.test(pg) && /CI\.updBtn\(slot\)/.test(pg) && /CI\.updBtn\(chMsg\)/.test(pg) && /id="ch-upd"/.test(pg) && /CI\.updBtn\(cu,\{check:true\}\)/.test(pg) && /CI\.updPopup\(\)/.test(pg));
   await DB.prepare("DELETE FROM devices WHERE id='d0'").run(); }
+// S760: snippets (saved texts shown as pills in ✨ Rewrite), one AI-risk pill, the Channels layout.
+{ const sn = (body) => worker.fetch(new Request(O + "/account/snippets", { method: "POST", headers: { ...ck, origin: O, "content-type": "application/json", "x-ci-csrf": csrf }, body: JSON.stringify(body) }), env).then((x) => x.json());
+  let j = await sn({ action: "save", title: "Chime In", text: "Chime In is a social listening system that finds conversations where my expertise helps." });
+  ok("snippets: save one", j.ok && j.list.length === 1 && j.list[0].title === "Chime In" && /^sn_/.test(j.list[0].id), JSON.stringify(j).slice(0, 160));
+  const id = j.list[0].id;
+  j = await sn({ action: "save", title: "chime in", text: "dupe" });
+  ok("snippets: a second one with the same title is refused", j.error === "invalid" && /already have/.test(j.message));
+  j = await sn({ action: "save", id, title: "Chime In [v2]", text: "Edited text." });
+  ok("snippets: edit keeps the id; brackets stripped from titles (they mark the snippet in the Rewrite box)", j.ok && j.list.length === 1 && j.list[0].id === id && j.list[0].title === "Chime In v2" && j.list[0].text === "Edited text.");
+  j = await sn({ action: "save", title: "", text: "x" });
+  ok("snippets: a title and text are needed", j.error === "invalid");
+  const pg = await (await worker.fetch(new Request(O + "/account", { headers: ck }), env)).text();
+  ok("Settings has a Snippets section; the page carries the list for the Rewrite pills (and < is escaped)", /<section id="snips-sec"><h2>Snippets<\/h2>/.test(pg) && /<script type="application\/json" id="ci-snips">\[\{"id":"sn_[a-z0-9]+","title":"Chime In v2","text":"Edited text\."\}\]<\/script>/.test(pg) && /window\.CI_SNIPS/.test(pg) && /data-snp/.test(pg));
+  ok("snippet typing doesn't raise the Save bar", /if\(x&&x\.closest&&x\.closest\('#snips-sec'\)\)return;/.test(pg));
+  ok("Rewrite sends which snippets are in the box; 'Fix AI risk' asks for the same meaning (keep)", /body\.snips=saySn/.test(pg) && /body\.keep=true/.test(pg) && /\[data-fix\]/.test(pg));
+  ok("Channels: fixed columns, three lines per account (who, details, Not you?), equal rows", /<table class="chtab"><colgroup>/.test(pg) && /#ch-body tr\{height:92px\}/.test(pg) && /data-f="who"/.test(pg) && /Refresh groups'/.test(pg));
+  ok("Allow Skool to run in the cloud; Post for me said plainly", /<b>Allow Skool to run in the cloud<\/b>/.test(pg) && /What happens when you click <b>Approve<\/b>/.test(pg) && /post my approved replies for me/.test(pg) && !/0\.7\.1 or newer/.test(pg));
+  { const fs = await import("node:fs"); const cmp = fs.readFileSync(process.cwd() + "/src/compare.js", "utf8"), acc = fs.readFileSync(process.cwd() + "/src/account.js", "utf8");
+    ok("Fix AI risk keeps the meaning (humanize keep mode); snippets write a brand-new reply that answers the post and follows their instructions", /keep \? "Rewrite this reply so it doesn't read as AI-written, without changing what it says/.test(cmp) && /humanize\(env, o\.draft, it\.original, "", !!b\.keep && !say\)/.test(acc) && /Write a brand-new reply to/.test(acc) && /Follow their instructions exactly, including whether to mention or name anything/.test(acc)); }
+  j = await sn({ action: "delete", id });
+  ok("snippets: delete", j.ok && j.list.length === 0);
+  const { riskHtml } = await import(SRC + "/account.js");
+  const h1 = riskHtml({ o: { draft: "x", ai_risk: "low - fine", detector: "5/10 - stock phrases" } });
+  ok("one AI-risk pill: the detector's score decides (5/10 → medium, yellow) and 'Fix AI risk' shows", (h1.match(/class="risk /g) || []).length === 1 && /class="risk medium" data-ai="1">AI risk: medium · 5\/10/.test(h1) && /data-fix="1">Fix AI risk/.test(h1) && !/data-fix="1" hidden/.test(h1), h1.slice(0, 300));
+  const h2 = riskHtml({ o: { draft: "x", ai_risk: "high - lists", detector: "2/10 - reads human" } });
+  ok("one AI-risk pill: a low detector score is green, even if the rules label said high; no Fix button", /class="risk low" data-ai="1">AI risk: low · 2\/10/.test(h2) && /data-fix="1" hidden/.test(h2));
+  const h3 = riskHtml({ o: { draft: "x", ai_risk: "medium - dashes" } });
+  ok("one AI-risk pill: no detector score → the rules label", /class="risk medium" data-ai="1">AI risk: medium<\/span>/.test(h3)); }
 const rc = (body) => worker.fetch(new Request(O + "/account/recheck", { method: "POST", headers: { ...ck, origin: O, "content-type": "application/json", "x-ci-csrf": csrf }, body: JSON.stringify(body) }), env);
 r = await rc({ channels: ["linkedin"], groups: false });let dv = JSON.parse((await DB.prepare("SELECT recheck FROM devices WHERE id='d1'").first()).recheck);
 ok("recheck queued for the extension", r.status === 200 && dv.channels[0] === "linkedin" && dv.groups === false);

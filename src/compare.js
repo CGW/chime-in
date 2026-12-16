@@ -163,11 +163,13 @@ export async function comparePage(env, id) {
 
 // Make a draft read like a person typed it, until the AI detector scores it 4/10 or lower (2 tries, keeps the
 // best). Used for new drafts and for "Fix this" on Today's List.
-export async function humanize(env, draft, original, why) {
+// keep (S760, Christopher: "rewrites it to clean it up without changing the meaning"): same points, facts and length,
+// only the wording that reads as AI changes.
+export async function humanize(env, draft, original, why, keep) {
   let best = { text: String(draft || "").trim(), score: 10, why: why || "" };
   try { const d = await judge(env, best.text, original); best.score = d.score; best.why = d.why; } catch (e) {}
   for (let i = 0; i < 2 && best.score >= REWRITE_AT; i++) {
-    const re = await call(env, "haiku", "Rewrite this reply so it reads like a busy person typed it quickly in a community: shorter, plainer, one point, casual, no stock phrases, no slogans, no dashes, no lists, no sign-off. Keep every fact, name and any [CHECK: ...]. Output only the reply.", `Original post:\n"""${String(original || "").slice(0, 1500)}"""\n\nWhy it reads as AI-written: ${best.why}\n\nReply to rewrite:\n"""${best.text}"""`);
+    const re = await call(env, "haiku", keep ? "Rewrite this reply so it doesn't read as AI-written, without changing what it says: keep the same meaning, every point, fact, name, link, question and any [CHECK: ...], in the same order, about the same length or shorter. Change only the wording: plain and casual, no stock phrases, no slogans, no dashes, no lists, no sign-off. Output only the reply." : "Rewrite this reply so it reads like a busy person typed it quickly in a community: shorter, plainer, one point, casual, no stock phrases, no slogans, no dashes, no lists, no sign-off. Keep every fact, name and any [CHECK: ...]. Output only the reply.", `Original post:\n"""${String(original || "").slice(0, 1500)}"""\n\nWhy it reads as AI-written: ${best.why}\n\nReply to rewrite:\n"""${best.text}"""`);
     const text = String(re.text || "").trim().replace(/^"+|"+$/g, "");
     if (!text) break;
     const d = await judge(env, text, original);

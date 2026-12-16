@@ -360,6 +360,12 @@ async function handleAccount2(request, env, url, path, m) {
   }
   if (path === "/account/claude" && request.method === "GET") return json({ connected: !!(await env.DB.prepare("SELECT 1 AS x FROM oauth_tokens WHERE member_id=? AND expires>? LIMIT 1").bind(m.id, Date.now()).first().catch(() => null)) });
   if (path === "/account/recheck" && request.method === "POST") return accountRecheck(request, env, url, m);
+  if (path === "/account/snippets" && request.method === "POST") {
+    if (!sameOrigin(request, url)) return json({ error: "bad_origin" }, 403);
+    if (request.headers.get("x-ci-csrf") !== (await csrfFor(m._setupTok))) return json({ error: "bad_token", message: "This page is out of date. Reload it and try again." }, 403);
+    let b; try { b = await request.json(); } catch { return json({ error: "bad_request" }, 400); }
+    return json(await snippetsAction(env, m, b));
+  }
   if ((path === "/account/item" || path === "/account/chat") && request.method === "POST") {
     if (!sameOrigin(request, url)) return json({ error: "bad_origin" }, 403);
     if (request.headers.get("x-ci-csrf") !== (await csrfFor(m._setupTok))) return json({ error: "bad_token", message: "This page is out of date. Reload it and try again." }, 403);
@@ -373,6 +379,32 @@ async function handleAccount2(request, env, url, path, m) {
     return json({ token: new URL(link).searchParams.get("t") });
   }
   return new Response("Not found", { status: 404 });
+}
+
+// Snippets (S760, Christopher: "a place where I can say create a short link: title, summary, save"): short saved texts
+// (an offer, a product, a story) shown as pills in ✨ Rewrite. Kept in member_notes, file 'Snippets', as JSON.
+export const SNIP_MAX = 30;
+export async function loadSnippets(db, memberId) {
+  const row = await db.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='Snippets'").bind(memberId).first().catch(() => null);
+  try { const a = JSON.parse(s(row && row.content) || "[]"); return Array.isArray(a) ? a.filter((x) => x && x.id && x.title) : []; } catch { return []; }
+}
+export async function snippetsAction(env, m, b) {
+  const db = env.DB;
+  let list = await loadSnippets(db, m.id);
+  const title = s(b.title).replace(/[\[\]]/g, "").trim().slice(0, 60), text = s(b.text).trim().slice(0, 3000);
+  if (b.action === "delete") list = list.filter((x) => x.id !== s(b.id));
+  else if (b.action === "save") {
+    if (!title || !text) return { error: "invalid", message: "Give it a title and some text." };
+    const same = list.find((x) => x.id === s(b.id));
+    if (list.some((x) => x.title.toLowerCase() === title.toLowerCase() && x.id !== s(b.id))) return { error: "invalid", message: "You already have a snippet called " + title + "." };
+    if (same) { same.title = title; same.text = text; same.updated = new Date().toISOString(); }
+    else { if (list.length >= SNIP_MAX) return { error: "invalid", message: "You have " + SNIP_MAX + " snippets: delete one first." }; list.push({ id: "sn_" + Math.random().toString(36).slice(2, 10), title, text, updated: new Date().toISOString() }); }
+  } else return { error: "bad_request" };
+  const now = new Date().toISOString(), body = JSON.stringify(list);
+  const had = await db.prepare("SELECT 1 AS x FROM member_notes WHERE member_id=? AND file='Snippets'").bind(m.id).first().catch(() => null);
+  if (had) await db.prepare("UPDATE member_notes SET content=?, updated=? WHERE member_id=? AND file='Snippets'").bind(body, now, m.id).run();
+  else await db.prepare("INSERT INTO member_notes (member_id,file,content,updated) VALUES (?,?,?,?)").bind(m.id, "Snippets", body, now).run();
+  return { ok: true, list };
 }
 
 async function accountSave(request, env, url, m) {
@@ -477,6 +509,7 @@ async function accountPage(env, url, m) {
   const drafts = s((notes.find((x) => x.file === "Drafts") || {}).content);
   const targets = await buildTargets(db, m, st, groups);
   const pickNow = await (await import("./groupfit.js")).needsPick(env, m, st).catch(() => false);
+  const snipList = await loadSnippets(db, m.id);
   const offersText = (await import("./chatdo.js")).sectionOf(s((await db.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='SOT'").bind(m.id).first() || {}).content), 3);
   const nonce = rand(16);
   const csrf = await csrfFor(m._setupTok);
@@ -497,7 +530,7 @@ async function accountPage(env, url, m) {
     const on = !!c.enabled;
     const sl = stateLine(c);
     return `<tr data-ch="${p}"><td class="chn"><img src="${ICON[p]}" alt="" width="22" height="22" referrerpolicy="no-referrer"><b>${esc(LABEL[p])}</b>${BETA_CH.has(p) ? '<span class="chbeta">Beta</span>' : ""}</td>
-<td><div class="state ${sl.cls}" data-f="state">${esc(sl.text)}</div><div class="m" data-f="id">${c.home_id ? esc(c.home_id) : ""}</div>${on ? `<div class="m">Not you? <a href="${SWITCH[p]}" target="_blank" rel="noopener">Switch account on ${esc(LABEL[p])}</a>, then Recheck.</div>` : ""}</td>
+<td class="acct"><div class="state ${sl.cls}" data-f="state">${esc(sl.text)}</div><div class="m meta" data-f="id">${c.home_id ? esc(c.home_id) : ""}</div><div class="m who" data-f="who"${on ? "" : " hidden"}>Not you? <a href="${SWITCH[p]}" target="_blank" rel="noopener">Switch account on ${esc(LABEL[p])}</a>, then Recheck.</div></td>
 <td class="swc"></td><td class="acts">${on ? `<button type="button" class="btn3" data-act="recheck">Recheck</button><button type="button" class="btn3 rm" data-act="remove">Remove</button>` : `<button type="button" class="btn3 addc" data-act="add">Add</button>`}</td>
 <td>${p === "youtube" ? `<span class="m" title="YouTube has no DMs">–</span>` : `<input type="checkbox" data-k="dms" value="${p}" aria-label="${esc(LABEL[p])} DMs"${(st.dms || {})[p] ? " checked" : ""}>`}</td>
 </tr>`;
@@ -540,8 +573,8 @@ async function accountPage(env, url, m) {
 <p class="m">Your channels, as the Chime In extension sees them in this browser. A channel that's on is one Chime In uses. Flip a switch to turn it on (Chrome asks you to Allow the site the first time) or off. Recheck after signing in or switching accounts.</p>
 
 <div class="tbar"><button type="button" class="btn3 addc" id="ch-addall" hidden>Switch on all</button><button type="button" class="btn2 chall" id="ch-all">Recheck all</button><span class="m" id="ch-msg" role="status"></span></div>
-<div class="tw"><table><thead><tr><th>Channel</th><th>Account</th><th>On</th><th></th><th>DMs</th></tr></thead><tbody id="ch-body">${chRows}</tbody></table></div>
-<div class="cloudsk"><label class="sw"><input type="checkbox" data-k="skool_cloud"${cloudOn ? " checked" : ""}> <b>Skool runs in the cloud</b></label>
+<div class="tw"><table class="chtab"><colgroup><col class="c-ch"><col><col class="c-on"><col class="c-act"><col class="c-dm"></colgroup><thead><tr><th>Channel</th><th>Account</th><th>On</th><th></th><th>DMs</th></tr></thead><tbody id="ch-body">${chRows}</tbody></table></div>
+<div class="cloudsk"><label class="sw"><input type="checkbox" data-k="skool_cloud"${cloudOn ? " checked" : ""}> <b>Allow Skool to run in the cloud</b></label>
 <p class="m" id="cloud-state">${cloudLine(st, m, cloudOn, cloudHeld)}</p>
 <details class="cloudmore"><summary class="m">How this works</summary><p class="m">With this on, Chime In reads Skool and sends the Skool replies, likes and messages you approve from Dreamtech's servers, through the Skool connection saved in your Skoolgrades account (same email), instead of from your own browser. It works at the same careful pace, stops at the first warning from Skool, and still sends nothing without your Approve. <a href="/privacy#skoolgrades" target="_blank" rel="noopener">What this shares</a></p></details></div>
 ${ext.connected ? `<p class="m" id="ch-dev">${esc(devLine(ext))}</p>` : `<p class="warn" id="ch-dev">No browser connected yet. <a href="/setup">Set up the extension</a>.</p>`}
@@ -559,11 +592,19 @@ ${ext.connected ? `<p class="m" id="ch-dev">${esc(devLine(ext))}</p>` : `<p clas
 
 <section><h2>Your offers</h2><p class="m">What Chime In can mention: your offers, prices, links and facts. Promo posts and replies use only what's here (your notes, "Offers, facts and focus"). Promos only go out where a community's rules allow one that day.</p>
 <label>Offers, facts and focus<textarea data-k="offers" rows="8" maxlength="6000">${esc(offersText)}</textarea></label></section>
+<section id="snips-sec"><h2>Snippets</h2><p class="m">Short texts you can drop into a reply: an offer, a product, a story. Save one here; in any reply, click <b>✨ Rewrite</b>, click the snippet to add it, and tell Chime In how to use it (for example "use this to answer her question about saving time, but don't name Chime In"). It writes a new reply that answers the post. Each snippet saves on its own.</p>
+<ul class="snl" id="snip-list"></ul>
+<button type="button" class="btn3 addc" id="snip-new">+ Create a snippet</button>
+<div id="snip-form" hidden><label>Title<input type="text" id="snip-title" maxlength="60" placeholder="e.g. Chime In"></label><label>Text<textarea id="snip-text" rows="7" maxlength="3000" placeholder="What it is, who it helps, what it does, the result. Up to 3,000 characters."></textarea></label>
+<div class="tbar"><button type="button" class="btn" id="snip-save">Save</button><button type="button" class="btn3" id="snip-cancel">Cancel</button><span class="m" id="snip-msg" role="status"></span></div></div></section>
+<script type="application/json" id="ci-snips">${JSON.stringify(snipList.map((x) => ({ id: x.id, title: x.title, text: x.text }))).replace(/</g, "\\u003c")}</script>
 <section><h2>Post for me</h2>
-<p class="m">When you approve a reply, Chime In posts it for you through the extension (Chrome, extension 0.7.1 or newer). Skool always. Facebook and Instagram replies are posted too; switch one off and its replies are copied and the post opens for you to paste. Instagram and Facebook watch for automated activity: posting a few approved replies a day, spaced out, keeps the risk low but not zero.</p>
-<label class="sw"><input type="checkbox" data-k="post_for_me" value="facebook"${pfm(st, "facebook") ? " checked" : ""}> Facebook</label>
-<label class="sw"><input type="checkbox" data-k="post_for_me" value="instagram"${pfm(st, "instagram") ? " checked" : ""}> Instagram</label>
-<p class="m">Limits: up to 5 Instagram and 10 Facebook replies posted for you in any 24 hours. After that, you post the rest yourself (the reply is copied and the post opens).</p></section>
+<p class="m">What happens when you click <b>Approve</b> on a reply: Chime In posts it for you, or copies it and opens the post so you paste it yourself.</p>
+<ul class="pfm"><li><b>Skool:</b> always posted for you.</li>
+<li><label class="sw"><input type="checkbox" data-k="post_for_me" value="facebook"${pfm(st, "facebook") ? " checked" : ""}> <b>Facebook:</b> post my approved replies for me</label></li>
+<li><label class="sw"><input type="checkbox" data-k="post_for_me" value="instagram"${pfm(st, "instagram") ? " checked" : ""}> <b>Instagram:</b> post my approved replies for me</label></li>
+<li><b>LinkedIn, Substack, YouTube and all DMs:</b> always copied for you to paste.</li></ul>
+<p class="m">Switched off, Approve copies your reply and opens the post. Facebook and Instagram watch for automation, so Chime In posts at most 10 Facebook and 5 Instagram replies a day, spaced out; after that it copies them for you. This keeps the risk low, but not zero. Posting needs Chrome open with the Chime In extension.</p></section>
 
 
 <section><h2>Your notes</h2><p class="m">What Chime In knows about your business and voice (SOT), today's drafts, and what was posted (History). Your offers are edited above; for anything else, tell Ask Chime In (for example \"add a rule: never reply to crypto posts\").</p>${noteBlock}</section>
@@ -690,14 +731,22 @@ async function itemAction(env, m, b) {
     if (b.do === "fix") {
       if (!env.ANTHROPIC_API_KEY || !(o.draft || "")) return { error: "no_fix", message: "Couldn't rewrite this one. Edit it yourself, then Approve." };
       // "What would you like this to say?" (9 Dec, Christopher): their own words, rough or spoken, become the reply.
-      const say = s(b.say).trim().slice(0, 2000);
-      if (say) {
+      const snips = Array.isArray(b.snips) ? b.snips.map((x) => s(x).slice(0, 60)).filter(Boolean).slice(0, 5) : [];
+      const say = s(b.say).trim().slice(0, snips.length ? 9000 : 2000);
+      if (say && snips.length) {
+        // Snippets (S760, Christopher): background they saved, plus their instructions. A brand-new reply that answers
+        // what the person wrote, uses the snippet only as knowledge, and follows their instructions (e.g. don't name it).
+        const sotRow = await db.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='SOT'").bind(m.id).first();
+        const sys = voiceSystem(s(sotRow && sotRow.content)) + "\n\nThis time the box below holds background they saved (between [Title] and [end of Title] markers: " + snips.join(", ") + ") and their own instructions around it. Write a brand-new reply to " + s(o.person || "the person") + ": it must answer what that person actually wrote, in their voice, plain and short. Use the background only as knowledge, where it helps this person. Follow their instructions exactly, including whether to mention or name anything. Don't paste the background or copy its sentences, and add no facts that aren't in the background, their instructions or their notes. Answer with the reply text only.";
+        const r = await askClaude(env, "sonnet", sys, `Platform: ${s(o.platform)} · Community: ${s(o.community)} · Reply type: ${s(o.kind)} · Writing to: ${s(o.person)}\nWhat they are answering:\n"""${s(it.original).slice(0, 3000)}"""\n\nThe current draft (replace it):\n"""${s(o.draft).slice(0, 2000)}"""\n\nThe box (background and instructions):\n"""${say}"""`);
+        o.draft = s(r.text).replace(/^["“]|["”]$/g, "").trim() || o.draft;
+      } else if (say) {
         const sotRow = await db.prepare("SELECT content FROM member_notes WHERE member_id=? AND file='SOT'").bind(m.id).first();
         const sys = voiceSystem(s(sotRow && sotRow.content)) + "\n\nThis time they told you what they want to say, in rough words (maybe dictated). Turn it into the reply: keep their meaning, every point and fact they gave, and nothing they didn't say; their voice, plain and short; written to " + s(o.person || "the person") + ". Answer with the reply text only.";
         const r = await askClaude(env, "sonnet", sys, `Platform: ${s(o.platform)} · Community: ${s(o.community)} · Reply type: ${s(o.kind)} · Writing to: ${s(o.person)}\nWhat they are answering:\n"""${s(it.original).slice(0, 3000)}"""\n\nWhat they want to say:\n"""${say}"""`);
         o.draft = s(r.text).replace(/^["“]|["”]$/g, "").trim() || o.draft;
       }
-      const f = await humanize(env, o.draft, it.original);
+      const f = await humanize(env, o.draft, it.original, "", !!b.keep && !say);
       o.draft = f.text; o.detector = f.score + "/10 - " + f.why; o.fixed = true;
       const j0 = text.lastIndexOf(it.raw);
       if (j0 < 0) return { error: "changed", message: "Your list changed meanwhile. Reload the page." };
@@ -1059,7 +1108,7 @@ function runNotes(notes, open) {
 
 const SCAN = (show) => `<div class="scan"${show ? "" : " hidden"} id="scan" aria-hidden="true"><div class="track">${["sk", "fb", "ig", "li", "yt", "ss", "sk", "fb", "ig", "li", "yt", "ss"].map((c) => `<span class="pg ${c}"><i></i><i></i><i></i></span>`).join("")}</div><div class="glass"><span class="lens"></span><span class="handle"></span></div></div>`;
 // Two short pills (rules-based AI-risk, blind detector score) with the reasons under a small "Why?".
-function riskHtml(it) {
+export function riskHtml(it) {
   const o = it.o || {};
   const split = (v) => { const m = s(v).match(/^\s*([^-–:|]+?)\s*(?:[-–:|]\s*([\s\S]*))?$/); return m ? [m[1].trim(), s(m[2]).trim()] : ["", ""]; };
   let [rl, rwhy] = split(o.ai_risk);
@@ -1068,9 +1117,12 @@ function riskHtml(it) {
   const lv = (x) => (/high/i.test(x) ? "high" : /medium/i.test(x) ? "medium" : "low");
   const score = (dl.match(/(\d+)\s*\/\s*10/) || [])[1];
   const dlv = score ? (+score >= 6 ? "high" : +score >= 4 ? "medium" : "low") : "low";
-  const pills = [rl && !/^n\/?a$|^none$/i.test(rl) ? `<span class="risk ${lv(rl)}">AI-risk: ${esc(rl.toLowerCase())}</span>` : "", score ? `<span class="risk ${dlv}">Detector ${esc(score)}/10</span>` : ""].filter(Boolean).join("") + (o.draft ? `<button type="button" class="btn3 rw" data-rw="1" title="Rewrite so it sounds more like you">✨ Rewrite</button>` : "");
+  // S760 (Christopher: "one single indicator for AI detection risk"): the blind detector's score decides when there is
+  // one; the rules-based label only when there isn't. Yellow or red gets a "Fix AI risk" button (same meaning, new wording).
+  const level = score ? dlv : rl && !/^n\/?a$|^none$/i.test(rl) ? lv(rl) : "";
+  const pills = (level ? `<span class="risk ${level}" data-ai="1">AI risk: ${level}${score ? ` · ${esc(score)}/10` : ""}</span>` : "") + (o.draft ? `<button type="button" class="btn3 fixai" data-fix="1"${level === "medium" || level === "high" ? "" : " hidden"}>Fix AI risk</button><button type="button" class="btn3 rw" data-rw="1" title="Tell Chime In what to say, or add a snippet">✨ Rewrite</button>` : "");
   if (!pills) return "<span></span>";
-  const why = [rwhy ? `<p><b>AI-risk:</b> ${esc(rwhy)}</p>` : "", dwhy ? `<p><b>Detector:</b> ${esc(dwhy)}</p>` : ""].join("");
+  const why = [dwhy ? `<p>${esc(dwhy)}</p>` : "", rwhy && !dwhy ? `<p>${esc(rwhy)}</p>` : ""].join("");
   return `<div class="riskbox"><div class="pills">${pills}</div>${why ? `<details class="why"><summary>Why?</summary>${why}</details>` : ""}</div>`;
 }
 
@@ -1317,7 +1369,7 @@ input.num{width:72px}textarea{resize:vertical}input[type=checkbox]{width:17px;he
 .extupd{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;background:#FFF1E8;border:1px solid #F4B48C;border-radius:12px;padding:12px 16px;margin:0 0 16px}.extupd>div:first-child{flex:1 1 280px}.extupd-r{flex:1 1 320px}.extupd[hidden]{display:none}.extupd-r{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.ciupd-msg{font-size:14px;color:#1C1A17;max-width:560px}.ciupd-msg code{background:#fff;border:1px solid #E4DED4;border-radius:6px;padding:1px 6px}
 .btn2.busy,.btn2:disabled{opacity:.55;cursor:default}.btn2.chall{background:#B54A22;border-color:#B54A22;color:#fff}.btn2.chall:hover{background:#9A3412;border-color:#9A3412}.btn2.chall:disabled,.btn2.chall.busy{background:#E9E3DA;border-color:#E9E3DA;color:#6B645B;opacity:1}#ch-msg{font-weight:600;color:#1C1A17;margin-left:10px}
 details{border-top:1px solid #F0EBE3;padding:10px 0}summary{cursor:pointer}pre{white-space:pre-wrap;word-break:break-word;background:#FAF8F5;border-radius:10px;padding:14px;font:13px/1.5 ui-monospace,Menlo,monospace;max-height:480px;overflow:auto}
-.bar[hidden]{display:none}.cloudmore summary{cursor:pointer;margin-top:4px}.cloudmore p{margin-top:6px}.bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #E9E3DA;display:flex;justify-content:flex-end;align-items:center;gap:16px;padding:12px 32px}
+.bar[hidden]{display:none}.fixai{margin-left:6px}.fixai[hidden]{display:none}.snp{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.snp button{border:1px solid #E4DED4;background:#FFF7F0;border-radius:999px;padding:5px 12px;font:600 13px Inter,sans-serif;cursor:pointer}.snp button.used{background:#B54A22;color:#fff;border-color:#B54A22}.snl{list-style:none;padding:0;margin:8px 0;display:grid;gap:8px}.snl li{border:1px solid #E9E3DA;border-radius:12px;padding:10px 12px;display:flex;gap:10px;align-items:flex-start}.snl .t{flex:1;min-width:0}.snl .t b{display:block}.snl .t span{display:block;color:#6B645B;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#snip-form label{display:block;margin:8px 0}#snip-form input,#snip-form textarea{width:100%}.pfm{list-style:none;padding:0;margin:8px 0;display:grid;gap:8px}.pfm li{font-size:14px}.chtab{table-layout:fixed;width:100%;min-width:760px}.chtab col.c-ch{width:190px}.chtab col.c-on{width:72px}.chtab col.c-act{width:250px}.chtab col.c-dm{width:56px}#ch-body tr{height:92px}#ch-body td.acct>div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.45}#ch-body .state{font-size:15px}#ch-body .meta{min-height:1.45em}#ch-body .who{font-size:12.5px}#ch-body .warnt{color:#9A3412}#ch-body td.acts{white-space:nowrap}#ch-body td.acts .btn3{margin:0 6px 0 0}#ch-body td.chn{white-space:nowrap}.cloudmore summary{cursor:pointer;margin-top:4px}.cloudmore p{margin-top:6px}.bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #E9E3DA;display:flex;justify-content:flex-end;align-items:center;gap:16px;padding:12px 32px}
 a{color:#B54A22}
 @media (max-width:640px){header,main,.bar{padding-left:16px;padding-right:16px}h1{font-size:30px}}
 .rwbg{position:fixed;inset:0;background:rgba(30,20,10,.35);display:flex;align-items:center;justify-content:center;z-index:50;padding:16px}.rwbox{background:#fffdf9;border-radius:14px;max-width:520px;width:100%;padding:20px 22px;box-shadow:0 10px 40px rgba(0,0,0,.2)}.rwbox h3{margin:0 0 6px}.rwbox textarea{width:100%;box-sizing:border-box;margin:10px 0;font:inherit;padding:10px;border-radius:10px;border:1px solid #ddd}.rwact{text-align:right}</style></head><body>${body}<script nonce="${nonce}">${CI_CLIENT}var CI_MIN='${MIN_EXT}';
@@ -1395,15 +1447,18 @@ document.addEventListener('click',function(e){var b=e.target.closest&&e.target.c
 [].slice.call(document.querySelectorAll('.item')).forEach(function(card){var ta=card.querySelector('textarea.draft'),first=ta?ta.value:'',orig=first,out=card.querySelector('[data-f=msg]'),tm=null;
 // Approve greys out from the click until it's posted (or cancelled, or the draft needs a look).
 function lock(on){var a=card.querySelector('[data-do=approve]');if(a)a.disabled=!!on;}
-function warnDlg(d,posts){var g=document.createElement('dialog');g.className='wdlg';var h=document.createElement('h3');h.textContent='This reply may read as AI-written';var p=document.createElement('p');p.textContent='The AI detector scores it '+d.score+'/10'+(d.why?' ('+d.why+')':'')+'. People can tell, and it can cost you trust. Fix it first, or '+(posts?'post':'save')+' it as it is?';var r=document.createElement('div');r.className='wrow';var f=document.createElement('button');f.type='button';f.className='btn3 addc';f.textContent='Fix this first';f.onclick=function(){g.close();g.remove();fix();};var a=document.createElement('button');a.type='button';a.className='btn3';a.textContent=posts?'Post anyway':'Save anyway';a.onclick=function(){g.close();g.remove();approveSoon(true);};var c=document.createElement('button');c.type='button';c.className='btn3 rm';c.textContent='Cancel';c.onclick=function(){g.close();g.remove();};r.appendChild(f);r.appendChild(a);r.appendChild(c);g.appendChild(h);g.appendChild(p);g.appendChild(r);document.body.appendChild(g);try{g.showModal()}catch(e){g.setAttribute('open','')}}
-function fix(){lock(true);send('fix');}
-var sayTxt='';function fix(){lock(true);send('fix');}
-function ask(){var bg=document.createElement('div');bg.className='rwbg';bg.innerHTML='<div class="rwbox" role="dialog" aria-modal="true"><h3>What would you like this to say?</h3><p class="mut">Say it however it comes out: rough notes or dictated. Chime In turns it into the reply, in your voice, with a low AI score. Leave it empty to just rewrite the draft.</p><textarea rows="5" placeholder="e.g. thank her, say the lead magnet builder is in the classroom, ask what she sells"></textarea><div class="rwact"><button type="button" class="btn3" data-x>Cancel</button> <button type="button" class="btn" data-go>Rewrite it</button></div></div>';document.body.appendChild(bg);var t=bg.querySelector('textarea');t.focus();function close(){bg.remove();}bg.querySelector('[data-x]').onclick=close;bg.addEventListener('click',function(e){if(e.target===bg)close();});bg.addEventListener('keydown',function(e){if(e.key==='Escape')close();if(e.key==='Enter'&&(e.metaKey||e.ctrlKey))bg.querySelector('[data-go]').click();});bg.querySelector('[data-go]').onclick=function(){sayTxt=t.value;close();fix();};}
-[].forEach.call(card.querySelectorAll('.risk,[data-rw]'),function(x){x.style.cursor='pointer';if(!x.title)x.title='Rewrite it: tell Chime In what you want to say';x.addEventListener('click',function(e){e.preventDefault();ask();});});
-function send(what,force){busy(out,what==='approve'?(card.dataset.post==='1'?'Posting…':'Saving…'):what==='skip'?'Skipping…':what==='fix'?'Rewriting it in your voice…':'Saving…');var body={n:+card.dataset.n,key:card.dataset.k,do:what,edited:!!(ta&&ta.value!==first),force:!!force};if(ta)body.draft=ta.value;if(what==='fix'&&sayTxt){body.say=sayTxt;sayTxt='';}var lks=card.querySelectorAll('input.lk');if(lks.length){body.pick=[].filter.call(lks,function(x){return x.checked}).map(function(x){return x.value});}
+function warnDlg(d,posts){var g=document.createElement('dialog');g.className='wdlg';var h=document.createElement('h3');h.textContent='This reply may read as AI-written';var p=document.createElement('p');p.textContent='The AI detector scores it '+d.score+'/10'+(d.why?' ('+d.why+')':'')+'. People can tell, and it can cost you trust. Fix it first, or '+(posts?'post':'save')+' it as it is?';var r=document.createElement('div');r.className='wrow';var f=document.createElement('button');f.type='button';f.className='btn3 addc';f.textContent='Fix this first';f.onclick=function(){g.close();g.remove();fix(true);};var a=document.createElement('button');a.type='button';a.className='btn3';a.textContent=posts?'Post anyway':'Save anyway';a.onclick=function(){g.close();g.remove();approveSoon(true);};var c=document.createElement('button');c.type='button';c.className='btn3 rm';c.textContent='Cancel';c.onclick=function(){g.close();g.remove();};r.appendChild(f);r.appendChild(a);r.appendChild(c);g.appendChild(h);g.appendChild(p);g.appendChild(r);document.body.appendChild(g);try{g.showModal()}catch(e){g.setAttribute('open','')}}
+var sayTxt='',saySn=[],keepFix=false;function fix(k){keepFix=!!k;lock(true);send('fix');}
+function ask(){var bg=document.createElement('div');bg.className='rwbg';bg.innerHTML='<div class="rwbox" role="dialog" aria-modal="true"><h3>What would you like this to say?</h3><p class="mut">Say it however it comes out: rough notes or dictated. Chime In turns it into the reply, in your voice, with a low AI score. Leave it empty to just rewrite the draft.</p><textarea rows="6" placeholder="e.g. thank her, say the lead magnet builder is in the classroom, ask what she sells"></textarea><div class="snp" data-snp></div><div class="rwact"><button type="button" class="btn3" data-x>Cancel</button> <button type="button" class="btn" data-go>Rewrite it</button></div></div>';document.body.appendChild(bg);var t=bg.querySelector('textarea');t.focus();
+  // Saved snippets (Settings → Snippets) as pills: a click adds the snippet to the box; their words say how to use it.
+  var sp=bg.querySelector('[data-snp]'),SN=window.CI_SNIPS||[];if(!SN.length){sp.innerHTML='<span class="mut">Tip: save snippets (an offer, a product, a story) in Settings to add them here in one click.</span>';}
+  SN.forEach(function(x){var b=document.createElement('button');b.type='button';b.textContent='+ '+x.title;b.title=x.text.slice(0,200);b.onclick=function(){var add='['+x.title+']\\n'+x.text+'\\n[end of '+x.title+']\\n\\n',at=t.selectionStart||0;if(t.value.indexOf('['+x.title+']')>=0){t.focus();return;}t.value=t.value.slice(0,at)+add+t.value.slice(at);t.focus();t.selectionStart=t.selectionEnd=at+add.length;b.classList.add('used');};sp.appendChild(b);});function close(){bg.remove();}bg.querySelector('[data-x]').onclick=close;bg.addEventListener('click',function(e){if(e.target===bg)close();});bg.addEventListener('keydown',function(e){if(e.key==='Escape')close();if(e.key==='Enter'&&(e.metaKey||e.ctrlKey))bg.querySelector('[data-go]').click();});bg.querySelector('[data-go]').onclick=function(){sayTxt=t.value;saySn=(window.CI_SNIPS||[]).filter(function(x){return t.value.indexOf('['+x.title+']')>=0;}).map(function(x){return x.title;});close();fix();};}
+[].forEach.call(card.querySelectorAll('[data-rw]'),function(x){x.addEventListener('click',function(e){e.preventDefault();ask();});});
+[].forEach.call(card.querySelectorAll('[data-fix]'),function(x){x.title='Rewrite the wording so it reads less like AI, keeping what it says';x.addEventListener('click',function(e){e.preventDefault();fix(true);});});
+function send(what,force){busy(out,what==='approve'?(card.dataset.post==='1'?'Posting…':'Saving…'):what==='skip'?'Skipping…':what==='fix'?(keepFix?'Fixing the AI risk, same meaning…':'Rewriting it in your voice…'):'Saving…');var body={n:+card.dataset.n,key:card.dataset.k,do:what,edited:!!(ta&&ta.value!==first),force:!!force};if(ta)body.draft=ta.value;if(what==='fix'&&sayTxt){body.say=sayTxt;if(saySn.length)body.snips=saySn;sayTxt='';saySn=[];}if(what==='fix'&&keepFix){body.keep=true;keepFix=false;}var lks=card.querySelectorAll('input.lk');if(lks.length){body.pick=[].filter.call(lks,function(x){return x.checked}).map(function(x){return x.value});}
 fetch('/account/item',{method:'POST',headers:H(),body:JSON.stringify(body)}).then(function(r){return r.json()}).then(function(d){
 if(d.warn){lock(false);out.innerHTML='';warnDlg(d,card.dataset.post==='1');return;var t=document.createElement('span');t.textContent='This draft may read as AI-written ('+d.score+'/10). ';var fx=document.createElement('button');fx.type='button';fx.className='btn3 addc';fx.textContent='Fix this';fx.onclick=function(){fix()};var b=document.createElement('button');b.type='button';b.className='btn3';b.textContent='Post anyway';b.onclick=function(){approveSoon(true)};out.appendChild(t);out.appendChild(fx);out.appendChild(document.createTextNode(' '));out.appendChild(b);return;}
-if(d.fixed){lock(false);if(ta){ta.value=d.draft;first=orig=d.draft;}if(d.score!=null){[].forEach.call(card.querySelectorAll('.risk'),function(p){if(/Detector/.test(p.textContent)){p.textContent='Detector '+d.score+'/10';p.className='risk '+(d.score>=6?'high':d.score>=4?'medium':'low');}});var w=card.querySelector('details.why');if(w){[].forEach.call(w.querySelectorAll('p'),function(q){if(/^Detector/.test(q.textContent))q.textContent='Detector: '+d.score+'/10 after the rewrite.';});}}say(out,d.message);return;}
+if(d.fixed){lock(false);if(ta){ta.value=d.draft;first=orig=d.draft;}if(d.score!=null){var lvl=d.score>=6?'high':d.score>=4?'medium':'low';[].forEach.call(card.querySelectorAll('.risk[data-ai]'),function(p){p.textContent='AI risk: '+lvl+' \u00b7 '+d.score+'/10';p.className='risk '+lvl;});[].forEach.call(card.querySelectorAll('[data-fix]'),function(b){b.hidden=lvl==='low';});var w=card.querySelector('details.why');if(w){[].forEach.call(w.querySelectorAll('p'),function(q){if(/^Detector/.test(q.textContent))q.textContent='Detector: '+d.score+'/10 after the rewrite.';});}}say(out,d.message);return;}
 if(what==='approve'&&(!d.ok||d.status!=='approved'))lock(false);
 if(!(what==='save'&&wait))out.textContent=d.message||d.error||'';if(d.ok){orig=ta?ta.value:orig;card.classList.toggle('approved',d.status==='approved');card.classList.toggle('skipped',d.status==='skipped');var st=card.querySelector('.st');if(st)st.textContent=d.status;if(d.posting)follow();if(d.copy){try{navigator.clipboard.writeText(d.copy.text)}catch(e){}out.textContent=(d.limit?d.limit+' ':'')+'Copied your reply. ';var a=document.createElement('a');a.href=d.copy.link;a.target='_blank';a.rel='noopener';a.className='btn3 addc';a.textContent=d.copy.dm?'Open the conversation ↗':'Open the post ↗';out.appendChild(a);out.appendChild(document.createTextNode(' and paste it there.'+(d.copy.why?' '+d.copy.why:'')));}}}).catch(function(){lock(false);out.textContent='Not saved. Check your connection.';});}
 // Approved Skool replies: wake the extension now, then show how the post is going.
@@ -1430,8 +1485,21 @@ var clr=document.getElementById('chat-clear');if(clr)clr.addEventListener('click
 if(go){go.addEventListener('click',ask);q.addEventListener('keydown',function(e){if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();ask();}});}})();
 // S759 (Christopher): the Save bar only appears once something has changed.
 function mark(){dirty=true;save.disabled=false;msg.textContent='Unsaved changes.';var sb=document.getElementById('savebar');if(sb)sb.hidden=false;}
-function markIf(e){var x=e.target,pg=x&&x.closest&&x.closest('.page');if(!pg||pg.dataset.page==='list'||pg.dataset.page==='admin'||x.id==='chat-q'||(x.closest&&x.closest('.item')))return;mark();}
+function markIf(e){var x=e.target,pg=x&&x.closest&&x.closest('.page');if(x&&x.closest&&x.closest('#snips-sec'))return;if(!pg||pg.dataset.page==='list'||pg.dataset.page==='admin'||x.id==='chat-q'||(x.closest&&x.closest('.item')))return;mark();}
 root.addEventListener('input',markIf);root.addEventListener('change',markIf);
+(function(){var el=document.getElementById('ci-snips');try{window.CI_SNIPS=JSON.parse(el?el.textContent:'[]')||[];}catch(x){window.CI_SNIPS=[];}
+  var ul=document.getElementById('snip-list'),nw=document.getElementById('snip-new'),fm=document.getElementById('snip-form'),ti=document.getElementById('snip-title'),tx=document.getElementById('snip-text'),sv=document.getElementById('snip-save'),cn=document.getElementById('snip-cancel'),ms=document.getElementById('snip-msg'),editing='';
+  if(!ul)return;
+  function post(b){return fetch('/account/snippets',{method:'POST',headers:{'content-type':'application/json','x-ci-csrf':root.dataset.csrf},body:JSON.stringify(b)}).then(function(r){return r.json();});}
+  function draw(){ul.innerHTML='';window.CI_SNIPS.forEach(function(x){var li=document.createElement('li'),t=document.createElement('div');t.className='t';var b=document.createElement('b');b.textContent=x.title;var sp=document.createElement('span');sp.textContent=x.text;t.appendChild(b);t.appendChild(sp);li.appendChild(t);
+    var e=document.createElement('button');e.type='button';e.className='btn3';e.textContent='Edit';e.onclick=function(){editing=x.id;ti.value=x.title;tx.value=x.text;fm.hidden=false;nw.hidden=true;ms.textContent='';ti.focus();};
+    var d=document.createElement('button');d.type='button';d.className='btn3 rm';d.textContent='Delete';d.onclick=function(){if(d.dataset.sure!=='1'){d.dataset.sure='1';d.textContent='Delete for good?';setTimeout(function(){d.dataset.sure='';d.textContent='Delete';},4000);return;}post({action:'delete',id:x.id}).then(function(r){if(r.ok){window.CI_SNIPS=r.list;draw();}});};
+    li.appendChild(e);li.appendChild(d);ul.appendChild(li);});}
+  function close(){fm.hidden=true;nw.hidden=false;editing='';ti.value='';tx.value='';}
+  nw.onclick=function(){editing='';ti.value='';tx.value='';fm.hidden=false;nw.hidden=true;ms.textContent='';ti.focus();};
+  cn.onclick=close;
+  sv.onclick=function(){sv.disabled=true;ms.textContent='Saving…';post({action:'save',id:editing,title:ti.value,text:tx.value}).then(function(r){sv.disabled=false;if(r.ok){window.CI_SNIPS=r.list;draw();close();ms.textContent='';}else ms.textContent=r.message||'Couldn\u2019t save. Try again.';}).catch(function(){sv.disabled=false;ms.textContent='Couldn\u2019t save (no connection). Try again.';});};
+  draw();})();
 function q(sel){return Array.prototype.slice.call(root.querySelectorAll(sel));}
 q('.plist').forEach(function(box){
   var ul=box.querySelector('ul'),inp=box.querySelector('.add input'),sel=box.querySelector('.add select'),cnt=box.querySelector('[data-count]');
@@ -1480,14 +1548,19 @@ function checking(tr){tr.dataset.busy='1';var s=tr.querySelector('[data-f=state]
 function hdr(){return {'content-type':'application/json','x-ci-csrf':root.dataset.csrf};}
 function paint(st){if(st&&st.channels)lastSt=st;var ch=(st&&st.channels)||{};
   Array.prototype.forEach.call(chBody.rows,function(tr){if(tr.dataset.busy==='1')return;var c=ch[tr.dataset.ch]||{},r=c.row||{};if((r.account||'').indexOf('Account not read (')===0)r={status:r.status,found:r.found,account:'Signed in (name not read yet: press Recheck)'};
-    var stt=r.status||'Off',txt,cls;
-    if(stt==='Off'){txt='Off';cls='off';}else if(stt==='Ready'&&c.groups_error){txt=[r.account,r.found,c.groups_error].filter(Boolean).join(' \u00b7 ');cls='warn';}else if(stt==='Ready'){txt=[r.account,r.found].filter(Boolean).join(' \u00b7 ')||'Connected';cls='ok';}else{txt=stt+(r.account?' ('+r.account+')':'')+(stt==='Signed out'?': sign in on the site, then Recheck':'');cls='warn';}
-    var s=tr.querySelector('[data-f=state]');s.textContent=txt;s.className='state '+cls;
-    Array.prototype.forEach.call(s.parentNode.children,function(el){el.hidden=false;});tr.querySelector('[data-f=id]').textContent=c.home_id||'';
+    // S760 (Christopher: "rows the same height… the text lays out on the same lines"): three fixed lines, never wrapping.
+    var stt=r.status||'Off',txt,cls,meta='',mcls='m meta',acct=String(r.account||''),cut=acct.indexOf(' \u00b7 '),head=cut<0?acct:acct.slice(0,cut),rest=cut<0?'':acct.slice(cut+3),hd=c.home_id||'';
+    if(rest)rest=rest.charAt(0).toUpperCase()+rest.slice(1);
+    if(stt==='Off'){txt='Off';cls='off';meta='Switch it on to use it';}
+    else if(stt==='Ready'){txt=head||'Connected';cls='ok';meta=[rest,hd&&hd!==head?hd:'',r.found].filter(Boolean).join(' \u00b7 ');if(c.groups_error){meta=c.groups_error;mcls+=' warnt';}}
+    else{txt=stt;cls='warn';meta=[acct,stt==='Signed out'?'Sign in on the site, then Recheck':''].filter(Boolean).join(' \u00b7 ');}
+    var s=tr.querySelector('[data-f=state]');s.textContent=txt;s.title=txt;s.className='state '+cls;
+    var mt=tr.querySelector('[data-f=id]');mt.textContent=meta;mt.title=meta;mt.className=mcls;mt.hidden=false;
+    var wh=tr.querySelector('[data-f=who]');if(wh)wh.style.visibility=c.enabled?'visible':'hidden',wh.hidden=false;
     var acts=tr.querySelector('.acts');if(panelOn&&acts&&tr.querySelector('.swc iframe')){acts.innerHTML=c.enabled?'<button type="button" class="btn3" data-act="recheck">Recheck</button>':'';}
     else if(acts&&!acts.querySelector('.addnote')){var on=!!c.enabled;
       acts.innerHTML=on?'<button type="button" class="btn3" data-act="recheck">Recheck</button><button type="button" class="btn3 rm" data-act="remove">Remove</button>':'<button type="button" class="btn3 addc" data-act="add">Add</button>';}
-    if(acts&&c.enabled&&(tr.dataset.ch==='facebook'||tr.dataset.ch==='skool')&&!acts.querySelector('[data-act=groups]')){var gb=document.createElement('button');gb.type='button';gb.className='btn3';gb.dataset.act='groups';gb.textContent='Refresh groups list';gb.title=c.groups_read_at?'Groups list read '+String(c.groups_read_at).slice(0,10):'';acts.appendChild(gb);}});
+    if(acts&&c.enabled&&(tr.dataset.ch==='facebook'||tr.dataset.ch==='skool')&&!acts.querySelector('[data-act=groups]')){var gb=document.createElement('button');gb.type='button';gb.className='btn3';gb.dataset.act='groups';gb.textContent='Refresh groups';gb.title=c.groups_read_at?'Groups list read '+String(c.groups_read_at).slice(0,10):'';acts.appendChild(gb);}});
   var offRows=Array.prototype.filter.call(chBody.rows,function(tr){var c=ch[tr.dataset.ch]||{};return !c.enabled;});
   document.getElementById('ch-addall').hidden=panelOn||!(offRows.length>1&&document.documentElement.getAttribute('data-chimein-connected')==='1');
   drawSwitches(ch);
