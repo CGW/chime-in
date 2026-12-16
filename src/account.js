@@ -1565,12 +1565,14 @@ function checking(tr){tr.dataset.busy='1';var s=tr.querySelector('[data-f=state]
   Array.prototype.forEach.call(s.parentNode.children,function(el){if(el!==s)el.hidden=true;});}
 function hdr(){return {'content-type':'application/json','x-ci-csrf':root.dataset.csrf};}
 function paint(st){if(st&&st.channels)lastSt=st;var ch=(st&&st.channels)||{};
-  Array.prototype.forEach.call(chBody.rows,function(tr){if(tr.dataset.busy==='1')return;var c=ch[tr.dataset.ch]||{},r=c.row||{};if((r.account||'').indexOf('Account not read (')===0)r={status:r.status,found:r.found,account:'Signed in (name not read yet: press Recheck)'};
+  Array.prototype.forEach.call(chBody.rows,function(tr){if(tr.dataset.busy==='1')return;var c=ch[tr.dataset.ch]||{},r=c.row||{};var noName=(r.account||'').indexOf('Account not read (')===0;if(noName)r={status:r.status,found:r.found,account:'Signed in'};
     // S760 (Christopher: "rows the same height… the text lays out on the same lines"): three fixed lines, never wrapping.
     var stt=r.status||'Off',txt,cls,meta='',mcls='m meta',acct=String(r.account||''),cut=acct.indexOf(' \u00b7 '),head=cut<0?acct:acct.slice(0,cut),rest=cut<0?'':acct.slice(cut+3),hd=c.home_id||'';
     if(rest)rest=rest.charAt(0).toUpperCase()+rest.slice(1);
     if(stt==='Off'){txt='Off';cls='off';meta='Switch it on to use it';}
-    else if(stt==='Ready'){txt=head||'Connected';cls='ok';meta=[rest,hd&&hd!==head?hd:'',r.found].filter(Boolean).join(' \u00b7 ');if(c.groups_error){meta=c.groups_error;mcls+=' warnt';}}
+    else if(stt==='Ready'){txt=head||'Connected';cls='ok';meta=[rest,hd&&hd!==head?hd:'',r.found].filter(Boolean).join(' \u00b7 ');
+      // S760: 0.8.3 can't read the Instagram name (fixed in 0.8.4); say so instead of "press Recheck".
+      if(noName){var bv=((st.browsers||[])[0]||{}).version||'';meta=bv&&CI.less(bv,'0.8.4')?'Your name shows after the next extension update (0.8.4)':'Name not read yet: press Recheck';}if(c.groups_error){meta=c.groups_error;mcls+=' warnt';}}
     else{txt=stt;cls='warn';meta=[acct,stt==='Signed out'?'Sign in on the site, then Recheck':''].filter(Boolean).join(' \u00b7 ');}
     var s=tr.querySelector('[data-f=state]');s.textContent=txt;s.title=txt;s.className='state '+cls;
     var mt=tr.querySelector('[data-f=id]');mt.textContent=meta;mt.title=meta;mt.className=mcls;mt.hidden=false;

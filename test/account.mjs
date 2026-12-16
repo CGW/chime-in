@@ -94,6 +94,7 @@ ok("channel line reads like the extension", />Test User · 1,431 followers · 50
   { const fs = await import("node:fs"); const cmp = fs.readFileSync(process.cwd() + "/src/compare.js", "utf8"), acc = fs.readFileSync(process.cwd() + "/src/account.js", "utf8");
     ok("AI risk: new drafts are never offered red (Sonnet after Haiku while 6+); Fix uses Sonnet with what the detector flagged; 'Force it' may trim, with Leave it and Undo (S760)", /if \(mode === "draft"\) for \(let i = 0; i < 2 && best\.score >= 6; i\+\+\) await tryOnce\("sonnet"/.test(cmp) && /mode === "keep" \? "sonnet" : "haiku"/.test(cmp) && /What the AI detector flagged/.test(cmp) && /can_green: canGreen/.test(acc) && /textContent='Force it'/.test(acc) && /textContent='Leave it'/.test(acc) && /textContent='Undo'/.test(acc));
     ok("while rewriting, the box becomes a grey 'Rewriting…' area of the same size and the buttons are off", /function rwOn\(txt\)\{if\(!ta\|\|ov\)return;/.test(acc) && /ta\.style\.display='none'/.test(acc) && /\.rwing\{display:flex/.test(acc) && /then\(function\(d\)\{rwOff\(\);/.test(acc)); }
+  ok("Instagram name not read: says the update fixes it on 0.8.3, press Recheck on 0.8.4+ (S760)", /Your name shows after the next extension update \(0\.8\.4\)/.test(pg) && /CI\.less\(bv,'0\.8\.4'\)/.test(pg));
   j = await sn({ action: "delete", id });
   ok("snippets: delete", j.ok && j.list.length === 0);
   const { riskHtml } = await import(SRC + "/account.js");
