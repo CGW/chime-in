@@ -8,7 +8,7 @@ export const MIN_EXT = "0.7.0";
 // The version live in the Chrome Web Store (S759). Bump it the day a new version is published: browsers below it
 // get the "Update now" banner on the Chime In page and a line in their run email. Never set it ahead of the store
 // (the button would find nothing to install).
-export const LATEST_EXT = "0.8.3";
+export const LATEST_EXT = "0.8.4"; // published 16 Dec 2026 (S760)
 // The extension version that has the one-click "Update now" (older ones are told to restart Chrome).
 export const UPDATE_BTN_EXT = "0.8.4";
 
