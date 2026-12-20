@@ -1139,7 +1139,59 @@ export async function dailySweeps(env, at = new Date()) {
     const run = await startSweep(env, m, plan, st, "daily");
     started.push({ member: r.id, run: run.id, jobs: run.jobs });
   }
+  try { await offlineAlerts(env, at); } catch (e) { console.warn("offline alerts", e && e.message); }
   return started;
+}
+
+// ---------- "Chime In couldn't run" email (20 Dec, Christopher) ----------
+// When a member's extension work (today's run, or replies they approved) has waited OFFLINE_WAIT_MIN with no
+// browser checking in, email them once that day: computer awake, Chrome open, signed in to each site. The work
+// stays queued and runs as soon as Chrome is back; owner test runs never trigger it.
+export const OFFLINE_WAIT_MIN = 30;   // work waiting this long…
+export const OFFLINE_SEEN_MIN = 20;   // …with no browser seen this long (the extension checks in at least every 5 minutes)
+export function offlineEmail(what, skoolCloud) {
+  const subject = "Chime In couldn't run today";
+  const lead = what === "post" ? "Chime In wasn't able to send the replies you approved." : "Your Chime In wasn't able to run today.";
+  const steps = ["Your computer is on and not asleep.", "Google Chrome is open.", "You're signed in to all your social media sites in Chrome (Facebook, Instagram, LinkedIn and the others you use)."];
+  const after = (what === "post" ? "Your approved replies are waiting and go out" : "Chime In picks up where it left off and emails you your list") + " as soon as your computer and Chrome are back on." + (skoolCloud && what !== "post" ? " Skool runs in the cloud, so your Skool cards still come through either way." : "");
+  const text = `${lead} Please check that:\n\n${steps.map((x, i) => `${i + 1}. ${x}`).join("\n")}\n\n${after}`;
+  const html = `<p style="font-size:17px"><b>${lead}</b></p><p>Please check that:</p><ol>${steps.map((x) => `<li>${x}</li>`).join("")}</ol><p>${after}</p>`;
+  return { subject, text, html };
+}
+export async function offlineAlerts(env, at = new Date()) {
+  const db = env.DB;
+  const waitedSince = new Date(at.getTime() - OFFLINE_WAIT_MIN * 60e3).toISOString();
+  const dayAgo = new Date(at.getTime() - DAY).toISOString();
+  const seenSince = new Date(at.getTime() - OFFLINE_SEEN_MIN * 60e3).toISOString();
+  // Work no browser has picked up: never sent, waiting 30+ minutes (and from the last day). Run jobs count only for
+  // runs that email (not owner test runs); approved replies always count.
+  const rows = (await db.prepare(`SELECT j.member_id AS id, MIN(CASE WHEN j.batch LIKE 'post:%' THEN 'post' ELSE 'run' END) AS what FROM ext_jobs j
+    LEFT JOIN sweep_runs r ON j.batch = 'sweep:' || r.id
+    WHERE j.status='pending' AND (j.sent_at IS NULL OR j.sent_at='') AND j.created < ? AND j.created > ?
+      AND j.job NOT LIKE '%"via":"cloud"%' AND j.job NOT LIKE '%"via":"ss"%'
+      AND (j.batch LIKE 'post:%' OR (j.batch LIKE 'sweep:%' AND r.status='running' AND COALESCE(json_extract(r.stats,'$.quiet'),0)=0))
+    GROUP BY j.member_id LIMIT 50`).bind(waitedSince, dayAgo).all().catch(() => ({ results: [] }))).results || [];
+  const sent = [];
+  for (const r of rows) {
+    const seen = await db.prepare("SELECT MAX(last_seen) AS t FROM devices WHERE member_id=?").bind(r.id).first().catch(() => null);
+    if (seen && seen.t && seen.t > seenSince) continue; // a browser is checking in: it's busy, not off
+    const ms = await db.prepare("SELECT json FROM member_settings WHERE member_id=?").bind(r.id).first().catch(() => null);
+    let st; try { st = JSON.parse((ms && ms.json) || "{}"); } catch { st = {}; }
+    const day = at.toLocaleDateString("en-CA", { timeZone: st.timezone || "Europe/Rome" });
+    const claim = await db.prepare("INSERT OR IGNORE INTO offline_alerts (member_id, day, sent) VALUES (?,?,?)").bind(r.id, day, at.toISOString()).run().catch(() => null);
+    if (!claim || !claim.meta || !claim.meta.changes) continue; // once a day
+    const m = await db.prepare("SELECT email FROM members WHERE id=? AND active=1").bind(r.id).first().catch(() => null);
+    if (!m || !m.email || !env.RESEND_API_KEY) continue;
+    const e = offlineEmail(r.what === "post" ? "post" : "run", !!st.skool_cloud);
+    const url = (env.PUBLIC_ORIGIN || "https://chime-in-beta.christopher-ee2.workers.dev") + "/account#channels";
+    await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json" },
+      body: JSON.stringify({ from: env.MAIL_FROM || "Chime In <onboarding@resend.dev>", to: [m.email], subject: e.subject, text: `${e.text}\n\nCheck your channels: ${url}\n\nChime In by Dreamtech`, html: `${e.html}<p><a href="${url}" style="display:inline-block;background:#C2410C;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:700">Check your channels</a></p><p style="color:#888">Chime In by Dreamtech</p>` }),
+    }).catch(() => {});
+    sent.push(r.id);
+  }
+  return sent;
 }
 
 // "Expand the list for today?": read the watched places that today's runs haven't read yet (the plan picks the

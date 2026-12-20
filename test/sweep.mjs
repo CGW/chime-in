@@ -818,3 +818,23 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   ok("Messenger: 'Unread message:' with no words is theirs (shown as something the inbox doesn't preview)", who("facebook", fb, "Jutt Need") === "them");
   const src = (await import("node:fs")).readFileSync(process.cwd() + "/src/sweep.js", "utf8");
   ok("dmInbox drops conversations the user wrote last ('you wrote last') before making cards", /lastSender\(meta\.ch, text, x\.person, myName\)/.test(src) && /"you wrote last"/.test(src) && /inbox doesn't preview/.test(src)); }
+// 20 Dec (Christopher): when the computer is off, email once that day: computer awake, Chrome open, signed in.
+{ const S = await import(SRC + "/sweep.js");
+  const e = S.offlineEmail("run", true);
+  ok("offline email: the three checks, numbered, and that the run picks up when Chrome is back", e.subject === "Chime In couldn't run today" && /1\. Your computer is on and not asleep\.\n2\. Google Chrome is open\.\n3\. You're signed in to all your social media sites/.test(e.text) && /picks up where it left off/.test(e.text) && /Skool runs in the cloud/.test(e.text), e.text);
+  ok("offline email for approved replies says they're waiting", /wasn't able to send the replies you approved/.test(S.offlineEmail("post", false).text) && !/Skool runs in the cloud/.test(S.offlineEmail("post", true).text));
+  const t0 = new Date(Date.now() - 45 * 60e3).toISOString(), old = new Date(Date.now() - 60 * 60e3).toISOString();
+  await DB.prepare("INSERT INTO members (id,key,email,access,active,created) VALUES ('off1','ko','off@example.com','member',1,?)").bind(t0).run();
+  await DB.prepare("INSERT INTO sweep_runs (id,member_id,started,status,stats,kind) VALUES ('roff','off1',?,'running','{}','daily')").bind(t0).run();
+  await DB.prepare("INSERT INTO ext_jobs (id,member_id,batch,job,status,created) VALUES ('joff','off1','sweep:roff','{\"kind\":\"page\",\"url\":\"https://www.facebook.com/\"}','pending',?)").bind(t0).run();
+  await DB.prepare("INSERT INTO devices (id,member_id,token_hash,last_seen) VALUES ('doff','off1','hoff',?)").bind(old).run();
+  const sentMail = []; const f0 = globalThis.fetch; globalThis.fetch = async (u, i) => { if (String(u).includes("resend")) { sentMail.push(JSON.parse(i.body)); return new Response("{}"); } return f0(u, i); };
+  const env2 = { ...env, RESEND_API_KEY: "x" };
+  const a = await S.offlineAlerts(env2);
+  const b = await S.offlineAlerts(env2);
+  ok("offline alert: run work waiting 30+ min, no browser for 20+ min → one email, not two the same day", a.includes("off1") && !b.includes("off1") && sentMail.filter((x) => x.to[0] === "off@example.com").length === 1);
+  await DB.prepare("INSERT INTO members (id,key,email,access,active,created) VALUES ('off2','ko2','on@example.com','member',1,?)").bind(t0).run();
+  await DB.prepare("INSERT INTO ext_jobs (id,member_id,batch,job,status,created) VALUES ('joff2','off2','post:x','{\"kind\":\"comment\"}','pending',?)").bind(t0).run();
+  await DB.prepare("INSERT INTO devices (id,member_id,token_hash,last_seen) VALUES ('doff2','off2','hoff2',?)").bind(new Date().toISOString()).run();
+  ok("offline alert: no email while a browser is checking in (it's busy, not off)", !(await S.offlineAlerts(env2)).includes("off2"));
+  globalThis.fetch = f0; }
