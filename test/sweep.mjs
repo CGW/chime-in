@@ -805,3 +805,16 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   ok("asleepChannels: Skool without the cloud counts as an extension channel", S.asleepChannels({ ch: { skool: { read: 0, dropped: {} } } }).join() === "skool");
   const n = S.computerNote(["facebook", "linkedin"]);
   ok("computerNote names the skipped sites and the rule", /^Facebook and LinkedIn couldn't be read this time: was your computer asleep or Chrome closed\?/.test(n) && /Skool works anytime/.test(n), n); }
+// 20 Dec (Christopher): DM cards only when the other person wrote last, checked in code against the inbox text.
+{ const S = await import(SRC + "/sweep.js");
+  const li = "Open the options list in your conversation with Me and Marcus Hansen\nCaraline Pellatt\nDec 16\nDec 16\n\nSunograph • Atlas of Suno songs\n\n. Press return to go to conversation details\nOpen the options list in your conversation\nSamantha Elizabeth\nDec 15\nDec 15\n\nSamantha: Hey Christopher! Our prices are customized.\n\n. Press return to go to conversation details\nMarco Rossi\nDec 14\n\nYou: Thanks Marco\n";
+  const fb = "Chats\nTosca, Charlie\nCharlie: What ever works\n \n·\n22h\nDonna Kacmar\nYou: That's great!\n \n·\nFollow up?\nJutt Need\nUnread message:\n \n·\n2d\nSyed Sami\nUnread message:\nReacted \n to your message\n \n·\n3d\nMary Judge\n \n·\n4d\n \n·\nReply?\nActive now\nRaffa Coach\nI always suffer a bit in winter.\n \n·\n4d\nNavjot Dhaliwal\nYou: Ciao Navjot";
+  const who = (ch, t, p) => S.lastSender(ch, t, p, "Christopher Grant Ward");
+  ok("LinkedIn: a link the user shared (no name in front) is the user's, not a message waiting on them", who("linkedin", li, "Caraline Pellatt") === "me");
+  ok("LinkedIn: 'Samantha: …' is theirs; 'You: …' is the user's", who("linkedin", li, "Samantha Elizabeth") === "them" && who("linkedin", li, "Marco Rossi") === "me");
+  ok("Messenger: 'You: …' is the user's; plain text and 'Charlie: …' are theirs", who("facebook", fb, "Donna Kacmar") === "me" && who("facebook", fb, "Navjot Dhaliwal") === "me" && who("facebook", fb, "Raffa Coach") === "them" && who("facebook", fb, "Tosca, Charlie") === "them");
+  ok("Messenger: a reaction to the user's message isn't a message waiting on them", who("facebook", fb, "Syed Sami") === "me");
+  ok("Messenger: an empty row doesn't borrow the next person's preview (can't tell → AI's call)", who("facebook", fb, "Mary Judge") === "");
+  ok("Messenger: 'Unread message:' with no words is theirs (shown as something the inbox doesn't preview)", who("facebook", fb, "Jutt Need") === "them");
+  const src = (await import("node:fs")).readFileSync(process.cwd() + "/src/sweep.js", "utf8");
+  ok("dmInbox drops conversations the user wrote last ('you wrote last') before making cards", /lastSender\(meta\.ch, text, x\.person, myName\)/.test(src) && /"you wrote last"/.test(src) && /inbox doesn't preview/.test(src)); }

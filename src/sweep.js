@@ -651,6 +651,43 @@ async function skoolDmThread(env, m, st, meta, r, add) {
   if (!draft || /^SKIP\b/i.test(draft)) { add.dropped["nothing to answer"] = (add.dropped["nothing to answer"] || 0) + 1; return []; }
   return await checkDrafts(env, [{ platform: "skool", community: "Skool messages", kind: "DM", person: meta.person, link: dmLink, channel_id: meta.channel_id, post_date: s(meta.last_at).slice(0, 10), event_at: s(meta.last_at), original: meta.last || (msgs.length ? s(msgs[msgs.length - 1].metadata && msgs[msgs.length - 1].metadata.content) : ""), context: msgs.length > 1 ? `Conversation of ${msgs.length} messages; they wrote last.` : "They wrote last.", draft, tag: "[adds: an answer to someone waiting on you]", bucket: "home", rule: "home", ai_risk: "low" }]);
 }
+// Who wrote last in one inbox row, read from the page text itself (20 Dec, Christopher: DM cards showed
+// conversations where he wrote last: a LinkedIn link he shared had no "You:" in front, and the AI took it for
+// theirs). Returns "them", "me" or "" (can't tell). LinkedIn puts the sender's first name before every message
+// from the other person ("Samantha: …"); a line with no name (a link or file preview) is the user's own. Messenger
+// and Instagram show "You: …" for the user's own messages and nothing for theirs. A reaction is never a message.
+const DATEISH = /^(\d{1,2}[:.]\d{2}\s*(am|pm)?|\d+\s*(m|h|d|w|min|mins|hr|hrs|wk|wks|y)|now|just now|yesterday|ieri|today|oggi|(mon|tue|wed|thu|fri|sat|sun)[a-z]*|(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(,\s*\d{4})?|\d{1,2}\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|\d{1,2}\/\d{1,2}(\/\d{2,4})?|·|active now|follow up\?|reply\?|unread|seen|sent|delivered)$/i;
+export function inboxRow(text, person, ch = "") {
+  const t = s(text), p = s(person).trim();
+  if (!p) return null;
+  let i = t.indexOf(p);
+  if (i < 0) { const first = p.split(/\s+/)[0]; if (first.length < 3) return null; const re = new RegExp("(^|\\n)" + first.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[^\\n]*\\n"); const mm = re.exec(t); if (!mm) return null; i = mm.index + mm[1].length; }
+  const lines = t.slice(i).split("\n").slice(1, 9).map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
+  const out = [];
+  const TIME = /^(\d{1,2}[:.]\d{2}\s*(am|pm)?|\d+\s*(m|h|d|w|min|mins|hr|hrs|wk|wks|y)|now|yesterday|ieri)$/i;
+  const nameish = (l) => /^[A-Z][^:]{1,40}$/.test(l) && !DATEISH.test(l) && !/^(Reacted|Liked|Sent|Shared|Replied|Unsent|Missed|Voice|Photo|Video|Sticker|GIF)\b/i.test(l);
+  for (const l of lines) {
+    if (/press return to go to conversation|open the options list/i.test(l)) break;
+    // A new row starts at the next name: after the preview, or (Messenger, Instagram) after the row's time.
+    if (out.length && nameish(l) && (out.some((x) => !DATEISH.test(x)) || (ch !== "linkedin" && out.some((x) => TIME.test(x))))) break;
+    out.push(l);
+  }
+  return out;
+}
+export function lastSender(ch, text, person, myName) {
+  const rows = inboxRow(text, person, ch);
+  if (!rows || !rows.length) return "";
+  const me = [s(myName).trim(), s(myName).trim().split(/\s+/)[0]].filter((x) => x.length > 1);
+  const msg = rows.filter((l) => !DATEISH.test(l));
+  const all = rows.join("\n");
+  if (/(^|\n)\s*(You|Tu|Hai|Tú|Vous)\s*:|(^|\n)\s*You (sent|replied|reacted|shared|liked)\b|(^|\n)\s*(Sent|Seen|Delivered|Inviato|Visualizzato)\b/i.test(all)) return "me";
+  if (me.some((n) => msg.some((l) => l.toLowerCase().startsWith(n.toLowerCase() + ":")))) return "me";
+  if (/(^|\n)\s*reacted\b[\s\S]{0,40}\bto your message/i.test(all) && !msg.some((l) => !/reacted|to your message|unread message:?/i.test(l))) return "me";
+  const first = s(person).trim().split(/\s+/)[0].toLowerCase();
+  const head = (msg[0] || "").toLowerCase();
+  if (ch === "linkedin") return first && (head.startsWith(first + ":") || head.startsWith(first + " sent") || head.startsWith(first + " shared")) ? "them" : (/^[^:]{2,30}:/.test(head) ? "them" : "me");
+  return msg.length ? "them" : "";
+}
 // Instagram, LinkedIn, Facebook inboxes: who is waiting on them (from the inbox list). Inbox previews are too
 // short to answer well, so these are "write it yourself" cards that open the conversation.
 async function dmInbox(env, m, st, meta, job, r, add) {
@@ -672,12 +709,15 @@ async function dmInbox(env, m, st, meta, job, r, add) {
   const w0 = (parseJson(out.text).waiting || []).slice(0, 6);
   // The same freshness rule in code: a message known to be older than FRESH_DAYS never becomes a card.
   const w = w0.filter((x) => { const d = parseFloat(x.days); const bad = isFinite(d) && d > FRESH_DAYS; if (bad) add.dropped[OLD] = (add.dropped[OLD] || 0) + 1; return !bad; });
+  // The AI's pick is checked against the inbox text: only conversations where the other person wrote last stay.
+  const w1 = w.filter((x) => { const who = lastSender(meta.ch, text, x.person, myName); if (who === "me") { add.dropped["you wrote last"] = (add.dropped["you wrote last"] || 0) + 1; return false; } x.unseen = /^unread message:?$/i.test(s(x.preview).trim()) || !s(x.preview).trim(); return true; });
+  w.length = 0; w.push(...w1);
   add.found = w.length;
   if (!w.length) { add.dropped["no messages waiting on you"] = 1; return []; }
   // No usable L number: the conversation whose inbox line shows the person's name (11 Dec, Christopher: a LinkedIn DM
   // card opened the inbox, not the conversation).
   const byName = (nm) => { const n = s(nm).toLowerCase().trim(); if (!n) return ""; const hit = links.find((l) => l.toLowerCase().includes(n)) || links.find((l) => n.split(/\s+/)[0].length > 2 && l.toLowerCase().includes(" " + n.split(/\s+/)[0])); return hit ? hit.split(" ")[1] : ""; };
-  return w.map((x) => { const li = /^\[?L(\d+)\]?$/.exec(s(x.link).trim()); const link = li && links[+li[1]] ? links[+li[1]].split(" ")[1] : byName(x.person) || job.url; return { status: "write-it-yourself", platform: meta.ch, community: LABEL[meta.ch] + " messages", kind: "DM", person: s(x.person).slice(0, 80), link, original: s(x.preview).slice(0, 500), ...(isFinite(parseFloat(x.days)) ? { event_at: new Date(Date.now() - parseFloat(x.days) * 864e5).toISOString() } : {}), context: `Waiting on you${x.when ? " since " + s(x.when) : ""}. Open the conversation to read it all and answer.`, draft: "", bucket: "home", rule: "home", ai_risk: "low" }; });
+  return w.map((x) => { const li = /^\[?L(\d+)\]?$/.exec(s(x.link).trim()); const link = li && links[+li[1]] ? links[+li[1]].split(" ")[1] : byName(x.person) || job.url; return { status: "write-it-yourself", platform: meta.ch, community: LABEL[meta.ch] + " messages", kind: "DM", person: s(x.person).slice(0, 80), link, original: x.unseen ? "(They sent something the inbox doesn't preview: a photo, voice note, sticker or link.)" : s(x.preview).slice(0, 500), ...(isFinite(parseFloat(x.days)) ? { event_at: new Date(Date.now() - parseFloat(x.days) * 864e5).toISOString() } : {}), context: `Waiting on you${x.when ? " since " + s(x.when) : ""}. Open the conversation to read it all and answer.`, draft: "", bucket: "home", rule: "home", ai_risk: "low" }; });
 }
 
 // ---------- promos ----------
