@@ -136,9 +136,15 @@ export async function startSweep(env, m, plan, st, kind = "rerun", opts = {}) {
   const jobs = sweepJobs({ ...plan, channels: on, fb_posts: verAtLeast(extVer, "0.8.0"), fb_data: fbData, no_window: verAtLeast(extVer, "0.8.3"), yt_studio: verAtLeast(extVer, YT_STUDIO_EXT) }, st);
   // S759: planned for 0.8.3+ (no windows) → every read goes to a browser that has it, never an older one on the same account.
   if (verAtLeast(extVer, "0.8.3")) for (const j of jobs) if (!j.via && !(j.min_version && verAtLeast(j.min_version, "0.8.3"))) j.min_version = "0.8.3";
+  // Sites that asked us to slow down (src/throttle.js): paused ones read nothing, slowed ones read less.
+  const { slowJobs } = await import("./throttle.js");
+  const slow = slowJobs(jobs, st);
+  jobs.length = 0; jobs.push(...slow.jobs);
   const ids = await queueJobs(env, m.id, jobs, "sweep:" + id);
   const stats = { ch: {}, likes: [], ...(skoolCloud && on.includes("skool") ? { skool_cloud: true } : {}), ...(opts.quiet ? { quiet: true } : {}) };
   for (const c of plan.channels || []) stats.ch[c] = { read: 0, failed: 0, found: 0, kept: 0, dropped: {} };
+  for (const [c, until] of Object.entries(slow.held)) if (stats.ch[c]) stats.ch[c].dropped[`paused: ${LABEL[c] || c} asked us to slow down (until ${(() => { try { return new Date(until).toLocaleString("en-US", { timeZone: st.timezone || "Europe/Rome", weekday: "short", hour: "numeric", minute: "2-digit" }); } catch { return until; } })()})`] = 1;
+  for (const [c, n] of Object.entries(slow.cut)) if (stats.ch[c] && n.to < n.from) stats.ch[c].dropped[`slowed down: ${n.to} of ${n.from} places read after a warning from ${LABEL[c] || c}`] = n.from - n.to;
   for (const c of noGroups) if (stats.ch[c]) { stats.ch[c].nogroups = 1; const ge = ext.channels && ext.channels[c] && ext.channels[c].groups_error; if (ge) stats.ch[c].groups_error = s(ge).slice(0, 300); }
   if (noGroups.length) await askGroupList(env, m.id, noGroups).catch(() => {});
   // Promos: groups whose rules allow a promo today (at most 3 a run), drafted when the reading is done.
@@ -1015,7 +1021,7 @@ export const COMPUTER_RULE = "Skool runs in the cloud through Skoolgrades, so it
 const CLOUD_CH = new Set(["skool", "substack"]);
 // Channels the extension should have read but didn't (nothing read, not switched off): most often a sleeping computer.
 export function asleepChannels(stats) {
-  return Object.entries((stats && stats.ch) || {}).filter(([ch, c]) => !(CLOUD_CH.has(ch) && (ch !== "skool" || stats.skool_cloud)) && c && c.read === 0 && !c.nogroups && !Object.keys(c.dropped || {}).some((k) => /switched off/i.test(k))).map(([ch]) => ch);
+  return Object.entries((stats && stats.ch) || {}).filter(([ch, c]) => !(CLOUD_CH.has(ch) && (ch !== "skool" || stats.skool_cloud)) && c && c.read === 0 && !c.nogroups && !Object.keys(c.dropped || {}).some((k) => /switched off|asked us to slow down/i.test(k))).map(([ch]) => ch);
 }
 // "Your list is ready": so they can close the tab and come back.
 async function newestExtVersion(env, memberId) {

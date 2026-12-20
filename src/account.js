@@ -684,7 +684,7 @@ async function postedToday(env, m, p) {
 async function canPostFor(env, m, p) {
   const { settings: st } = await getSettings(env, m.id);
   if (!pfm(st, p)) return false;
-  if (POST_PER_DAY[p] && (await postedToday(env, m, p)) >= POST_PER_DAY[p]) return "limit";
+  if (POST_PER_DAY[p]) { const { postsPerDay } = await import("./throttle.js"); const cap = postsPerDay(st, p); if ((await postedToday(env, m, p)) >= cap) return "limit"; }
   const ext = await extStatus(env, m).catch(() => null);
   const v = s(ext && ext.browsers && ext.browsers[0] && ext.browsers[0].version);
   const { versionLess } = await import("./work.js");

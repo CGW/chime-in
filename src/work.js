@@ -67,7 +67,10 @@ async function handleWork2(env, request, m, b, dev) {
   // gets jobs for the channels it has switched on, so a copy with a channel off never takes (and fails) them.
   let mine = null;
   if (dev && dev.id) { try { mine = new Set((await db.prepare("SELECT channel FROM device_channels WHERE device_id=? AND enabled=1").bind(dev.id).all()).results.map((x) => x.channel)); } catch { mine = null; } }
-  rows = rows.filter((r) => { let j = {}; try { j = JSON.parse(r.job); } catch {} const c = chOf(j.url); return j.via !== "cloud" && j.via !== "ss" && !(j.min_version && versionLess(ver, j.min_version)) && !(paused.size && paused.has(c)) && !(mine && c && !mine.has(c)); });
+  // A channel this member's site asked us to slow down on waits out its pause (src/throttle.js).
+  let held = new Set();
+  try { const ms = await db.prepare("SELECT json FROM member_settings WHERE member_id=?").bind(m.id).first(); const st = JSON.parse((ms && ms.json) || "{}"); const { levelOf } = await import("./throttle.js"); held = new Set(Object.keys(st.throttle || {}).filter((c) => levelOf(st, c).held_until)); } catch { held = new Set(); }
+  rows = rows.filter((r) => { let j = {}; try { j = JSON.parse(r.job); } catch {} const c = chOf(j.url); return j.via !== "cloud" && j.via !== "ss" && !(j.min_version && versionLess(ver, j.min_version)) && !(paused.size && paused.has(c)) && !(held.size && held.has(c)) && !(mine && c && !mine.has(c)); });
   if (rows.length) await db.batch(rows.map((r) => db.prepare("UPDATE ext_jobs SET status='sent', sent_at=?, tries=tries+1 WHERE id=?").bind(now(), r.id)));
   return { jobs: rows.map((r) => ({ id: r.id, ...JSON.parse(r.job) })) };
 }
@@ -86,6 +89,8 @@ export async function saveResult(env, m, r) {
       const trace = (b) => { try { const pg = JSON.parse(s(b)); if (pg && typeof pg === "object" && !Array.isArray(pg) && ("text" in pg || "links" in pg)) return JSON.stringify({ url: s(pg.url).slice(0, 300), title: s(pg.title).slice(0, 200), text_len: s(pg.text).length, text: s(pg.text).slice(0, 1500), links: (pg.links || []).length, posts: Array.isArray(pg.posts) ? pg.posts.length : undefined, data_blocks: (pg.data || []).length, hidden: pg.hidden === true ? true : undefined, hidden_try: pg.hidden_try || undefined, fbdata: pg.fbdata ? { ok: !!pg.fbdata.ok, pages: pg.fbdata.pages, error: pg.fbdata.error } : undefined, igdata: pg.igdata ? { ok: !!pg.igdata.ok, posts: Array.isArray(pg.igdata.posts) ? pg.igdata.posts.length : undefined, comments: pg.igdata.comments, error: pg.igdata.error } : undefined }); } catch (e) { /* not page JSON */ } return s(b).slice(0, 2000); };
       const keep = row && /^(sweep|find):/.test(s(row.batch)) ? JSON.stringify({ ...r, body: trace(r.body) }) : JSON.stringify(r).slice(0, 1_800_000);
       await db.prepare("UPDATE ext_jobs SET status=?, result=?, done_at=? WHERE id=? AND member_id=?").bind(ok ? "done" : "failed", keep, now(), s(r.id), m.id).run();
+      // A site asked us to slow down (20 Dec): slow that channel, stop this run's other reads there, email once.
+      if (row) { try { const { noteThrottle } = await import("./throttle.js"); await noteThrottle(env, m, row, r, chOf); } catch (e) { console.warn("throttle", e && e.message); } }
       // A reading job of an app sweep: Chime In reads it, picks and drafts (src/sweep.js).
       if (row && s(row.batch).startsWith("sweep:")) { try { await sweepResult(env, m, row, r); } catch (e) { console.warn("sweep", e && e.message); } return; }
       // Setup's "find my accounts" (src/findme.js).

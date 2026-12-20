@@ -838,3 +838,38 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   await DB.prepare("INSERT INTO devices (id,member_id,token_hash,last_seen) VALUES ('doff2','off2','hoff2',?)").bind(new Date().toISOString()).run();
   ok("offline alert: no email while a browser is checking in (it's busy, not off)", !(await S.offlineAlerts(env2)).includes("off2"));
   globalThis.fetch = f0; }
+// 20 Dec (Christopher): a site that asks us to slow down → pause, then half (then a quarter), email the new numbers.
+{ const T = await import(SRC + "/throttle.js");
+  ok("throttle: 429, Facebook's block page, Instagram's 'try again later', a data-reader rate-limit error are warnings", !!T.throttleSign("facebook", { status: 429 }) && !!T.throttleSign("facebook", { body: JSON.stringify({ text: "You're Temporarily Blocked\nIt looks like you were misusing this feature by going too fast." }) }) && !!T.throttleSign("instagram", { body: JSON.stringify({ text: "Try Again Later\nWe limit how often you can do certain things on Instagram to protect our community." }) }) && !!T.throttleSign("facebook", { body: JSON.stringify({ text: "x".repeat(3000), fbdata: { ok: false, error: "Rate limit exceeded" } }) }));
+  ok("throttle: a long feed where someone writes 'try again later' is not a warning", !T.throttleSign("instagram", { body: JSON.stringify({ text: "Great post! I'll try again later with the new settings. " + "x".repeat(3000) }) }) && !T.throttleSign("facebook", { status: 200, body: JSON.stringify({ text: "a normal group feed" }) }));
+  const st = {}; const t0 = Date.parse("2026-12-20T08:00:00Z");
+  const e1 = T.bump(st, "facebook", "Facebook answered 429", t0);
+  ok("throttle: first warning → level 1, paused 12 hours; a second warning during the pause doesn't email again", e1.level === 1 && e1.until === "2026-12-20T20:00:00.000Z" && T.bump(st, "facebook", "again", t0 + 3600e3) === null);
+  ok("throttle: posting for you is 0 while paused, then 5 a day on Facebook (was 10), 2 on Instagram (was 5)", T.postsPerDay(st, "facebook", t0 + 3600e3) === 0 && T.postsPerDay(st, "facebook", t0 + 13 * 3600e3) === 5 && T.scaled(5, 0.5) === 2);
+  const e2 = T.bump(st, "facebook", "again", t0 + 13 * 3600e3);
+  ok("throttle: a warning after the pause → level 2 (a quarter), paused 24 hours", e2.level === 2 && T.postsPerDay(st, "facebook", t0 + 38 * 3600e3) === 2);
+  ok("throttle: 7 quiet days → back up one level", T.levelOf(st, "facebook", t0 + 13 * 3600e3 + 8 * 864e5).level === 1);
+  const jobs = [{ kind: "page", url: "https://www.facebook.com/me", meta: { ch: "facebook", home: true } }].concat(Array.from({ length: 8 }, (_, i) => ({ kind: "page", url: "https://www.facebook.com/groups/" + i, scrolls: 4, fbdata: { pause: [2500, 4500], max: 40 }, meta: { ch: "facebook", home: false } })), [{ kind: "fetch", url: "https://www.skool.com/x", meta: { ch: "skool" } }]);
+  const one = { throttle: { facebook: { level: 1, at: new Date(t0).toISOString(), until: new Date(t0 + 12 * 3600e3).toISOString() } } };
+  const held = T.slowJobs(jobs, one, t0 + 3600e3);
+  ok("throttle: while paused, that site reads nothing; other sites carry on", held.jobs.length === 1 && held.jobs[0].meta.ch === "skool" && !!held.held.facebook);
+  const slow = T.slowJobs(jobs, one, t0 + 13 * 3600e3);
+  const fbj = slow.jobs.filter((j) => j.meta.ch === "facebook");
+  ok("throttle: after the pause, own page always + half the groups (4 of 8), half the scrolling, twice the pause", fbj.length === 5 && fbj[0].meta.home && slow.cut.facebook.to === 4 && fbj[1].scrolls === 2 && fbj[1].fbdata.pause[0] === 5000 && fbj[1].fbdata.max === 20);
+  const mail = T.slowEmail("facebook", e1, { reads: 8, tz: "Europe/Rome" });
+  ok("throttle email: says the site asked to slow down, the pause, and the new numbers beside the old", /^Chime In slowed down on Facebook$/.test(mail.subject) && /Facebook asked us to slow down/.test(mail.text) && /Facebook places read each run: 4 \(was 8\)/.test(mail.text) && /replies posted for you each day: 5 \(was 10\)/.test(mail.text) && /about 7 seconds \(was about 3.5 seconds\)/.test(mail.text) && /steps back up by itself/.test(mail.text), mail.text);
+  const src = (await import("node:fs")).readFileSync(process.cwd() + "/src/work.js", "utf8");
+  ok("throttle: every result is checked; a paused site's jobs wait", /noteThrottle\(env, m, row, r, chOf\)/.test(src) && /held\.has\(c\)/.test(src)); }
+{ const { saveResult } = await import(SRC + "/work.js");
+  const t = new Date().toISOString();
+  await DB.prepare("INSERT INTO members (id,key,email,access,active,created) VALUES ('thr1','kt','thr@example.com','member',1,?)").bind(t).run();
+  await DB.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES ('thr1',?,?)").bind(JSON.stringify({ timezone: "Europe/Rome" }), t).run();
+  await DB.prepare("INSERT INTO sweep_runs (id,member_id,started,status,stats,kind) VALUES ('rthr','thr1',?,'running',?,'daily')").bind(t, JSON.stringify({ ch: { facebook: { read: 0, failed: 0, found: 0, kept: 0, dropped: {} } } })).run();
+  for (const i of [1, 2, 3]) await DB.prepare("INSERT INTO ext_jobs (id,member_id,batch,job,status,created) VALUES (?,?,?,?,?,?)").bind("jt" + i, "thr1", "sweep:rthr", JSON.stringify({ kind: "page", url: "https://www.facebook.com/groups/" + i, meta: { ch: "facebook", home: false, step: "text" } }), i === 1 ? "sent" : "pending", t).run();
+  const mails = []; const f0 = globalThis.fetch; globalThis.fetch = async (u, i) => { if (String(u).includes("resend")) { mails.push(JSON.parse(i.body)); return new Response("{}"); } return f0(u, i); };
+  const env3 = { ...env, RESEND_API_KEY: "x" };
+  await saveResult(env3, { id: "thr1" }, { id: "jt1", ok: false, status: 429, error: "Facebook answered 429" });
+  const st = JSON.parse((await DB.prepare("SELECT json FROM member_settings WHERE member_id='thr1'").first()).json);
+  const left = (await DB.prepare("SELECT COUNT(*) AS n FROM ext_jobs WHERE batch='sweep:rthr' AND status IN ('pending','sent')").first()).n;
+  ok("throttle end to end: a 429 slows Facebook to level 1, stops this run's other Facebook reads, emails the new numbers (3 → 1 places)", st.throttle && st.throttle.facebook.level === 1 && left === 0 && mails.filter((x) => /slowed down/.test(x.subject)).length === 1 && /Facebook places read each run: 1 \(was 3\)/.test(mails.find((x) => /slowed down/.test(x.subject)).text) && !/asleep/.test((mails.find((x) => !/slowed down/.test(x.subject)) || { text: "" }).text), JSON.stringify({ st: st.throttle, left, n: mails.length }));
+  globalThis.fetch = f0; }
