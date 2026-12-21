@@ -929,3 +929,7 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   st = await gf.autoPick(env, { id: "mg1" }, st);
   ok("autoPick: confirmed groups always watched, even low-fit ones; picks fill only the room left (15 a site)", st.watch.facebook.includes("fb19") && st.watch.facebook.includes("fb18") && st.watch.facebook.length <= 15 && st.auto_watch.facebook.length === 13, JSON.stringify(st.watch.facebook));
   ok("autoPick: a confirmed group gone from their list is unconfirmed and kept for the run email", !st.confirmed.facebook.includes("gone1") && st.confirmed_lost.length === 1 && st.confirmed_lost[0].name === "Old Gone Group" && !st.watch.facebook.includes("gone1")); }
+// 21 Dec: LinkedIn's feed isn't read (empty in a background tab every run); notifications and messages still are.
+{ const S = await import(SRC + "/sweep.js");
+  const j = S.sweepJobs({ channels: ["linkedin"], home: [{ platform: "linkedin", id: "in/cgward" }], check_today: [], feeds: ["linkedin"] }, {});
+  ok("LinkedIn: notifications and messages read, the feed not", j.some((x) => /linkedin\.com\/notifications/.test(x.url)) && j.some((x) => /linkedin\.com\/messaging/.test(x.url)) && !j.some((x) => /linkedin\.com\/feed\/$/.test(x.url)), JSON.stringify(j.map((x) => x.url))); }
