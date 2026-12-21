@@ -73,9 +73,22 @@ export async function autoPick(env, m, st) {
     // open come first. Nothing is skipped for not being visited (Christopher: they may have joined a group exactly
     // because their customers are there, and never open it themselves: that's the group Chime In should cover).
     const groups = ((await db.prepare("SELECT group_id, name, fit, COALESCE(last_visit,0) AS last_visit FROM member_groups WHERE member_id=? AND channel=? AND COALESCE(admin,0)=0 ORDER BY fit DESC, last_visit DESC, members DESC, name").bind(m.id, p).all().catch(() => db.prepare("SELECT group_id, name, fit FROM member_groups WHERE member_id=? AND channel=? AND COALESCE(admin,0)=0 ORDER BY fit DESC, members DESC, name").bind(m.id, p).all()).catch(() => ({ results: [] }))).results || []);
+    // 0.8.5 Your groups: a confirmed group gone from their joined list is unconfirmed, and named once in the next run
+    // email (confirmed_lost). Only when we hold a list for this site (a partial re-read never deletes rows: src/ext.js).
+    if (groups.length && next.confirmed && (next.confirmed[p] || []).length) {
+      const have = new Set(groups.map((g) => String(g.group_id)));
+      const gone = next.confirmed[p].map(String).filter((id) => !have.has(id));
+      if (gone.length) {
+        next.confirmed_lost = (next.confirmed_lost || []).concat(gone.map((id) => ({ platform: p, id, name: String(((next.confirmed_names || {})[p] || {})[id] || id) }))).slice(-20);
+        next.confirmed[p] = next.confirmed[p].map(String).filter((id) => have.has(id));
+        next.keep_watch[p] = (next.keep_watch[p] || []).map(String).filter((id) => !gone.includes(id));
+        next.watch[p] = (next.watch[p] || []).map(String).filter((id) => !gone.includes(id));
+      }
+    }
     if (!groups.some((g) => g.fit != null && g.fit >= 0)) continue; // nothing scored yet: leave their ticks as they are
     const known = new Set(groups.map((g) => String(g.group_id)));
-    const keep = ((next.keep_watch[p] || []).map(String));
+    // Confirmed groups (their own pick) always stay watched and fill the site's room first; picks fill what's left.
+    const keep = [...new Set(((next.confirmed || {})[p] || []).map(String).concat((next.keep_watch[p] || []).map(String)))];
     const no = new Set((next.unwatch[p] || []).map(String).concat((next.home || {})[p] || []).map(String));
     const oldAuto = new Set((next.auto_watch[p] || []).map(String));
     // Learn: picks that keep giving nothing make room (never their own ticks).

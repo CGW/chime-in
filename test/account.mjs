@@ -455,3 +455,29 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
     ok("DM card on the list: the link says 'Open the conversation' and the security reason is shown; approve says Approving… (S757)", /dm: isDmCard\(o\), why: isDmCard\(o\) \? DM_WHY/.test(src) && /d\.copy\.dm\?'Open the conversation ↗'/.test(src) && /d\.copy\.why\?' '\+d\.copy\.why/.test(src) && /what==='approve'\?\(card\.dataset\.post==='1'\?'Posting…':'Saving…'\)/.test(src)); }
   ok("approving an Instagram DM explains why it's copied, not sent", /Instagram's security watches for messages sent by apps and can restrict your account/.test(DM_COPY("instagram")) && /Open the conversation/.test(DM_COPY("facebook")));
 }
+// 0.8.5 Your groups: confirm 5–7 per site; runs read them first.
+{ const G = await import(process.cwd() + "/src/mygroups.js");
+  const tokG = "ws_" + "g".repeat(32);
+  await DB.prepare("INSERT INTO web_sessions (hash,member_id,kind,expires,created) VALUES (?,?,?,?,?)").bind(await sha(tokG), "m1", "setup", Date.now() + 1e9, new Date().toISOString()).run();
+  const ck = { cookie: "ci_setup=" + tokG };
+  const csrf = ((await (await worker.fetch(new Request(O + "/account", { headers: ck }), env)).text()).match(/data-csrf="([a-f0-9]+)"/) || [])[1];
+  await DB.prepare("INSERT INTO member_groups (member_id,channel,group_id,name,url,members,fit) VALUES ('m1','facebook','f1','Coaches FB','',9000,9),('m1','facebook','f2','Photo Biz','',500,7),('m1','facebook','f3','Pet Pros','',800,5),('m1','facebook','f9','Pet Photographers Mastermind (closed)','',5000,10)").run();
+  const pg = await (await worker.fetch(new Request(O + "/account", { headers: ck }), env)).text();
+  ok("app: banner 'Pick the groups Chime In reads every day' until they confirm, and the Your groups picker on Targets", /id="mg-banner"/.test(pg) && /Pick the groups Chime In reads every day/.test(pg) && /class="mg" data-csrf=/.test(pg));
+  const gq = await (await worker.fetch(new Request(O + "/account/groups", { headers: { ...ck, "x-ci-csrf": csrf } }), env)).json();
+  ok("picker data: best fit first per site, dead groups left out, a one-line why", gq.max === 7 && gq.sites.facebook.groups[0].id === "f1" && /Strong match/.test(gq.sites.facebook.groups[0].why) && !gq.sites.facebook.groups.some((g) => g.id === "f9") && gq.sites.skool.groups.length === 2, JSON.stringify(gq).slice(0, 300));
+  const sr = await (await worker.fetch(new Request(O + "/account/groups?site=facebook&q=pet", { headers: { ...ck, "x-ci-csrf": csrf } }), env)).json();
+  ok("Show more groups: searches the full list by name", sr.sites.facebook.groups.length === 2 && !sr.sites.skool, JSON.stringify(sr));
+  const bad = await worker.fetch(new Request(O + "/account/groups/confirm", { method: "POST", headers: { ...ck, origin: O, "content-type": "application/json", "x-ci-csrf": "nope" }, body: "{}" }), env);
+  ok("saving needs the page's token", bad.status === 403);
+  const sv = await (await worker.fetch(new Request(O + "/account/groups/confirm", { method: "POST", headers: { ...ck, origin: O, "content-type": "application/json", "x-ci-csrf": csrf }, body: JSON.stringify({ facebook: ["f1", "f2", "nope"], skool: ["aimoneylab"] }) }), env)).json();
+  const st = JSON.parse((await DB.prepare("SELECT json FROM member_settings WHERE member_id='m1'").first()).json);
+  ok("confirmed saved: unknown ids dropped, confirmed groups watched and kept, timestamp set", sv.ok && st.confirmed.facebook.join() === "f1,f2" && st.confirmed.skool.join() === "aimoneylab" && st.watch.facebook.includes("f2") && st.keep_watch.skool.includes("aimoneylab") && !!st.groups_confirmed_at, JSON.stringify(st.confirmed));
+  const pg2 = await (await worker.fetch(new Request(O + "/account", { headers: ck }), env)).text();
+  ok("banner gone once confirmed", !/id="mg-banner"/.test(pg2));
+  const known = { facebook: new Map(Array.from({ length: 9 }, (_, i) => ["g" + i, "G" + i])) };
+  ok("at most 7 per site", /at most 7 Facebook/.test(G.applyConfirmed({}, { facebook: [...known.facebook.keys()] }, known).error) && !G.applyConfirmed({}, { facebook: ["g0", "g1", "g2", "g3", "g4", "g5", "g6"] }, known).error);
+  const order = G.confirmedFirst([{ platform: "facebook", id: "a" }, { platform: "facebook", id: "b" }, { platform: "facebook", id: "c" }], { confirmed: { facebook: ["c"] } });
+  ok("confirmedFirst: confirmed groups lead their site's list, the rest keep their order", order.map((x) => x.id).join() === "c,a,b");
+  const sp = await (await worker.fetch(new Request(O + "/setup/launch", { headers: ck }), env)).text();
+  ok("setup step 5 shows the Your groups picker", /class="mg" data-csrf=/.test(sp) && /Save my groups/.test(sp)); }

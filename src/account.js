@@ -13,6 +13,7 @@ import { call as askClaude, judge, WARN_AT, humanize, system as voiceSystem } fr
 import { queueJobs, skoolPostUrl } from "./work.js";
 import { startSweep, expandSweep } from "./sweep.js";
 import { todayPlan } from "./beta.js";
+import { groupChoices, saveConfirmed, myGroupsBox, MYGROUPS_JS, MYGROUPS_CSS } from "./mygroups.js";
 
 const s = (v) => (v === undefined || v === null ? "" : String(v));
 const esc = (x) => s(x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -101,6 +102,18 @@ async function handleAccount2(request, env, url, path, m) {
   }
   if (path === "/account" && request.method === "GET") return accountPage(env, url, m);
   if (path === "/account/save" && request.method === "POST") return accountSave(request, env, url, m);
+  // Your groups (0.8.5): the picker's data, and saving the confirmed list (at most 7 per site).
+  if (path === "/account/groups" && request.method === "GET") {
+    if (request.headers.get("x-ci-csrf") !== (await csrfFor(m._setupTok))) return json({ error: "bad_token", message: "This page is out of date. Reload it and try again." }, 403);
+    const { settings: st } = await getSettings(env, m.id);
+    return json(await groupChoices(env, m, st, { site: s(url.searchParams.get("site")), q: s(url.searchParams.get("q")).trim() }));
+  }
+  if (path === "/account/groups/confirm" && request.method === "POST") {
+    if (!sameOrigin(request, url) || request.headers.get("x-ci-csrf") !== (await csrfFor(m._setupTok))) return json({ error: "bad_token", message: "This page is out of date. Reload it and try again." }, 403);
+    let body = {}; try { body = await request.json(); } catch { body = {}; }
+    const { settings: st } = await getSettings(env, m.id);
+    return json(await saveConfirmed(env, m, st, body));
+  }
   if (path === "/account/targets/pick" && request.method === "POST") {
     // Targets opened with groups not yet scored or picked: do it now instead of waiting for the next run.
     if (!sameOrigin(request, url) || request.headers.get("x-ci-csrf") !== (await csrfFor(m._setupTok))) return json({ error: "bad_token" }, 403);
@@ -563,6 +576,7 @@ async function accountPage(env, url, m) {
 <dialog id="fb-dlg" class="dlg"><h2>Heads up</h2><p>Scanning Facebook requires opening some windows in your browser. If you see small windows pop up for a moment, this is normal: Chime In is reading your groups, and they close by themselves.</p><div class="dbtns"><button type="button" class="btn3 addc" id="fb-ok">Got it</button></div></dialog>
 <main id="acct" data-latest="${esc(m.access === "owner" && /^\d+\.\d+\.\d+$/.test(url.searchParams.get("pretend_latest") || "") ? url.searchParams.get("pretend_latest") : LATEST_EXT)}" data-csrf="${esc(csrf)}" data-email="${esc(m.email)}" data-run="${esc((await runStatus(env, m)).status)}">
 <div class="extupd" id="ext-upd" role="status" hidden><div><b>Your Chime In extension needs an update</b> <span class="m" id="ext-upd-v"></span></div><div class="extupd-r" id="ext-upd-r"></div></div>
+${!st.groups_confirmed_at && groups.some((g) => g.channel === "facebook" || g.channel === "skool") ? `<div class="rn-banner" id="mg-banner"><b>Pick the groups Chime In reads every day.</b> Tick 5 to 7 Skool and Facebook groups where your customers ask questions, and Chime In reads them first on every run.<div><a class="rerunb" href="#targets" data-go="targets">Pick my groups</a></div></div>` : ""}
 <div class="page" data-page="list">${listPage(drafts, st.timezone, homeKeys(st, groups), { ...(m.access === "owner" ? { today: false, left: 99 } : await rerunUse(env, m, st.timezone)), next: nextRunText(st), cloud: cloudOn && st.skool_cloud_state === "ok", dailyToday: m.access !== "owner" && await dailyRanToday(env, m, st.timezone), ...(await (async () => { const rs = await runStatus(env, m); return { running: rs.status === "running", runId: rs.id || "" }; })()) })}</div>
 <div class="page" data-page="channels" hidden>
 <section class="lead"><div class="eye">Your account</div><h1>Channels</h1>
@@ -623,6 +637,7 @@ ${m.access === "owner" ? `<div class="page" data-page="admin" hidden><section cl
 <section><div class="tbar"><input type="email" id="ad-email" placeholder="their@email.com" aria-label="Email" style="min-width:260px"><input type="text" id="ad-name" placeholder="Name (optional)" aria-label="Name"><button type="button" class="btn3 rerunb" id="ad-grant">Give access</button><span class="m" id="ad-msg" role="status"></span></div>
 <div class="tw"><table><thead><tr><th>User</th><th>Access</th><th>Setup</th><th>Extension</th><th>Credits</th><th>Since</th><th></th></tr></thead><tbody id="ad-body"><tr><td colspan="7" class="m">Loading…</td></tr></tbody></table></div></section></div>` : ""}
 <div class="page" data-page="targets" hidden><section class="lead"><div class="eye">Your account</div><h1>Targets</h1></section>
+${myGroupsBox(csrf, "targets")}
 <section id="targets"><h2>Where Chime In listens</h2>
 <p class="m">Every community, group, account and hashtag Chime In knows for you. Tick the ones to watch: as many as you like, they're checked in rotation so every one is covered every few days. Rules come from what Chime In has read on each community's page.</p>
 <p class="m">Skool and Facebook: Chime In checks every group you\'ve joined against your themes and ticks the ones that fit (marked <b>Picked for you</b>), unticking the rest. Facebook keeps the best 15, since each is read every run. New groups you join are checked daily. Your own ticks win: untick a group and it stays off, tick one and it stays on. A pick that gives you nothing in 3 runs is swapped for the next-best group.</p>${pickNow ? `<p class="m" id="t-picking" data-pick="1"><span class="spin" aria-hidden="true"></span>Choosing your groups… this takes about half a minute the first time.</p>` : ""}
@@ -1384,7 +1399,7 @@ details{border-top:1px solid #F0EBE3;padding:10px 0}summary{cursor:pointer}pre{w
 .bar[hidden]{display:none}.rwing{display:flex;align-items:center;justify-content:center;gap:10px;background:#F1EEE9;border:1px solid #E4DED4;border-radius:10px;color:#6B645B;font-weight:600;font-size:14px}.fixai{margin-left:6px}.fixai[hidden]{display:none}.snp{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.snp button{border:1px solid #E4DED4;background:#FFF7F0;border-radius:999px;padding:5px 12px;font:600 13px Inter,sans-serif;cursor:pointer}.snp button.used{background:#B54A22;color:#fff;border-color:#B54A22}.snl{list-style:none;padding:0;margin:8px 0;display:grid;gap:8px}.snl li{border:1px solid #E9E3DA;border-radius:12px;padding:10px 12px;display:flex;gap:10px;align-items:flex-start}.snl .t{flex:1;min-width:0}.snl .t b{display:block}.snl .t span{display:block;color:#6B645B;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#snip-form label{display:block;margin:8px 0}#snip-form input,#snip-form textarea{width:100%}.pfm{list-style:none;padding:0;margin:8px 0;display:grid;gap:8px}.pfm li{font-size:14px}.chtab{table-layout:fixed;width:100%;min-width:760px}.chtab col.c-ch{width:190px}.chtab col.c-on{width:72px}.chtab col.c-act{width:250px}.chtab col.c-dm{width:56px}#ch-body tr{height:92px}#ch-body td.acct>div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.45}#ch-body .state{font-size:15px}#ch-body .meta{min-height:1.45em}#ch-body .who{font-size:12.5px}#ch-body .warnt{color:#9A3412}#ch-body td.acts{white-space:nowrap}#ch-body td.acts .btn3{margin:0 6px 0 0}#ch-body td.chn{white-space:nowrap}.cloudmore summary{cursor:pointer;margin-top:4px}.cloudmore p{margin-top:6px}.bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #E9E3DA;display:flex;justify-content:flex-end;align-items:center;gap:16px;padding:12px 32px}
 a{color:#B54A22}
 @media (max-width:640px){header,main,.bar{padding-left:16px;padding-right:16px}h1{font-size:30px}}
-.rwbg{position:fixed;inset:0;background:rgba(30,20,10,.35);display:flex;align-items:center;justify-content:center;z-index:50;padding:16px}.rwbox{background:#fffdf9;border-radius:14px;max-width:520px;width:100%;padding:20px 22px;box-shadow:0 10px 40px rgba(0,0,0,.2)}.rwbox h3{margin:0 0 6px}.rwbox textarea{width:100%;box-sizing:border-box;margin:10px 0;font:inherit;padding:10px;border-radius:10px;border:1px solid #ddd}.rwact{text-align:right}</style></head><body>${body}<script nonce="${nonce}">${CI_CLIENT}var CI_MIN='${MIN_EXT}';
+.rwbg{position:fixed;inset:0;background:rgba(30,20,10,.35);display:flex;align-items:center;justify-content:center;z-index:50;padding:16px}.rwbox{background:#fffdf9;border-radius:14px;max-width:520px;width:100%;padding:20px 22px;box-shadow:0 10px 40px rgba(0,0,0,.2)}.rwbox h3{margin:0 0 6px}.rwbox textarea{width:100%;box-sizing:border-box;margin:10px 0;font:inherit;padding:10px;border-radius:10px;border:1px solid #ddd}.rwact{text-align:right}${MYGROUPS_CSS}</style></head><body>${body}<script nonce="${nonce}">${MYGROUPS_JS}${CI_CLIENT}var CI_MIN='${MIN_EXT}';
 (function(){
 var root=document.getElementById('acct'),save=document.getElementById('save'),msg=document.getElementById('msg'),dirty=false;
 // Usage switch: show what the chosen level means.

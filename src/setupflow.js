@@ -6,6 +6,7 @@
 import { installShell, htmlResponse, header, isPhone, phoneNotice } from "./ext.js";
 import { getSettings, cleanSettings, extStatus, todayPlan, nextRunText } from "./beta.js";
 import { startSweep, COMPUTER_RULE } from "./sweep.js";
+import { myGroupsBox, MYGROUPS_JS, MYGROUPS_CSS } from "./mygroups.js";
 import { startFind, startFindOnce, findStatus, accountFromUrl } from "./findme.js";
 import { PLATFORMS, LABEL, DEFAULT_CAPS, PLANS, csrfFor, USAGE_CHOICE } from "./account.js";
 import { CH_DEFS, MIN_EXT, CI_CLIENT, channelsListJs, CHANNELS_CSS, FB_DIALOG } from "./channelsui.js";
@@ -268,6 +269,7 @@ ${steps(5)}
 <h1>Wait until ${esc(nextRunText(st).replace(/ \(.*\)$/, ""))} or go now</h1>
 <p class="big">You're all set. Your first run is scheduled for <b>${esc(nextRunText(st))}</b>. Or go now: your Chime In extension reads your channels in Chrome, and your list fills in within about 10 to 20 minutes.</p>
 <p class="promise" role="note"><span class="i" aria-hidden="true">🔒</span><span>Chime In will NEVER post without your explicit approval.</span></p>
+${myGroupsBox(await csrfFor(m._setupTok), "setup")}
 <form method="post" action="/setup/launch" class="row"><input type="hidden" name="csrf" value="${esc(await csrfFor(m._setupTok))}"><button class="btn" type="submit">Go now</button><a class="btn ghost" href="/account#list">Wait until ${esc(nextRunText(st).replace(/ \(.*\)$/, ""))}</a></form>
 <p class="m">Skool runs in the cloud, so it works even with your laptop closed. Facebook, Instagram, LinkedIn and YouTube are read in Chrome: keep your computer on and Chrome open while it runs. You can change anything later on your Settings page.</p></section>
 <aside><h3 style="font-size:20px">Done</h3>
@@ -276,8 +278,8 @@ ${steps(5)}
 
 <div class="st"><span class="n">✓</span><div><p>Settings</p><p>How much each day, days and time.</p></div></div>
 <div class="st"><span class="n">✓</span><div><p>Targeting</p><p>Your own spaces and your themes.</p></div></div></aside>
-</main>${EXTRA_CSS}<style>.btn.ghost{background:#fff;color:#1C1A17;border:1px solid #DDD5C9;margin-left:10px}</style>`;
-  return htmlResponse(installShell("Wait or go now · Chime In", body, nonce, ""), nonce);
+</main>${EXTRA_CSS}<style>.btn.ghost{background:#fff;color:#1C1A17;border:1px solid #DDD5C9;margin-left:10px}${MYGROUPS_CSS}</style>`;
+  return htmlResponse(installShell("Wait or go now · Chime In", body, nonce, MYGROUPS_JS), nonce);
 }
 async function launchNow(request, env, url, m) {
   if (!sameOrigin(request, url)) return new Response("Bad request", { status: 403 });

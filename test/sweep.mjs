@@ -920,3 +920,12 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   await S.sweepResult(env, { id: "my", email: "y@example.com", access: "member" }, { batch: "sweep:rfn", job: JSON.stringify({ kind: "page", url: S.FB_NOTIF_URL, meta: { ch: "facebook", home: true, name: "Facebook notifications", step: "fb_notif" } }) }, { ok: true, status: 200, body: JSON.stringify({ text: "Notifications ".repeat(30), links: L }) });
   const q = (await DB.prepare("SELECT job FROM ext_jobs WHERE batch='sweep:rfn'").all()).results.map((r) => JSON.parse(r.job));
   ok("notifications result: each kept one becomes one background-tab read of that post at the comment (never a window), even in a group not on their list", q.length === 2 && q.every((x) => x.no_window && x.try_hidden && x.meta.step === "text" && x.meta.notif) && q[0].url === "https://www.facebook.com/groups/123/posts/456/?comment_id=789&reply_comment_id=1011" && /Scotty Mitchell/.test(q[0].meta.what), JSON.stringify(q).slice(0, 300)); }
+// 0.8.5 Your groups and the automatic picks.
+{ const gf = await import(SRC + "/groupfit.js");
+  await DB.prepare("INSERT INTO members (id,key,email,access,active,created) VALUES ('mg1','k_mg1_085','g085@example.com','member',1,?)").bind(new Date().toISOString()).run();
+  const rows = Array.from({ length: 20 }, (_, i) => `('mg1','facebook','fb${i}','FB ${i}','',${1000 - i},${9 - (i % 4)})`).join(",");
+  await DB.prepare("INSERT INTO member_groups (member_id,channel,group_id,name,url,members,fit) VALUES " + rows).run();
+  let st = { confirmed: { facebook: ["fb19", "fb18", "gone1"] }, confirmed_names: { facebook: { gone1: "Old Gone Group" } }, keep_watch: { facebook: ["gone1"] }, watch: { facebook: ["gone1"] } };
+  st = await gf.autoPick(env, { id: "mg1" }, st);
+  ok("autoPick: confirmed groups always watched, even low-fit ones; picks fill only the room left (15 a site)", st.watch.facebook.includes("fb19") && st.watch.facebook.includes("fb18") && st.watch.facebook.length <= 15 && st.auto_watch.facebook.length === 13, JSON.stringify(st.watch.facebook));
+  ok("autoPick: a confirmed group gone from their list is unconfirmed and kept for the run email", !st.confirmed.facebook.includes("gone1") && st.confirmed_lost.length === 1 && st.confirmed_lost[0].name === "Old Gone Group" && !st.watch.facebook.includes("gone1")); }

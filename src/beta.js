@@ -761,6 +761,8 @@ export async function todayPlan(env, m, a) {
   const byP = {};
   for (const x of pool) (byP[x.platform] = byP[x.platform] || []).push(x);
   for (const l of Object.values(byP)) l.sort((x, y) => (x.last || "").localeCompare(y.last || ""));
+  // 0.8.5 Your groups: confirmed groups first in their site's list, so they're read every run (rotation fills the rest).
+  { const { confirmedFirst } = await import("./mygroups.js"); for (const k of Object.keys(byP)) byP[k] = confirmedFirst(byP[k], st); }
   const order = [];
   const lists = Object.values(byP);
   for (let i = 0; order.length < pool.length; i++) for (const l of lists) if (l[i]) order.push(l[i]);
@@ -771,7 +773,8 @@ export async function todayPlan(env, m, a) {
   const skoolPer = Math.max(0, st.skool_per_run === 0 ? 0 : Number(st.skool_per_run) || SKOOL_PER_RUN);
   const promoFirst = (x, y) => Number(y.promo_today) - Number(x.promo_today);
   const skoolAll = order.filter((x) => x.platform === "skool").map(withRules);
-  const skoolPicked = skoolAll.slice().sort(promoFirst).slice(0, skoolPer);
+  const isConf = (x) => (((st.confirmed || {})[x.platform]) || []).map(String).includes(String(x.id)) ? 1 : 0;
+  const skoolPicked = skoolAll.slice().sort((x, y) => isConf(y) - isConf(x) || promoFirst(x, y)).slice(0, skoolPer);
   // 7 Dec (Christopher): Facebook = every relevant (watched) group, every run, last 48 hours.
   // Instagram = the watched accounts (people they follow or who follow them, on-theme, active in 14 days), rotated,
   // up to ig_accounts_per_run (default 60) a run, last 48 hours of posts and comments. Others share groups_per_run.

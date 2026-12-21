@@ -1151,7 +1151,18 @@ async function readyEmail(env, m, kept, onToday = 0, why = [], asleep = [], extV
   const escH = (x) => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const whyHtml = why.length ? "<ul>" + why.map((w) => "<li>" + escH(w) + "</li>").join("") + "</ul>" : "";
   const { LATEST_EXT } = await import("./channelsui.js");
-  const pc = computerNote(asleep) + (extVer && verAtLeast(LATEST_EXT, extVer) && extVer !== LATEST_EXT ? ` Your Chime In extension is ${extVer}; the newest is ${LATEST_EXT}. Open Chime In on your computer and click Update now (or restart Chrome).` : "");
+  // 0.8.5 Your groups: confirmed groups that left their joined list since the last email (said once, then cleared).
+  let lostTxt = "";
+  try {
+    const row = await env.DB.prepare("SELECT json FROM member_settings WHERE member_id=?").bind(m.id).first();
+    const stl = row ? JSON.parse(row.json || "{}") : {};
+    if (Array.isArray(stl.confirmed_lost) && stl.confirmed_lost.length) {
+      lostTxt = " No longer in your groups list, so Chime In stopped reading " + (stl.confirmed_lost.length === 1 ? "it" : "them") + " every day: " + stl.confirmed_lost.map((x) => s(x.name) + " (" + (LABEL[x.platform] || x.platform) + ")").join(", ") + ". You can pick others on the Targets page.";
+      delete stl.confirmed_lost;
+      await env.DB.prepare("UPDATE member_settings SET json=? WHERE member_id=?").bind(JSON.stringify(stl), m.id).run();
+    }
+  } catch { lostTxt = ""; }
+  const pc = lostTxt.trim() + (lostTxt ? " " : "") + computerNote(asleep) + (extVer && verAtLeast(LATEST_EXT, extVer) && extVer !== LATEST_EXT ? ` Your Chime In extension is ${extVer}; the newest is ${LATEST_EXT}. Open Chime In on your computer and click Update now (or restart Chrome).` : "");
   await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json" },
