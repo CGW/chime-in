@@ -66,6 +66,50 @@ export const YT_STUDIO_API = "/youtubei/v1/comment/get_comments";
 export function ytStudioJob(max = 50) {
   return { mode: "studio_comments", max, path: YT_STUDIO_API, fields: { sortOrder: "NEWEST", searchQuery: "", maxReplies: 10, moderationState: "PUBLISHED", commentsFilter: { sortBy: "SORT_BY_NEWEST", commentCategoryIn: { values: ["COMMENT_CATEGORY_NOT_ENGAGED"] }, parentEntityContentTypeIn: { values: ["PARENT_ENTITY_CONTENT_TYPE_WATCH", "PARENT_ENTITY_CONTENT_TYPE_SHORT", "PARENT_ENTITY_CONTENT_TYPE_CREATOR_POST"] } } } };
 }
+export const FB_NOTIF_URL = "https://www.facebook.com/notifications";
+export const FB_NOTIF_MAX = 5;
+// Which notifications are about the member's own posts and comments (0.8.5). Likes, birthdays, friend requests,
+// "X commented on a post in <group>" (someone else's post) and "also commented" are left out.
+const NOTIF_KEEP = /(replied to (your|you)\b|mentioned you in a (comment|post|reply)|commented on your (post|photo|video|reel|status)|replied to a comment you|responded to your comment|answered your (question|post))/i;
+const NOTIF_SKIP = /\b(also commented|likes?|reacted|birthday|friend request|invited you|is live|shared a (memory|post)|posted in)\b/i;
+// One notification link → the post opened at the comment: /groups/<g>/?post_id=<p>&comment_id=<c> → /groups/<g>/posts/<p>/?comment_id=<c>.
+export function notifLink(u) {
+  try {
+    const x = new URL(s(u));
+    if (!/(^|\.)facebook\.com$/.test(x.hostname)) return "";
+    const q = x.searchParams, cid = q.get("comment_id"), rid = q.get("reply_comment_id");
+    let path = x.pathname;
+    const g = /^\/groups\/([^/]+)\/?$/.exec(path);
+    if (g && q.get("post_id")) path = "/groups/" + g[1] + "/posts/" + q.get("post_id") + "/";
+    else if (g && q.get("multi_permalinks")) path = "/groups/" + g[1] + "/posts/" + q.get("multi_permalinks").split(",")[0] + "/";
+    if (!/\/(posts|permalink)\/|story_fbid=|\/photo/.test(path + x.search)) return "";
+    const keep = [cid ? "comment_id=" + encodeURIComponent(cid) : "", rid ? "reply_comment_id=" + encodeURIComponent(rid) : ""].filter(Boolean);
+    return "https://www.facebook.com" + path + (keep.length ? "?" + keep.join("&") : "");
+  } catch { return ""; }
+}
+// Notifications page links ([url, text]) → the ones worth a card, newest first, at most FB_NOTIF_MAX.
+export function notifPicks(links, max = FB_NOTIF_MAX) {
+  const out = [], seen = new Set();
+  let skipped = 0, old = 0;
+  for (const l of links || []) {
+    const text = s(l && l[1]).replace(/\s+/g, " ").replace(/^unread\s+/i, "").trim();
+    if (!text) continue;
+    if (!NOTIF_KEEP.test(text) || NOTIF_SKIP.test(text.replace(NOTIF_KEEP, ""))) { skipped++; continue; }
+    const ageTok = (text.match(/(\d+\s?(m|h|d|w|y|min|mins|hr|hrs|days?|weeks?))\s*$/i) || [])[1] || "";
+    const d = ageDays(ageTok.replace(/^(\d+)\s?/, "$1 ").replace(/ (m|h|d|w|y)$/i, (z, u) => u.toLowerCase()).replace(/ /, ""));
+    if (d != null && d > FRESH_DAYS) { old++; continue; }
+    const url = notifLink(l[0]);
+    if (!url) { skipped++; continue; }
+    const k = url;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const who = (text.match(/^(.{2,80}?) (replied|mentioned|commented|responded|answered)\b/i) || [])[1] || "";
+    const where = (text.match(/(?:comment|post|reply|photo|video|question) in ([^.]{2,120}?)[.:]?(\s+\d+\s?[a-z]+)?$/i) || [])[1] || "";
+    out.push({ url, text: text.slice(0, 300), person: who, group: where.trim(), days: d });
+    if (out.length >= max) break;
+  }
+  return { picks: out, skipped, old };
+}
 export function sweepJobs(plan, st) {
   const jobs = [];
   const chans = new Set(plan.channels || []);
@@ -87,6 +131,9 @@ export function sweepJobs(plan, st) {
     // Substack in the cloud (src/sscloud.js, S757): their publication's recent posts and comments, no Chrome needed.
     else if (h.platform === "substack") { const u = h.url || (h.id ? "https://substack.com/@" + String(h.id).replace(/^@/, "") : ""); const fb = { kind: "page", url: u, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "their own page: comments waiting on their recent posts" } }; const j = ssStart(u, meta, fb); if (j) add(j); }
   }
+  // 0.8.5: Facebook's own notifications, once a run, before the groups: replies and mentions on their own posts and
+  // comments, wherever they are (a group not on their list included). Read as text + links in a background tab.
+  if (chans.has("facebook") && plan.fb_notif) add({ kind: "page", url: FB_NOTIF_URL, links: true, wait: 3000, scrolls: 1, min_version: "0.8.3", meta: { ch: "facebook", home: true, name: "Facebook notifications", step: "fb_notif" } });
   for (const g of plan.check_today || []) {
     if (!chans.has(g.platform)) continue;
     const meta = { ch: g.platform, home: false, name: g.name || g.id, id: g.id, rules: g.rules || "unknown", promo_today: !!g.promo_today };
@@ -140,7 +187,7 @@ export async function startSweep(env, m, plan, st, kind = "rerun", opts = {}) {
   const noGroups = await groupless(env, m.id, on);
   const extVer = runVersion(ext.browsers);
   const fbData = verAtLeast(extVer, "0.8.3") && (FB_DATA_ALL || await isOwner(env, m.id));
-  const jobs = sweepJobs({ ...plan, channels: on, fb_posts: verAtLeast(extVer, "0.8.0"), fb_data: fbData, no_window: verAtLeast(extVer, "0.8.3"), yt_studio: verAtLeast(extVer, YT_STUDIO_EXT) }, st);
+  const jobs = sweepJobs({ ...plan, channels: on, fb_posts: verAtLeast(extVer, "0.8.0"), fb_data: fbData, no_window: verAtLeast(extVer, "0.8.3"), yt_studio: verAtLeast(extVer, YT_STUDIO_EXT), fb_notif: verAtLeast(extVer, "0.8.3") && st.fb_notifications !== false }, st);
   // S759: planned for 0.8.3+ (no windows) → every read goes to a browser that has it, never an older one on the same account.
   if (verAtLeast(extVer, "0.8.3")) for (const j of jobs) if (!j.via && !(j.min_version && verAtLeast(j.min_version, "0.8.3"))) j.min_version = "0.8.3";
   // Sites that asked us to slow down (src/throttle.js): paused ones read nothing, slowed ones read less.
@@ -207,6 +254,7 @@ export async function sweepResult(env, m, jobRow, r) {
     else if (meta.step === "skool_comments") items.push(...await skoolThread(env, m, st, meta, r, add));
     else if (meta.step === "ig_profile") await igProfile(env, m, runId, meta, r, add);
     else if (meta.step === "yt_videos") await ytVideos(env, m, runId, meta, r, add);
+    else if (meta.step === "fb_notif") await fbNotif(env, m, runId, meta, r, add);
     else if (meta.step === "yt_studio") items.push(...await ytStudio(env, m, st, meta, job, r, add));
     else if (meta.step === "text") items.push(...await fromText(env, m, st, meta, job, r, add));
     else if (meta.step === "skool_dms") await skoolDms(env, m, runId, meta, r, add);
@@ -600,6 +648,21 @@ export function ytPosts(yd, nowMs = Date.now()) {
     out.push({ text: s(c.text) + "\n(comment on their " + on + (c.video_title ? ": \"" + s(c.video_title) + "\"" : "") + ")", author: s(c.author), age: s(c.published).replace(/\s+ago$/, ""), link });
   }
   return { posts: out, old: old.length, total: list.length };
+}
+// Facebook notifications (0.8.5): keep replies and mentions on their own posts and comments, then open each post at
+// that comment (one read each, background tab) to make the card, even in a group that isn't on their list.
+async function fbNotif(env, m, runId, meta, r, add) {
+  let pg; try { pg = JSON.parse(s(r.body)); } catch { pg = { text: s(r.body) }; }
+  const links = Array.isArray(pg.links) ? pg.links : [];
+  if (!links.length && s(pg.text).length < 200) { add.failed = 1; add.dropped[/log ?in|sign ?in/i.test(s(pg.text)) ? "not signed in to Facebook" : "notifications page didn't load"] = 1; return; }
+  add.read = 1;
+  const { picks, old } = notifPicks(links);
+  add.found = picks.length;
+  if (old) add.dropped[OLD] = (add.dropped[OLD] || 0) + old;
+  if (!picks.length) { add.dropped["no new replies or mentions in your notifications"] = 1; return; }
+  const jobs = picks.map((p) => ({ kind: "page", url: p.url, links: true, wait: 2500, scrolls: 0, try_hidden: true, no_window: true, min_version: "0.8.3", meta: { ch: "facebook", home: true, name: p.group || "Facebook notifications", step: "text", notif: true, what: "a Facebook post opened at one comment, from their notifications: \"" + p.text + "\". Make at most ONE card: the comment where " + (p.person || "someone") + " replied to them or mentioned them (kind \"reply\", person = " + (p.person || "the commenter") + ", original = that comment). Draft their reply to that comment. Leave out everything else on the page." } }));
+  await queueJobs(env, m.id, jobs, "sweep:" + runId);
+  await env.DB.prepare("UPDATE sweep_runs SET total=total+? WHERE id=?").bind(jobs.length, runId).run();
 }
 async function ytStudio(env, m, st, meta, job, r, add) {
   let pg; try { pg = JSON.parse(s(r.body)); } catch { pg = {}; }
