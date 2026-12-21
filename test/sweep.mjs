@@ -6,6 +6,7 @@ const { startSweep } = await import(SRC + "/sweep.js");
 const { handleWork } = await import(SRC + "/work.js");
 const DB = new D1();
 const env = { DB, BETA: "1", OWNER_EMAILS: "c@example.com", ANTHROPIC_API_KEY: "test" };
+const s0 = (x) => (x == null ? "" : String(x));
 const ok = (n, c, x = "") => { console.log((c ? "PASS " : "FAIL ") + n + (x ? "  [" + x + "]" : "")); if (!c) process.exitCode = 1; };
 await worker.fetch(new Request("https://t.test/privacy"), env);
 await DB.prepare("INSERT INTO members (id,key,email,access,active,created) VALUES ('m1','k1','c@example.com','owner',1,?)").bind(new Date().toISOString()).run();
@@ -627,7 +628,7 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const fs = await import("node:fs");
   const ext = (f) => fs.readFileSync(process.cwd() + "/extension/" + f, "utf8");
   const require_src = (await import("node:fs")).readFileSync(SRC + "/sweep.js", "utf8"); const bg = ext("background.js"), wk = ext("work.js"), chs = ext("channels.js"), man = JSON.parse(ext("manifest.json"));
-  ok("manifest is 0.8.4", man.version === "0.8.4");
+  ok("manifest is 0.8.5", man.version === "0.8.5");
   ok("0.8.3: Facebook groups list from Facebook's own data in a background tab (with last visits), old reader as fallback with one retry when the page moves", /async function readFbGroups\(o\)/.test(chs) && /GroupsCometAllJoinedGroupsSectionPaginationQuery\.graphql/.test(chs) && /harvestInTab\(URL0, readFbGroups, 150000, false, "MAIN"/.test(chs) && /groups\/joins\//.test(chs) && /last_visit/.test(chs) && /Frame with ID\|was removed/.test(chs) && /Facebook data: " \+ why0/.test(chs) && !/scrollBy|scrollTo|\.click\(\)/.test(chs.slice(chs.indexOf("async function readFbGroups"), chs.indexOf("async function facebookGroups"))));
   ok("0.8.3: Messenger's inbox is tried in a background tab first, the window only if it came back empty", require_src.includes('root: "body", ...(p === "facebook" ? { try_hidden: "/t/" }') && /j\.try_hidden = true/.test(require_src) && /o\.root === "body" \? document\.body/.test(wk) && /if \(job\.try_hidden && \(visible || job\.no_window\)\)/.test(wk) && /harvestInTab\(job\.url, readPage, maxMs, false, "ISOLATED", args/.test(wk));
   ok("0.8.3: a page Facebook reloads or redirects just after opening is read again (up to twice) instead of lost", /Frame with ID\|was removed\|No frame with id/.test(chs) && /attempt >= 2/.test(chs) && /chrome\.tabs\.get\(tab\.id\)/.test(chs));
@@ -781,7 +782,7 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   ok("YouTube: extensions without Studio access keep opening the channel's videos (0.8.3 refused studio.youtube.com, S759 test)", old.length === 1 && /youtube\.com\/@DreamTechBFF\/videos$/.test(old[0].url) && old[0].meta.step === "yt_videos");
   const j = S.sweepJobs({ channels: ["youtube"], yt_studio: true, home: [{ platform: "youtube", id: "@DreamTechBFF", name: "Dreamtech" }], check_today: [], feeds: [] }, {});
   const f = JSON.parse(decodeURIComponent(new URL(j[0].url).searchParams.get("filter")));
-  ok("YouTube home: one Studio comments page, unanswered + newest + videos/Shorts/posts, one small scroll (S759 test: the list draws a few seconds after the page), no video-by-video reads", j.length === 1 && /^https:\/\/studio\.youtube\.com\/channel\/UC\/comments\/inbox\?filter=/.test(j[0].url) && j[0].scrolls === 1 && j[0].wait === 8000 && j[0].min_version === "0.8.5" && j[0].meta.step === "text" && f.find((x) => x.name === "SORT_BY").value === "SORT_BY_NEWEST" && f.find((x) => x.name === "ENGAGED_STATUS").value[0] === "COMMENT_CATEGORY_NOT_ENGAGED" && f.find((x) => x.name === "PARENT_ENTITY_CONTENT_TYPE").value.includes("PARENT_ENTITY_CONTENT_TYPE_SHORT") && /Shorts/.test(j[0].meta.what), JSON.stringify(j[0]).slice(0, 200)); }
+  ok("0.8.5 YouTube home: one Studio data read (Studio's own address + filter sent as data: unanswered, newest, videos/Shorts/posts, newest 50), no page text, no scrolling, only for 0.8.5+", j.length === 1 && /^https:\/\/studio\.youtube\.com\/channel\/UC\/comments\/inbox\?filter=/.test(j[0].url) && !j[0].scrolls && !j[0].wait && j[0].min_version === "0.8.5" && j[0].meta.step === "yt_studio" && j[0].ytdata.path === "/youtubei/v1/comment/get_comments" && j[0].ytdata.max === 50 && j[0].ytdata.fields.commentsFilter.commentCategoryIn.values[0] === "COMMENT_CATEGORY_NOT_ENGAGED" && j[0].ytdata.fields.commentsFilter.parentEntityContentTypeIn.values.includes("PARENT_ENTITY_CONTENT_TYPE_SHORT") && j[0].ytdata.fields.sortBy === undefined && j[0].ytdata.fields.commentsFilter.sortBy === "SORT_BY_NEWEST" && f.find((x) => x.name === "SORT_BY").value === "SORT_BY_NEWEST", JSON.stringify(j[0]).slice(0, 300)); }
 { const { keyOf, YT_STUDIO_COMMENTS } = await import(SRC + "/sweep.js");
   const a1 = { link: YT_STUDIO_COMMENTS, person: "@ann", post_title: "Video A", original: "How do I start?" }, a2 = { ...a1, post_title: "Short B" }, a3 = { ...a1 };
   ok("YouTube Studio cards: the same person on two videos makes two cards; the same comment twice is one (S759)", keyOf(a1) !== keyOf(a2) && keyOf(a1) === keyOf(a3) && keyOf({ link: "https://x.com/p/1", person: "Ann" }) === "https://x.com/p/1|ann"); }
@@ -873,3 +874,34 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const left = (await DB.prepare("SELECT COUNT(*) AS n FROM ext_jobs WHERE batch='sweep:rthr' AND status IN ('pending','sent')").first()).n;
   ok("throttle end to end: a 429 slows Facebook to level 1, stops this run's other Facebook reads, emails the new numbers (3 → 1 places)", st.throttle && st.throttle.facebook.level === 1 && left === 0 && mails.filter((x) => /slowed down/.test(x.subject)).length === 1 && /Facebook places read each run: 1 \(was 3\)/.test(mails.find((x) => /slowed down/.test(x.subject)).text) && !/asleep/.test((mails.find((x) => !/slowed down/.test(x.subject)) || { text: "" }).text), JSON.stringify({ st: st.throttle, left, n: mails.length }));
   globalThis.fetch = f0; }
+
+// 0.8.5: YouTube Studio data reader (ytdata).
+{ const S = await import(SRC + "/sweep.js");
+  ok("linkKey: a YouTube comment link keeps v and lc (one card per comment); other links lose the query", S.linkKey("https://youtube.com/watch?v=abc&lc=Ugx1&pp=zz") === "https://www.youtube.com/watch?v=abc&lc=Ugx1" && S.linkKey("https://www.facebook.com/groups/1/posts/2/?comment_id=3") === "https://www.facebook.com/groups/1/posts/2/");
+  const yd = { ok: true, comments: [
+    { id: "Ug1", author: "@ann", text: "How do I start with Claude?", published: "3 days ago", video_id: "v1", video_title: "Claude for beginners", kind: "video", url: "https://www.youtube.com/watch?v=v1&lc=Ug1" },
+    { id: "Ug2", author: "@bo", text: "Great short", published: "2 weeks ago", video_id: "v2", video_title: "Is AI replacing Canva?", kind: "short", url: "" },
+    { id: "Ug3", author: "@cy", text: "Old one", published: "1 month ago", video_id: "v3", video_title: "Old", kind: "video", url: "https://www.youtube.com/watch?v=v3&lc=Ug3" },
+    { id: "Ug4", author: "@me", text: "my own", published: "1 day ago", owner: true, url: "https://www.youtube.com/watch?v=v1&lc=Ug4" },
+    { id: "Ug5", author: "@dee", text: "no time", published: "", url: "https://www.youtube.com/watch?v=v1&lc=Ug5" } ] };
+  const yp = S.ytPosts(yd);
+  ok("ytPosts: comments up to 14 days kept (\"2 weeks ago\" = 14), older or undated dropped, their own skipped; Studio's link used, else built from video + comment id; the video's title travels with the comment", yp.posts.length === 2 && yp.old === 2 && yp.posts[0].link === "https://www.youtube.com/watch?v=v1&lc=Ug1" && yp.posts[1].link === "https://www.youtube.com/watch?v=v2&lc=Ug2" && /their Short: "Is AI replacing Canva\?"/.test(yp.posts[1].text) && yp.posts[0].age === "3 days", JSON.stringify(yp).slice(0, 300));
+  const DBy = DB; const envY = env;
+  await DBy.prepare("INSERT INTO members (id,key,email,access,active,created) VALUES ('my','ky','y@example.com','member',1,?)").bind(new Date().toISOString()).run();
+  await DBy.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES ('my',?,?)").bind(JSON.stringify({ timezone: "Europe/Rome" }), new Date().toISOString()).run();
+  await DBy.prepare("INSERT INTO member_notes (member_id,file,content,updated) VALUES ('my','SOT','## §2 Themes\\n- Claude',?)").bind(new Date().toISOString()).run();
+  await DBy.prepare("INSERT INTO sweep_runs (id, member_id, started, status, total, stats, kind) VALUES ('ryt','my',?,'running',2,?,'test')").bind(new Date().toISOString(), JSON.stringify({ ch: { youtube: { read: 0, failed: 0, found: 0, kept: 0, dropped: {} } } })).run();
+  const m = { id: "my", email: "y@example.com", access: "member" };
+  const jobRow = { batch: "sweep:ryt", job: JSON.stringify({ kind: "page", url: S.YT_STUDIO_COMMENTS, meta: { ch: "youtube", home: true, name: "Dreamtech", id: "@d", step: "yt_studio" } }) };
+  await S.sweepResult(envY, m, jobRow, { ok: true, status: 200, body: JSON.stringify({ hidden: true, ytdata: yd }) });
+  const drafts = s0((await DBy.prepare("SELECT content FROM member_notes WHERE member_id='my' AND file='Drafts'").first() || {}).content);
+  const card = drafts.split("\n").filter((l) => /^ITEM /.test(l)).map((l) => JSON.parse(l.slice(5))).find((x) => x.platform === "youtube");
+  ok("Studio result end to end: a fresh comment becomes a YouTube card that opens the video at that comment", !!card && /^https:\/\/www\.youtube\.com\/watch\?v=v1&lc=Ug1$/.test(card.link), drafts.slice(-400));
+  await S.sweepResult(envY, m, jobRow, { ok: true, status: 200, body: JSON.stringify({ hidden: true, ytdata: { ok: false, error: "Studio answered 500" } }) });
+  const st2 = JSON.parse((await DBy.prepare("SELECT stats FROM sweep_runs WHERE id='ryt'").first()).stats);
+  ok("Studio read failed: the run notes say YouTube Studio couldn't be read and the next run tries again (no window)", Object.keys(st2.ch.youtube.dropped).some((k) => /YouTube Studio couldn't be read \(Studio answered 500\); the next run tries again/.test(k)), JSON.stringify(st2.ch.youtube));
+  const T = await import(SRC + "/throttle.js");
+  ok("Studio 'too many requests' counts as a YouTube warning", /YouTube/.test(T.throttleSign("youtube", { status: 200, body: JSON.stringify({ ytdata: { ok: false, error: "too many requests (429)" } }) })) && /YouTube/.test(T.throttleSign("youtube", { status: 429 }))); }
+{ const fs = await import("node:fs"); const w = fs.readFileSync(process.cwd() + "/extension/work.js", "utf8"); const sw = fs.readFileSync(process.cwd() + "/src/work.js", "utf8");
+  ok("0.8.5 extension: Studio read in a background tab only, from Studio's own /youtubei/v1/ data, sign-in built in the page, no window", /async function readYtStudio\(o\)/.test(w) && /harvestInTab\(job\.url, readYtStudio, maxMs, false, "MAIN"/.test(w) && /\^\\\/youtubei\\\/v1\\\//.test(w) && /SAPISIDHASH/.test(w) && JSON.parse(fs.readFileSync(process.cwd() + "/extension/manifest.json", "utf8")).version === "0.8.5");
+  ok("server passes ytdata to the extension (Studio addresses only) and logs it in the run trace", /ytdata: j\.ytdata && typeof j\.ytdata === "object" && \/\^\\\/youtubei\\\/v1\\\/\/\.test/.test(sw) && /ytdata: pg\.ytdata \? \{ ok: !!pg\.ytdata\.ok/.test(sw)); }

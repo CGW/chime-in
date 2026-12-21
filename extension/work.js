@@ -332,6 +332,64 @@ async function readPage(opts) {
 // on screen, so the screen reader needed a window). Runs in the page's own world. Read only.
 // - profile: Instagram's own "posts" request for that account (newest first, exact times, comment counts).
 // - post: the post and its comments from the data Instagram sends with the page.
+// ytdata (0.8.5): YouTube Studio's comments list from Studio's own data, in a background tab. Studio only draws the
+// list in a visible tab (0.8.4 test), so the extension asks Studio's own server for it the way the Studio page does:
+// same address, same sign-in (the creator's own, built inside the page from Studio's cookie, never sent anywhere
+// else), one request, no scrolling or clicks. The server sends the address and the filter as plain data (job.ytdata),
+// so if Studio changes them it's a server fix, not a new extension version. Only Studio's own /youtubei/v1/ addresses.
+async function readYtStudio(o) {
+  const out = { url: location.href, title: document.title, text: "", links: [], ytdata: { ok: false, comments: [] } };
+  const fail = (why) => { out.ytdata.error = String(why).slice(0, 300); return out; };
+  const path = String((o && o.path) || "/youtubei/v1/comment/get_comments");
+  if (!/^\/youtubei\/v1\/[a-z_\/]+$/.test(path)) return fail("not a Studio data address");
+  let cfg = null;
+  for (let i = 0; i < 40; i++) { cfg = window.ytcfg && (window.ytcfg.data_ || (window.ytcfg.get && { INNERTUBE_API_KEY: window.ytcfg.get("INNERTUBE_API_KEY"), INNERTUBE_CONTEXT: window.ytcfg.get("INNERTUBE_CONTEXT"), CHANNEL_ID: window.ytcfg.get("CHANNEL_ID"), SESSION_INDEX: window.ytcfg.get("SESSION_INDEX"), INNERTUBE_CLIENT_VERSION: window.ytcfg.get("INNERTUBE_CLIENT_VERSION"), INNERTUBE_CONTEXT_CLIENT_NAME: window.ytcfg.get("INNERTUBE_CONTEXT_CLIENT_NAME") })); if (cfg && cfg.INNERTUBE_API_KEY && cfg.INNERTUBE_CONTEXT) break; await new Promise((r) => setTimeout(r, 500)); }
+  if (!cfg || !cfg.INNERTUBE_API_KEY || !cfg.INNERTUBE_CONTEXT) return fail(/accounts\.google\.com|ServiceLogin/.test(location.href) ? "not signed in to YouTube" : "Studio's page settings weren't there");
+  const chan = String(cfg.CHANNEL_ID || ((location.pathname.match(/\/channel\/(UC[\w-]+)/) || [])[1]) || "");
+  if (!/^UC[\w-]{10,}$/.test(chan)) return fail("no YouTube channel on this account");
+  const ck = {}; for (const x of document.cookie.split("; ")) { const i = x.indexOf("="); if (i > 0) ck[x.slice(0, i)] = x.slice(i + 1); }
+  const sap = ck.SAPISID || ck["__Secure-3PAPISID"];
+  if (!sap) return fail("not signed in to YouTube");
+  const sha1 = async (s) => [...new Uint8Array(await crypto.subtle.digest("SHA-1", new TextEncoder().encode(s)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const ts = Math.floor(Date.now() / 1000);
+  const h = async (k, v) => k + " " + ts + "_" + await sha1(ts + " " + v + " " + location.origin);
+  const auth = [await h("SAPISIDHASH", sap)];
+  if (ck["__Secure-1PAPISID"]) auth.push(await h("SAPISID1PHASH", ck["__Secure-1PAPISID"]));
+  if (ck["__Secure-3PAPISID"]) auth.push(await h("SAPISID3PHASH", ck["__Secure-3PAPISID"]));
+  const ctx = JSON.parse(JSON.stringify(cfg.INNERTUBE_CONTEXT));
+  ctx.user = { ...(ctx.user || {}), delegationContext: { externalChannelId: chan, roleType: { channelRoleType: "CREATOR_CHANNEL_ROLE_TYPE_OWNER" } } };
+  const fields = (o && o.fields && typeof o.fields === "object") ? JSON.parse(JSON.stringify(o.fields)) : {};
+  const body = { context: ctx, ...fields, channelId: chan };
+  let res, txt = "";
+  try {
+    res = await fetch(path + "?alt=json&key=" + encodeURIComponent(cfg.INNERTUBE_API_KEY), { method: "POST", credentials: "include", headers: { "Content-Type": "application/json", "Authorization": auth.join(" "), "X-Origin": location.origin, "X-Goog-AuthUser": String(cfg.SESSION_INDEX || "0"), "X-YouTube-Client-Name": String(cfg.INNERTUBE_CONTEXT_CLIENT_NAME || 62), "X-YouTube-Client-Version": String(cfg.INNERTUBE_CLIENT_VERSION || "") }, body: JSON.stringify(body) });
+    txt = await res.text();
+  } catch (e) { return fail("Studio didn't answer: " + ((e && e.message) || e)); }
+  if (res.status === 429) return fail("too many requests (429)");
+  if (!res.ok) return fail("Studio answered " + res.status + ": " + txt.slice(0, 120).replace(/\s+/g, " "));
+  let j; try { j = JSON.parse(txt); } catch { return fail("Studio's answer wasn't readable"); }
+  // Threads anywhere in the answer (Studio's layout moves); only each thread's top comment, never its replies.
+  const threads = [];
+  (function walk(x, d) { if (!x || typeof x !== "object" || d > 14 || threads.length > 200) return; if (Array.isArray(x)) { for (const y of x) walk(y, d + 1); return; } if (x.commentThreadRenderer) { threads.push(x.commentThreadRenderer); return; } for (const k in x) walk(x[k], d + 1); })(j, 0);
+  const txtOf = (t) => t ? (t.simpleText != null ? String(t.simpleText) : Array.isArray(t.runs) ? t.runs.map((r) => r.text || "").join("") : "") : "";
+  const max = Math.max(1, Math.min(+((o && o.max) || 50), 100));
+  for (const th of threads.slice(0, max)) {
+    const c = th.comment && (th.comment.commentRenderer || Object.values(th.comment)[0]);
+    if (!c || !c.commentId) continue;
+    const vt = (c.videoThumbnail && (c.videoThumbnail.commentVideoThumbnailRenderer || Object.values(c.videoThumbnail)[0])) || {};
+    const ne = vt.viewCommentButton && vt.viewCommentButton.buttonRenderer && vt.viewCommentButton.buttonRenderer.navigationEndpoint;
+    let url = (ne && ((ne.urlEndpoint && ne.urlEndpoint.url) || (ne.commandMetadata && ne.commandMetadata.webCommandMetadata && ne.commandMetadata.webCommandMetadata.url))) || "";
+    let vid = "", kind = "video";
+    try { const u = new URL(url, "https://www.youtube.com"); u.protocol = "https:"; if (u.hostname === "youtube.com") u.hostname = "www.youtube.com"; vid = u.searchParams.get("v") || ((u.pathname.match(/\/shorts\/([\w-]+)/) || [])[1]) || ""; kind = /\/shorts\//.test(u.pathname) ? "short" : /\/post\//.test(u.pathname) ? "post" : "video"; if (!u.searchParams.get("lc") && /\/watch/.test(u.pathname)) u.searchParams.set("lc", c.commentId); url = u.toString(); } catch { url = ""; }
+    const author = txtOf(c.authorText);
+    const rep = th.replies ? JSON.stringify(th.replies).split('"commentRenderer"').length - 1 : 0;
+    out.ytdata.comments.push({ id: String(c.commentId), author, handle: /^@/.test(author) ? author : "", text: txtOf(c.contentText).slice(0, 3000), published: txtOf(c.publishedTimeText), video_id: vid, video_title: txtOf(vt.title).slice(0, 200), kind, replies: rep, url, owner: !!c.authorIsChannelOwner });
+  }
+  out.ytdata.ok = true;
+  out.ytdata.threads = threads.length;
+  return out;
+}
+
 async function readIgData(o) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const out = { url: location.href, title: document.title, text: "", links: [], igdata: { ok: false } };
@@ -789,6 +847,15 @@ async function doPage(job, ch) {
     if (r1 && r1.fbdata && r1.fbdata.ok) return { ok: true, status: 200, url: r1.url || job.url, body: JSON.stringify(r1).slice(0, MAX_BYTES), channel: ch.id };
     fbErr = fbErr || (r1 && r1.fbdata && r1.fbdata.error) || "no answer from the page";
     if (!job.posts || job.no_window) return { ok: false, error: "Facebook data: " + fbErr, channel: ch.id };
+  }
+  // ytdata (0.8.5): YouTube Studio's comments list from Studio's own data in a background tab (never a window).
+  if (ch.id === "youtube" && job.ytdata && typeof job.ytdata === "object") {
+    let r3 = null, ytErr = "";
+    try { r3 = await harvestInTab(job.url, readYtStudio, maxMs, false, "MAIN", [{ path: String(job.ytdata.path || ""), fields: job.ytdata.fields || {}, max: job.ytdata.max || 50 }]); } catch (e) { ytErr = String((e && e.message) || e).slice(0, 300); }
+    const r = r3 && typeof r3 === "object" && !Array.isArray(r3) ? r3 : { ytdata: { ok: false, error: ytErr || "no answer from the page" } };
+    if (ytErr && r.ytdata && !r.ytdata.error) r.ytdata.error = ytErr;
+    const tooMany = /\b429\b|too many requests/i.test(String((r.ytdata && r.ytdata.error) || ""));
+    return { ok: true, status: tooMany ? 429 : 200, url: r.url || job.url, body: JSON.stringify({ ...r, hidden: true }).slice(0, MAX_BYTES), channel: ch.id };
   }
   // igdata (0.8.3): Instagram from its own data in a background tab; the old way below only if that didn't work.
   let igErr = "";

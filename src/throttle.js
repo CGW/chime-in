@@ -42,7 +42,7 @@ export function throttleSign(ch, r) {
   if (h) return `${LABEL[ch] || ch} said "${h}"`;
   let pg = null; try { pg = JSON.parse(s(r.body)); } catch { pg = null; }
   if (pg && typeof pg === "object") {
-    for (const k of ["fbdata", "igdata"]) if (pg[k] && pg[k].error && (h = hit(pg[k].error))) return `${LABEL[ch] || ch} said "${h}"`;
+    for (const k of ["fbdata", "igdata", "ytdata"]) if (pg[k] && pg[k].error && (h = hit(pg[k].error))) return `${LABEL[ch] || ch} said "${h}"`;
     const text = s(pg.text);
     if (text && text.length < 2500 && (h = hit(text))) return `${LABEL[ch] || ch} showed "${h}"`;
   }

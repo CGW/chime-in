@@ -60,6 +60,12 @@ export const YT_STUDIO_COMMENTS = "https://studio.youtube.com/channel/UC/comment
   { name: "ENGAGED_STATUS", value: ["COMMENT_CATEGORY_NOT_ENGAGED"] },
   { name: "PARENT_ENTITY_CONTENT_TYPE", value: ["PARENT_ENTITY_CONTENT_TYPE_WATCH", "PARENT_ENTITY_CONTENT_TYPE_SHORT", "PARENT_ENTITY_CONTENT_TYPE_CREATOR_POST"] },
 ]));
+// What the extension asks Studio for (0.8.5): Studio's own address and filter, sent as plain data with each job, so a
+// change on YouTube's side is fixed here. Checked against Studio's own request, 21 Dec 2026 (Christopher's channel).
+export const YT_STUDIO_API = "/youtubei/v1/comment/get_comments";
+export function ytStudioJob(max = 50) {
+  return { mode: "studio_comments", max, path: YT_STUDIO_API, fields: { sortOrder: "NEWEST", searchQuery: "", maxReplies: 10, moderationState: "PUBLISHED", commentsFilter: { sortBy: "SORT_BY_NEWEST", commentCategoryIn: { values: ["COMMENT_CATEGORY_NOT_ENGAGED"] }, parentEntityContentTypeIn: { values: ["PARENT_ENTITY_CONTENT_TYPE_WATCH", "PARENT_ENTITY_CONTENT_TYPE_SHORT", "PARENT_ENTITY_CONTENT_TYPE_CREATOR_POST"] } } } };
+}
 export function sweepJobs(plan, st) {
   const jobs = [];
   const chans = new Set(plan.channels || []);
@@ -75,7 +81,8 @@ export function sweepJobs(plan, st) {
     // unanswered only, newest first, across videos, Shorts and posts. One page, no scrolling: the same cost for 10
     // videos or 2,000. Replaces opening the 2 newest videos, whose comments don't load in a background tab.
     else if (h.platform === "youtube" && !plan.yt_studio) add({ kind: "page", url: (h.url || "https://www.youtube.com/" + h.id).replace(/\/$/, "") + "/videos", links: true, wait: 2000, meta: { ...meta, step: "yt_videos" } });
-    else if (h.platform === "youtube") add({ kind: "page", url: YT_STUDIO_COMMENTS, wait: 8000, scrolls: 1, links: false, min_version: YT_STUDIO_EXT, meta: { ...meta, step: "text", what: "YouTube Studio's comments list for their own channel: comments on their videos, Shorts and posts that they haven't answered yet, newest first. Each comment shows the commenter's @handle, how long ago, the comment, and then the title of the video it's on (use that as post_title). Their own channel is the post author." } });
+    // 0.8.5: from Studio's own data (Studio only draws the list in a visible tab). One request, newest 50.
+    else if (h.platform === "youtube") add({ kind: "page", url: YT_STUDIO_COMMENTS, links: false, ytdata: ytStudioJob(), min_version: YT_STUDIO_EXT, meta: { ...meta, step: "yt_studio" } });
     else if (h.platform === "facebook") add({ kind: "page", url: h.url, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "their own page: comments waiting on their recent posts" } });
     // Substack in the cloud (src/sscloud.js, S757): their publication's recent posts and comments, no Chrome needed.
     else if (h.platform === "substack") { const u = h.url || (h.id ? "https://substack.com/@" + String(h.id).replace(/^@/, "") : ""); const fb = { kind: "page", url: u, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "their own page: comments waiting on their recent posts" } }; const j = ssStart(u, meta, fb); if (j) add(j); }
@@ -200,6 +207,7 @@ export async function sweepResult(env, m, jobRow, r) {
     else if (meta.step === "skool_comments") items.push(...await skoolThread(env, m, st, meta, r, add));
     else if (meta.step === "ig_profile") await igProfile(env, m, runId, meta, r, add);
     else if (meta.step === "yt_videos") await ytVideos(env, m, runId, meta, r, add);
+    else if (meta.step === "yt_studio") items.push(...await ytStudio(env, m, st, meta, job, r, add));
     else if (meta.step === "text") items.push(...await fromText(env, m, st, meta, job, r, add));
     else if (meta.step === "skool_dms") await skoolDms(env, m, runId, meta, r, add);
     else if (meta.step === "skool_dm_thread") items.push(...await skoolDmThread(env, m, st, meta, r, add));
@@ -537,6 +545,13 @@ export function cardUrl(u) {
   } catch { return s(u).replace(/\?.*$/, ""); }
 }
 const bare = (u) => s(u).replace(/\?.*$/, "");
+// A card's own address as a key: YouTube's watch?v=…&lc=… (one comment) keeps its v and lc; others lose the query.
+export function linkKey(u) {
+  const x = s(u).replace(/#.*$/, "");
+  const m = /^https:\/\/(?:www\.)?youtube\.com\/watch\?(.*)$/.exec(x);
+  if (m) { const q = new URLSearchParams(m[1]); const v = q.get("v"), lc = q.get("lc"); return "https://www.youtube.com/watch?v=" + encodeURIComponent(v || "") + (lc ? "&lc=" + encodeURIComponent(lc) : ""); }
+  return x.replace(/\?.*$/, "");
+}
 export function fromPosts(pg, add) {
   const posts = Array.isArray(pg && pg.posts) ? pg.posts.filter((p) => p && s(p.text).trim()) : [];
   if (!posts.length) return null;
@@ -557,7 +572,7 @@ export function fromPosts(pg, add) {
   });
   for (const [i, p] of posts.entries()) {
     if (bound[i] != null) p.age = "≤" + (bound[i] < 1 ? Math.max(1, Math.round(bound[i] * 24)) + "h" : Math.ceil(bound[i]) + "d");
-    const u = s(p.link).replace(/\?.*$/, "").replace(/#.*$/, "");
+    const u = linkKey(p.link);
     const d = bound[i] != null ? bound[i] : ageDays(p.age);
     if (d != null && d > FRESH_DAYS) { old++; continue; }
     let tag = "";
@@ -570,6 +585,33 @@ export function fromPosts(pg, add) {
   return { text: parts.join("\n\n"), links, linkAge, total: posts.length, old };
 }
 
+// YouTube Studio (0.8.5): unanswered comments from Studio's own data (pg.ytdata), no page text. Comments over
+// FRESH_DAYS are dropped here (Studio only gives "3 days ago"-style times); the rest are judged and drafted like any
+// other page's comments, each card opening the video at that comment (Studio's own "view comment" link).
+export function ytPosts(yd, nowMs = Date.now()) {
+  const list = Array.isArray(yd && yd.comments) ? yd.comments : [];
+  const out = [], old = [];
+  for (const c of list) {
+    if (!c || !s(c.text).trim() || c.owner) continue;
+    const d = ageDays(c.published);
+    if (d == null || d > FRESH_DAYS) { old.push(c); continue; }
+    const link = /^https:\/\/(www\.)?youtube\.com\//.test(s(c.url)) ? s(c.url) : c.video_id ? "https://www.youtube.com/watch?v=" + encodeURIComponent(c.video_id) + "&lc=" + encodeURIComponent(s(c.id)) : "";
+    const on = c.kind === "short" ? "Short" : c.kind === "post" ? "post" : "video";
+    out.push({ text: s(c.text) + "\n(comment on their " + on + (c.video_title ? ": \"" + s(c.video_title) + "\"" : "") + ")", author: s(c.author), age: s(c.published).replace(/\s+ago$/, ""), link });
+  }
+  return { posts: out, old: old.length, total: list.length };
+}
+async function ytStudio(env, m, st, meta, job, r, add) {
+  let pg; try { pg = JSON.parse(s(r.body)); } catch { pg = {}; }
+  const yd = pg && pg.ytdata;
+  if (!yd || !yd.ok) { add.failed = 1; add.dropped["YouTube Studio couldn't be read" + (yd && yd.error ? " (" + s(yd.error).slice(0, 160) + ")" : "") + "; the next run tries again"] = 1; return []; }
+  const { posts, old, total } = ytPosts(yd);
+  add.read = 1; add.found = total;
+  if (old) add.dropped[OLD] = (add.dropped[OLD] || 0) + old;
+  if (!posts.length) { add.dropped[total ? "no unanswered comments from the last " + FRESH_DAYS + " days" : "no unanswered comments"] = (add.dropped[total ? "no unanswered comments from the last " + FRESH_DAYS + " days" : "no unanswered comments"] || 0) + 1; return []; }
+  const meta2 = { ...meta, step: "text", what: "comments on their own YouTube videos, Shorts and posts that they haven't answered yet (from YouTube Studio), newest first. Each POST block is ONE viewer's comment: the person is the commenter, kind is \"comment\", original is the comment, post_title is the video's title shown in brackets, and their own channel is the post_author. Draft their reply to that commenter." };
+  return await fromText(env, m, st, meta2, job, { ok: true, body: JSON.stringify({ url: job.url, text: "", posts, hidden: true }) }, add);
+}
 async function fromText(env, m, st, meta, job, r, add) {
   let pg; try { pg = JSON.parse(s(r.body)); } catch { pg = { text: s(r.body) }; }
   // 0.8.3: the Facebook data reader couldn't run and the extension read the screen instead: say why in the run notes.
@@ -612,7 +654,7 @@ async function fromText(env, m, st, meta, job, r, add) {
     // The post's own link age from Facebook is exact; the AI's ages can be rounded to whole days (S755: a 15-hour-old
     // comment came back as 0 days, so the card said it happened when it was found). For the post itself, its age is
     // the item's age too.
-    { const la = linkAge.get(s(link).replace(/\?.*$/, ""));
+    { const la = linkAge.get(linkKey(link));
       if (la != null) {
         const self = /^post$/i.test(s(x.kind)) || (s(x.person) && s(x.person).trim().toLowerCase() === s(x.post_author).trim().toLowerCase());
         // Never younger than what the AI read: a wrong L number must not make an old post look fresh.
@@ -620,7 +662,7 @@ async function fromText(env, m, st, meta, job, r, add) {
         x.post_days = isFinite(ai) ? Math.max(ai, la) : la;
         if (self || !isFinite(parseFloat(x.item_days)) || parseFloat(x.item_days) > x.post_days) x.item_days = x.post_days;
       } }
-    if (!isFinite(parseFloat(x.post_days)) && !/^\d{4}-\d{2}-\d{2}/.test(s(x.post_date)) && linkAge.has(s(link).replace(/\?.*$/, ""))) { x.post_days = linkAge.get(s(link).replace(/\?.*$/, "")); if (!isFinite(parseFloat(x.item_days))) x.item_days = x.post_days; }
+    if (!isFinite(parseFloat(x.post_days)) && !/^\d{4}-\d{2}-\d{2}/.test(s(x.post_date)) && linkAge.has(linkKey(link))) { x.post_days = linkAge.get(linkKey(link)); if (!isFinite(parseFloat(x.item_days))) x.item_days = x.post_days; }
     // One click to the post (11 Dec, Christopher): a Facebook group card whose post link couldn't be read would open
     // the whole group feed instead, so it isn't made.
     if (meta.ch === "facebook" && !/\/(posts|permalink)\/|story_fbid=|\/photo/.test(s(link))) { add.dropped["couldn't get the post's own link"] = (add.dropped["couldn't get the post's own link"] || 0) + 1; continue; }
