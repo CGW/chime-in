@@ -63,6 +63,8 @@ export const YT_STUDIO_COMMENTS = "https://studio.youtube.com/channel/UC/comment
 // What the extension asks Studio for (0.8.5): Studio's own address and filter, sent as plain data with each job, so a
 // change on YouTube's side is fixed here. Checked against Studio's own request, 21 Dec 2026 (Christopher's channel).
 export const YT_STUDIO_API = "/youtubei/v1/comment/get_comments";
+// Opened in the background tab: Studio's home (the channel/UC shortcut showed Studio's "Oops" page there, 21 Dec test).
+export const YT_STUDIO_HOME = "https://studio.youtube.com/";
 export function ytStudioJob(max = 50) {
   return { mode: "studio_comments", max, path: YT_STUDIO_API, fields: { sortOrder: "NEWEST", searchQuery: "", maxReplies: 10, moderationState: "PUBLISHED", commentsFilter: { sortBy: "SORT_BY_NEWEST", commentCategoryIn: { values: ["COMMENT_CATEGORY_NOT_ENGAGED"] }, parentEntityContentTypeIn: { values: ["PARENT_ENTITY_CONTENT_TYPE_WATCH", "PARENT_ENTITY_CONTENT_TYPE_SHORT", "PARENT_ENTITY_CONTENT_TYPE_CREATOR_POST"] } } } };
 }
@@ -126,7 +128,7 @@ export function sweepJobs(plan, st) {
     // videos or 2,000. Replaces opening the 2 newest videos, whose comments don't load in a background tab.
     else if (h.platform === "youtube" && !plan.yt_studio) add({ kind: "page", url: (h.url || "https://www.youtube.com/" + h.id).replace(/\/$/, "") + "/videos", links: true, wait: 2000, meta: { ...meta, step: "yt_videos" } });
     // 0.8.5: from Studio's own data (Studio only draws the list in a visible tab). One request, newest 50.
-    else if (h.platform === "youtube") add({ kind: "page", url: YT_STUDIO_COMMENTS, links: false, ytdata: ytStudioJob(), min_version: YT_STUDIO_EXT, meta: { ...meta, step: "yt_studio" } });
+    else if (h.platform === "youtube") add({ kind: "page", url: YT_STUDIO_HOME, links: false, ytdata: ytStudioJob(), min_version: YT_STUDIO_EXT, meta: { ...meta, step: "yt_studio" } });
     else if (h.platform === "facebook") add({ kind: "page", url: h.url, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "their own page: comments waiting on their recent posts" } });
     // Substack in the cloud (src/sscloud.js, S757): their publication's recent posts and comments, no Chrome needed.
     else if (h.platform === "substack") { const u = h.url || (h.id ? "https://substack.com/@" + String(h.id).replace(/^@/, "") : ""); const fb = { kind: "page", url: u, scrolls: 3, links: true, meta: { ...meta, step: "text", what: "their own page: comments waiting on their recent posts" } }; const j = ssStart(u, meta, fb); if (j) add(j); }

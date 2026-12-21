@@ -343,8 +343,20 @@ async function readYtStudio(o) {
   const path = String((o && o.path) || "/youtubei/v1/comment/get_comments");
   if (!/^\/youtubei\/v1\/[a-z_\/]+$/.test(path)) return fail("not a Studio data address");
   let cfg = null;
-  for (let i = 0; i < 40; i++) { cfg = window.ytcfg && (window.ytcfg.data_ || (window.ytcfg.get && { INNERTUBE_API_KEY: window.ytcfg.get("INNERTUBE_API_KEY"), INNERTUBE_CONTEXT: window.ytcfg.get("INNERTUBE_CONTEXT"), CHANNEL_ID: window.ytcfg.get("CHANNEL_ID"), SESSION_INDEX: window.ytcfg.get("SESSION_INDEX"), INNERTUBE_CLIENT_VERSION: window.ytcfg.get("INNERTUBE_CLIENT_VERSION"), INNERTUBE_CONTEXT_CLIENT_NAME: window.ytcfg.get("INNERTUBE_CONTEXT_CLIENT_NAME") })); if (cfg && cfg.INNERTUBE_API_KEY && cfg.INNERTUBE_CONTEXT) break; await new Promise((r) => setTimeout(r, 500)); }
-  if (!cfg || !cfg.INNERTUBE_API_KEY || !cfg.INNERTUBE_CONTEXT) return fail(/accounts\.google\.com|ServiceLogin/.test(location.href) ? "not signed in to YouTube" : "Studio's page settings weren't there");
+  for (let i = 0; i < 16; i++) { cfg = window.ytcfg && (window.ytcfg.data_ || (window.ytcfg.get && { INNERTUBE_API_KEY: window.ytcfg.get("INNERTUBE_API_KEY"), INNERTUBE_CONTEXT: window.ytcfg.get("INNERTUBE_CONTEXT"), CHANNEL_ID: window.ytcfg.get("CHANNEL_ID"), SESSION_INDEX: window.ytcfg.get("SESSION_INDEX"), INNERTUBE_CLIENT_VERSION: window.ytcfg.get("INNERTUBE_CLIENT_VERSION"), INNERTUBE_CONTEXT_CLIENT_NAME: window.ytcfg.get("INNERTUBE_CONTEXT_CLIENT_NAME") })); if (cfg && cfg.INNERTUBE_API_KEY && cfg.INNERTUBE_CONTEXT) break; await new Promise((r) => setTimeout(r, 500)); }
+  // 0.8.5 test (21 Dec): in a background tab Studio can stop on its "Oops" page before setting ytcfg. Studio's home
+  // page source carries the same settings (ytcfg.set({...})), so read them from there.
+  let src = "page";
+  if (!cfg || !cfg.INNERTUBE_API_KEY || !cfg.INNERTUBE_CONTEXT) {
+    try {
+      const html = await (await fetch(location.origin + "/", { credentials: "include" })).text();
+      const got = {}; const re = /ytcfg\.set\(\s*(\{[\s\S]*?\})\s*\)\s*;/g; let mm;
+      while ((mm = re.exec(html))) { try { Object.assign(got, JSON.parse(mm[1])); } catch { /* not plain JSON */ } }
+      if (got.INNERTUBE_API_KEY && got.INNERTUBE_CONTEXT) { cfg = got; src = "source"; }
+      else if (/accounts\.google\.com|ServiceLogin/.test(html.slice(0, 20000))) return fail("not signed in to YouTube");
+    } catch (e) { /* falls through */ }
+  }
+  if (!cfg || !cfg.INNERTUBE_API_KEY || !cfg.INNERTUBE_CONTEXT) return fail(/accounts\.google\.com|ServiceLogin/.test(location.href) ? "not signed in to YouTube" : "Studio's page settings weren't there (" + document.title.slice(0, 40) + ")");
   const chan = String(cfg.CHANNEL_ID || ((location.pathname.match(/\/channel\/(UC[\w-]+)/) || [])[1]) || "");
   if (!/^UC[\w-]{10,}$/.test(chan)) return fail("no YouTube channel on this account");
   const ck = {}; for (const x of document.cookie.split("; ")) { const i = x.indexOf("="); if (i > 0) ck[x.slice(0, i)] = x.slice(i + 1); }
@@ -387,6 +399,7 @@ async function readYtStudio(o) {
   }
   out.ytdata.ok = true;
   out.ytdata.threads = threads.length;
+  out.ytdata.cfg = src;
   return out;
 }
 
