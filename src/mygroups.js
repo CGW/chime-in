@@ -164,19 +164,19 @@ export async function saveReview(env, m, st0, body) {
   const st = applyReview(st0, body);
   await env.DB.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(m.id, JSON.stringify(st), new Date().toISOString()).run();
   const n = ((body && body.add) || []).length;
-  return { ok: true, added: n, message: body && body.later ? "OK, we'll show you new groups next week." : n ? `Added ${n} group${n === 1 ? "" : "s"}. Chime In reads ${n === 1 ? "it" : "them"} from your next run.` : "OK, none added." };
+  return { ok: true, added: n, message: body && body.later ? "OK, we'll show you new groups next week." : n ? `${n === 1 ? "This group" : "These " + n + " groups"} will be added to your next run.` : "OK, none added." };
 }
 const escH = (x) => s(x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 export function reviewDialog(rv) {
   if (!rv || !rv.due || !rv.groups.length) return "";
   const rows = rv.groups.map((g) => `<label class="mgr"><input type="checkbox" checked data-ch="${escH(g.channel)}" value="${escH(g.id)}"><span><span class="mgn">${escH(g.name)}</span><br><span class="mgw">${escH(g.label)}${g.members ? " · " + Number(g.members).toLocaleString("en-US") + " members" : ""} · ${escH(g.why)}</span></span></label>`).join("");
-  return `<dialog id="mg-review" class="dlg mg"><h2>We found new groups for you</h2><p class="m">Groups you've joined where your customers may be asking questions. Chime In doesn't read them yet. Untick any you don't want.</p><div class="mgl">${rows}</div><div class="mgbar"><button type="button" class="mgsave" id="mgr-add">Add all</button><button type="button" class="mgbtn2" id="mgr-later">Not now</button><span class="m mgmsg" id="mgr-msg" role="status"></span></div></dialog>`;
+  return `<dialog id="mg-review" class="dlg mg"><h2>We found new groups for you</h2><p class="m">Groups you've joined where your customers may be asking questions. Chime In doesn't read them yet. Untick any you don't want. The ones you add are read from your next run, not today's list.</p><div class="mgl">${rows}</div><div class="mgbar"><button type="button" class="mgsave" id="mgr-add">Add all</button><button type="button" class="mgbtn2" id="mgr-later">Not now</button><span class="m mgmsg" id="mgr-msg" role="status"></span></div></dialog>`;
 }
 export const REVIEW_JS = `(function(){var d=document.getElementById('mg-review');if(!d||!d.showModal)return;var a=document.getElementById('mgr-add'),csrf=(document.getElementById('acct')||{}).dataset;csrf=csrf&&csrf.csrf;
 function boxes(){return [].slice.call(d.querySelectorAll('input[type=checkbox]'));}
 function label(){var all=boxes(),n=all.filter(function(b){return b.checked}).length;a.textContent=n===all.length?'Add all':n?'Add '+n+' group'+(n===1?'':'s'):'Add none';}
 d.addEventListener('change',label);
-function send(body){a.disabled=true;document.getElementById('mgr-later').disabled=true;fetch('/account/groups/review',{method:'POST',headers:{'content-type':'application/json','x-ci-csrf':csrf},body:JSON.stringify(body)}).then(function(r){return r.json()}).then(function(x){document.getElementById('mgr-msg').textContent=(x&&x.message)||'';setTimeout(function(){d.close();},1400);}).catch(function(){a.disabled=false;document.getElementById('mgr-later').disabled=false;document.getElementById('mgr-msg').textContent='Couldn\\u2019t save just now. Try again.';});}
+function send(body){a.disabled=true;document.getElementById('mgr-later').disabled=true;fetch('/account/groups/review',{method:'POST',headers:{'content-type':'application/json','x-ci-csrf':csrf},body:JSON.stringify(body)}).then(function(r){return r.json()}).then(function(x){document.getElementById('mgr-msg').textContent=(x&&x.message)||'';setTimeout(function(){d.close();},2800);}).catch(function(){a.disabled=false;document.getElementById('mgr-later').disabled=false;document.getElementById('mgr-msg').textContent='Couldn\\u2019t save just now. Try again.';});}
 a.addEventListener('click',function(){var add=[],skip=[];boxes().forEach(function(b){(b.checked?add:skip).push({channel:b.dataset.ch,id:b.value});});send({add:add,skip:skip});});
 document.getElementById('mgr-later').addEventListener('click',function(){send({later:true});});
 d.addEventListener('cancel',function(e){e.preventDefault();send({later:true});});
