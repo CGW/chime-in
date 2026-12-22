@@ -463,7 +463,8 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   const csrf = ((await (await worker.fetch(new Request(O + "/account", { headers: ck }), env)).text()).match(/data-csrf="([a-f0-9]+)"/) || [])[1];
   await DB.prepare("INSERT INTO member_groups (member_id,channel,group_id,name,url,members,fit) VALUES ('m1','facebook','f1','Coaches FB','',9000,9),('m1','facebook','f2','Photo Biz','',500,7),('m1','facebook','f3','Pet Pros','',800,5),('m1','facebook','f9','Pet Photographers Mastermind (closed)','',5000,10)").run();
   const pg = await (await worker.fetch(new Request(O + "/account", { headers: ck }), env)).text();
-  ok("app: banner 'Pick the groups Chime In reads every day' until they confirm, and the Your groups picker on Targets", /id="mg-banner"/.test(pg) && /Pick the groups Chime In reads every day/.test(pg) && /class="mg" data-csrf=/.test(pg));
+  ok("app: no more 'Pick the groups' banner; the Your groups picker is on Targets", !/id="mg-banner"/.test(pg) && /class="mg" data-csrf=/.test(pg));
+  ok("weekly review pop-up: 'We found new groups for you', every group ticked, Add all and Not now", /<dialog id="mg-review"/.test(pg) && /We found new groups for you/.test(pg) && /id="mgr-add">Add all</.test(pg) && /Not now/.test(pg) && /value="f1"/.test(pg) && !/value="f9"/.test(pg) && (pg.match(/data-ch="facebook" value="f\d"/g) || []).length >= 2, (pg.match(/<dialog id="mg-review"[\s\S]{0,600}/) || [""])[0]);
   const gq = await (await worker.fetch(new Request(O + "/account/groups", { headers: { ...ck, "x-ci-csrf": csrf } }), env)).json();
   ok("picker data: best fit first per site, dead groups left out, a one-line why", gq.max === 7 && gq.sites.facebook.groups[0].id === "f1" && /Strong match/.test(gq.sites.facebook.groups[0].why) && !gq.sites.facebook.groups.some((g) => g.id === "f9") && gq.sites.skool.groups.length === 2, JSON.stringify(gq).slice(0, 300));
   const sr = await (await worker.fetch(new Request(O + "/account/groups?site=facebook&q=pet", { headers: { ...ck, "x-ci-csrf": csrf } }), env)).json();
@@ -474,7 +475,12 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
   const st = JSON.parse((await DB.prepare("SELECT json FROM member_settings WHERE member_id='m1'").first()).json);
   ok("confirmed saved: unknown ids dropped, confirmed groups watched and kept, timestamp set", sv.ok && st.confirmed.facebook.join() === "f1,f2" && st.confirmed.skool.join() === "aimoneylab" && st.watch.facebook.includes("f2") && st.keep_watch.skool.includes("aimoneylab") && !!st.groups_confirmed_at, JSON.stringify(st.confirmed));
   const pg2 = await (await worker.fetch(new Request(O + "/account", { headers: ck }), env)).text();
-  ok("banner gone once confirmed", !/id="mg-banner"/.test(pg2));
+  const rv = await (await worker.fetch(new Request(O + "/account/groups/review", { method: "POST", headers: { ...ck, origin: O, "content-type": "application/json", "x-ci-csrf": csrf }, body: JSON.stringify({ add: [{ channel: "facebook", id: "f3" }], skip: [{ channel: "facebook", id: "f4x" }] }) }), env)).json();
+  const st2 = JSON.parse((await DB.prepare("SELECT json FROM member_settings WHERE member_id='m1'").first()).json);
+  const pg3 = await (await worker.fetch(new Request(O + "/account", { headers: ck }), env)).text();
+  ok("review saved: added groups are their own ticks, unticked ones never offered again, no pop-up again for a week", rv.ok && st2.keep_watch.facebook.includes("f3") && st2.unwatch.facebook.includes("f4x") && st2.groups_reviewed.facebook.includes("f3") && !!st2.groups_review_at && !/<dialog id="mg-review"/.test(pg3), JSON.stringify(rv));
+  { const G2 = await import(process.cwd() + "/src/mygroups.js"); const s1 = G2.applyReview({ watch: { facebook: ["a"] } }, { later: true }, "2026-12-22T06:00:00Z");
+    ok("Not now: nothing added or hidden, asked again in a week", s1.watch.facebook.join() === "a" && !s1.groups_reviewed.facebook && s1.groups_review_at === "2026-12-22T06:00:00Z"); }
   const known = { facebook: new Map(Array.from({ length: 9 }, (_, i) => ["g" + i, "G" + i])) };
   ok("at most 7 per site", /at most 7 Facebook/.test(G.applyConfirmed({}, { facebook: [...known.facebook.keys()] }, known).error) && !G.applyConfirmed({}, { facebook: ["g0", "g1", "g2", "g3", "g4", "g5", "g6"] }, known).error);
   const order = G.confirmedFirst([{ platform: "facebook", id: "a" }, { platform: "facebook", id: "b" }, { platform: "facebook", id: "c" }], { confirmed: { facebook: ["c"] } });

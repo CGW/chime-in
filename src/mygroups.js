@@ -105,9 +105,79 @@ box.querySelector('.mgs').innerHTML=any?html:'<p class="m">Chime In hasn\\u2019t
 function upd(){['facebook','skool'].forEach(function(p){var e=box.querySelector('#mgc-'+p);if(e)e.textContent=count(p)+' of '+max+' picked';});box.querySelector('.mgsave').disabled=false;box.querySelector('.mgmsg').textContent='';}
 box.addEventListener('change',function(e){var c=e.target;if(!c.dataset||!c.dataset.p)return;var p=c.dataset.p;picked[p]=picked[p]||{};if(c.checked){if(count(p)>=max){c.checked=false;box.querySelector('.mgmsg').textContent='At most '+max+' groups per site: untick one first.';return;}picked[p][c.value]=1;}else delete picked[p][c.value];upd();});
 box.addEventListener('click',function(e){var b=e.target.closest('[data-find]');if(!b)return;var p=b.dataset.find,inp=box.querySelector('.mgmore input[data-p="'+p+'"]');var q=(inp.value||'').trim();if(!q)return;fetch('/account/groups?site='+p+'&q='+encodeURIComponent(q),{headers:{'x-ci-csrf':csrf}}).then(function(r){return r.json();}).then(function(d){var S=d.sites&&d.sites[p];var l=box.querySelector('.mgsite[data-site="'+p+'"] .mgl');if(!S||!S.groups.length){box.querySelector('.mgmsg').textContent='No '+p+' group matches \\u201c'+q+'\\u201d.';return;}var have={};l.querySelectorAll('input').forEach(function(i){have[i.value]=1;});S.groups.forEach(function(g){if(!have[g.id])l.insertAdjacentHTML('beforeend',row(p,g));});});});
-box.querySelector('.mgsave').addEventListener('click',function(){var b=this;b.disabled=true;var body={};['facebook','skool'].forEach(function(p){if(picked[p])body[p]=Object.keys(picked[p]);});fetch('/account/groups/confirm',{method:'POST',headers:{'content-type':'application/json','x-ci-csrf':csrf},body:JSON.stringify(body)}).then(function(r){return r.json();}).then(function(d){var m=box.querySelector('.mgmsg');if(d&&d.ok){m.textContent='Saved. Chime In reads these every day, first.';var bn=document.getElementById('mg-banner');if(bn)bn.hidden=true;}else{m.textContent=(d&&d.message)||'Couldn\\u2019t save just now. Try again.';b.disabled=false;}}).catch(function(){box.querySelector('.mgmsg').textContent='Couldn\\u2019t save just now. Try again.';b.disabled=false;});});
+box.querySelector('.mgsave').addEventListener('click',function(){var b=this;b.disabled=true;var body={};['facebook','skool'].forEach(function(p){if(picked[p])body[p]=Object.keys(picked[p]);});fetch('/account/groups/confirm',{method:'POST',headers:{'content-type':'application/json','x-ci-csrf':csrf},body:JSON.stringify(body)}).then(function(r){return r.json();}).then(function(d){var m=box.querySelector('.mgmsg');if(d&&d.ok){m.textContent='Saved. Chime In reads these every day, first.';}else{m.textContent=(d&&d.message)||'Couldn\\u2019t save just now. Try again.';b.disabled=false;}}).catch(function(){box.querySelector('.mgmsg').textContent='Couldn\\u2019t save just now. Try again.';b.disabled=false;});});
 fetch('/account/groups',{headers:{'x-ci-csrf':csrf}}).then(function(r){return r.json();}).then(draw).catch(function(){box.querySelector('.mgs').innerHTML='<p class="m">Couldn\\u2019t load your groups just now. Reload the page to try again.</p>';});
 });})();`;
 export function myGroupsBox(csrf, where = "targets") {
   return `<section class="mg" data-csrf="${s(csrf).replace(/"/g, "&quot;")}" data-where="${where}"><h2>Your groups</h2><p class="m">Tick 5 to 7 groups per site where your customers ask questions. Chime In reads these every day, first. Best fits for your themes are on top; you can change this any time on the Targets page.</p><div class="mgs"><p class="m">Loading your groups…</p></div><div class="mgbar" hidden><button type="button" class="mgsave" disabled>Save my groups</button><span class="m mgmsg" role="status"></span></div></section>`;
 }
+
+// Weekly group review (22 Dec, Christopher: "a pop-up that says 'We found new groups for you', then a list, all
+// checked, with Add All; you can uncheck some if you don't want them"). Once a week at most, only when there's
+// something new: on-theme Skool and Facebook groups they've joined that Chime In doesn't read yet, never offered
+// before and never unticked by them. Added ones become their own ticks; unticked ones are never offered again;
+// "Not now" asks again next week.
+export const REVIEW_EVERY_DAYS = 7;
+export const REVIEW_MAX = 8;
+const REVIEW_MIN = { facebook: 4, skool: 5 };
+const FB_OWN_MAX = 15; // every watched Facebook group is read each run: keep their own Facebook ticks within the auto cap
+export async function groupReview(env, m, st, nowMs = Date.now()) {
+  const last = Date.parse(s(st && st.groups_review_at)) || 0;
+  if (last && nowMs - last < REVIEW_EVERY_DAYS * 864e5) return { due: false, groups: [] };
+  const seen = (p) => new Set([].concat(((st.watch || {})[p]) || [], ((st.unwatch || {})[p]) || [], ((st.groups_reviewed || {})[p]) || [], ((st.home || {})[p]) || []).map(String));
+  const found = new Map((((await env.DB.prepare("SELECT platform, group_id, COALESCE(found,0) AS found FROM member_sweeps WHERE member_id=?").bind(m.id).all().catch(() => ({ results: [] }))).results) || []).map((r) => [r.platform + "|" + r.group_id, +r.found || 0]));
+  const out = [];
+  for (const p of CONFIRM_SITES) {
+    if (p === "facebook" && (((st.keep_watch || {}).facebook) || []).length >= FB_OWN_MAX) continue;
+    const skip = seen(p);
+    const rows = ((await env.DB.prepare("SELECT group_id, name, members, fit FROM member_groups WHERE member_id=? AND channel=? AND COALESCE(admin,0)=0 AND fit>=? ORDER BY imported_at DESC, fit DESC, members DESC LIMIT 80").bind(m.id, p, REVIEW_MIN[p]).all().catch(() => ({ results: [] }))).results) || [];
+    for (const g of rows) if (!skip.has(s(g.group_id)) && !deadName(g.name)) out.push({ channel: p, label: SITE_LABEL[p], id: s(g.group_id), name: s(g.name) || s(g.group_id), members: +g.members || 0, fit: +g.fit, why: whyLine(g.fit, found.get(p + "|" + g.group_id) || 0) });
+  }
+  out.sort((a, b) => b.fit - a.fit || b.members - a.members);
+  const groups = out.slice(0, REVIEW_MAX);
+  return { due: groups.length > 0, groups };
+}
+// Pure: body = { add: [{channel,id}], skip: [{channel,id}], later: bool }.
+export function applyReview(st0, body, nowIso = new Date().toISOString()) {
+  const st = JSON.parse(JSON.stringify(st0 || {}));
+  for (const k of ["watch", "keep_watch", "unwatch", "groups_reviewed"]) st[k] = st[k] || {};
+  const list = (x) => (Array.isArray(x) ? x : []).filter((g) => g && CONFIRM_SITES.includes(s(g.channel)) && s(g.id)).slice(0, 50);
+  if (!(body && body.later)) {
+    for (const g of list(body && body.add)) {
+      const p = s(g.channel), id = s(g.id);
+      st.watch[p] = [...new Set(((st.watch[p]) || []).map(String).concat(id))];
+      st.keep_watch[p] = [...new Set(((st.keep_watch[p]) || []).map(String).concat(id))];
+      st.unwatch[p] = ((st.unwatch[p]) || []).map(String).filter((x) => x !== id);
+      st.groups_reviewed[p] = [...new Set(((st.groups_reviewed[p]) || []).map(String).concat(id))].slice(-500);
+    }
+    for (const g of list(body && body.skip)) {
+      const p = s(g.channel), id = s(g.id);
+      st.unwatch[p] = [...new Set(((st.unwatch[p]) || []).map(String).concat(id))].slice(-500);
+      st.watch[p] = ((st.watch[p]) || []).map(String).filter((x) => x !== id);
+      st.groups_reviewed[p] = [...new Set(((st.groups_reviewed[p]) || []).map(String).concat(id))].slice(-500);
+    }
+  }
+  st.groups_review_at = nowIso;
+  return st;
+}
+export async function saveReview(env, m, st0, body) {
+  const st = applyReview(st0, body);
+  await env.DB.prepare("INSERT INTO member_settings (member_id,json,updated) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET json=excluded.json, updated=excluded.updated").bind(m.id, JSON.stringify(st), new Date().toISOString()).run();
+  const n = ((body && body.add) || []).length;
+  return { ok: true, added: n, message: body && body.later ? "OK, we'll show you new groups next week." : n ? `Added ${n} group${n === 1 ? "" : "s"}. Chime In reads ${n === 1 ? "it" : "them"} from your next run.` : "OK, none added." };
+}
+const escH = (x) => s(x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+export function reviewDialog(rv) {
+  if (!rv || !rv.due || !rv.groups.length) return "";
+  const rows = rv.groups.map((g) => `<label class="mgr"><input type="checkbox" checked data-ch="${escH(g.channel)}" value="${escH(g.id)}"><span><span class="mgn">${escH(g.name)}</span><br><span class="mgw">${escH(g.label)}${g.members ? " · " + Number(g.members).toLocaleString("en-US") + " members" : ""} · ${escH(g.why)}</span></span></label>`).join("");
+  return `<dialog id="mg-review" class="dlg mg"><h2>We found new groups for you</h2><p class="m">Groups you've joined where your customers may be asking questions. Chime In doesn't read them yet. Untick any you don't want.</p><div class="mgl">${rows}</div><div class="mgbar"><button type="button" class="mgsave" id="mgr-add">Add all</button><button type="button" class="mgbtn2" id="mgr-later">Not now</button><span class="m mgmsg" id="mgr-msg" role="status"></span></div></dialog>`;
+}
+export const REVIEW_JS = `(function(){var d=document.getElementById('mg-review');if(!d||!d.showModal)return;var a=document.getElementById('mgr-add'),csrf=(document.getElementById('acct')||{}).dataset;csrf=csrf&&csrf.csrf;
+function boxes(){return [].slice.call(d.querySelectorAll('input[type=checkbox]'));}
+function label(){var all=boxes(),n=all.filter(function(b){return b.checked}).length;a.textContent=n===all.length?'Add all':n?'Add '+n+' group'+(n===1?'':'s'):'Add none';}
+d.addEventListener('change',label);
+function send(body){a.disabled=true;document.getElementById('mgr-later').disabled=true;fetch('/account/groups/review',{method:'POST',headers:{'content-type':'application/json','x-ci-csrf':csrf},body:JSON.stringify(body)}).then(function(r){return r.json()}).then(function(x){document.getElementById('mgr-msg').textContent=(x&&x.message)||'';setTimeout(function(){d.close();},1400);}).catch(function(){a.disabled=false;document.getElementById('mgr-later').disabled=false;document.getElementById('mgr-msg').textContent='Couldn\\u2019t save just now. Try again.';});}
+a.addEventListener('click',function(){var add=[],skip=[];boxes().forEach(function(b){(b.checked?add:skip).push({channel:b.dataset.ch,id:b.value});});send({add:add,skip:skip});});
+document.getElementById('mgr-later').addEventListener('click',function(){send({later:true});});
+d.addEventListener('cancel',function(e){e.preventDefault();send({later:true});});
+try{d.showModal();}catch(e){}})();`;
