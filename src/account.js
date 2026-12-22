@@ -128,7 +128,7 @@ async function handleAccount2(request, env, url, path, m) {
     if (tok) await env.DB.prepare("DELETE FROM web_sessions WHERE hash=? AND member_id=?").bind(await sha256hex(tok), m.id).run();
     return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json", "cache-control": "no-store", "set-cookie": "ci_setup=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax" } });
   }
-  if (path === "/account/run" && request.method === "GET") return json(await runStatus(env, m));
+  if (path === "/account/run" && request.method === "GET") return json({ ...(await runStatus(env, m)), health: await runHealthFor(env, m).catch(() => ({ state: "ok" })) });
   if (path === "/account/rerun" && request.method === "POST") {
     if (!sameOrigin(request, url) || request.headers.get("x-ci-csrf") !== (await csrfFor(((request.headers.get("cookie") || "").match(/(?:^|;\s*)ci_setup=([^;]+)/) || [])[1] || ""))) return json({ error: "forbidden" }, 403);
     let b = {}; try { b = await request.json(); } catch {}
@@ -576,6 +576,7 @@ async function accountPage(env, url, m) {
 <dialog id="fb-dlg" class="dlg"><h2>Heads up</h2><p>Scanning Facebook requires opening some windows in your browser. If you see small windows pop up for a moment, this is normal: Chime In is reading your groups, and they close by themselves.</p><div class="dbtns"><button type="button" class="btn3 addc" id="fb-ok">Got it</button></div></dialog>
 <main id="acct" data-latest="${esc(m.access === "owner" && /^\d+\.\d+\.\d+$/.test(url.searchParams.get("pretend_latest") || "") ? url.searchParams.get("pretend_latest") : LATEST_EXT)}" data-csrf="${esc(csrf)}" data-email="${esc(m.email)}" data-run="${esc((await runStatus(env, m)).status)}">
 <div class="extupd" id="ext-upd" role="status" hidden><div><b>Your Chime In extension needs an update</b> <span class="m" id="ext-upd-v"></span></div><div class="extupd-r" id="ext-upd-r"></div></div>
+${healthBanner(await runHealthFor(env, m).catch(() => ({ state: "ok" })))}
 ${!st.groups_confirmed_at && groups.some((g) => g.channel === "facebook" || g.channel === "skool") ? `<div class="rn-banner" id="mg-banner"><b>Pick the groups Chime In reads every day.</b> Tick 5 to 7 Skool and Facebook groups where your customers ask questions, and Chime In reads them first on every run.<div><a class="rerunb" href="#targets" data-go="targets">Pick my groups</a></div></div>` : ""}
 <div class="page" data-page="list">${listPage(drafts, st.timezone, homeKeys(st, groups), { ...(m.access === "owner" ? { today: false, left: 99 } : await rerunUse(env, m, st.timezone)), next: nextRunText(st), cloud: cloudOn && st.skool_cloud_state === "ok", dailyToday: m.access !== "owner" && await dailyRanToday(env, m, st.timezone), ...(await (async () => { const rs = await runStatus(env, m); return { running: rs.status === "running", runId: rs.id || "" }; })()) })}</div>
 <div class="page" data-page="channels" hidden>
@@ -978,6 +979,64 @@ async function runStatus(env, m) {
   }
   return { id: runIdOut, status: r.status, total: r.total, done, items, started: r.started, doing, eta };
 }
+// Today's run, as a warning on Today's List (22 Dec, Christopher): "if there hasn't been a run that has been able to
+// happen, there should be a warning that I can click and remove and I can click Initiate now. If it is in motion and
+// running, that warning should change to something yellow that says Delayed, active now."
+//   missed:  a run day, 20+ min after the run time, and today's run never started → red-orange, "Initiate now".
+//   stalled: today's run started but waits for the computer (extension work pending, no browser for 7+ min) → same
+//            colour, saying the computer seems asleep or Chrome closed (a button can't wake it).
+//   delayed: today's run is going now, but it started or got going 20+ min late → yellow "Delayed, active now".
+// Pure, so it can be tested: info = { now, st, run: {kind,status,started}|null, lastSeen, pendingExt, firstPickup }.
+export const LATE_MIN = 20;
+export function runHealth(info) {
+  const st = (info && info.st) || {};
+  const nowMs = +((info && info.now) || Date.now());
+  if (!st.app_run) return { state: "ok" };
+  const tz = st.timezone || "Europe/Rome";
+  const part = (o) => { try { return new Date(nowMs).toLocaleString("en-US", { timeZone: tz, ...o }); } catch { return new Date(nowMs).toLocaleString("en-US", o); } };
+  const day = part({ weekday: "short" });
+  const days = Array.isArray(st.run_days) && st.run_days.length ? st.run_days : ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  const hm = /^(\d{1,2}):(\d{2})$/.exec(s(st.run_time) || "05:30") || [0, "5", "30"];
+  const nowMin = (+part({ hour: "numeric", hour12: false }) % 24) * 60 + +part({ minute: "numeric" });
+  const runMin = +hm[1] * 60 + +hm[2];
+  const dayOf = (x) => { try { return new Date(x).toLocaleDateString("en-CA", { timeZone: tz }); } catch { return s(x).slice(0, 10); } };
+  const today = dayOf(nowMs);
+  const r = info.run && dayOf(info.run.started) === today && /^(daily|rerun)$/.test(s(info.run.kind)) ? info.run : null;
+  const late = (ms) => ms - Date.parse(r.started) >= LATE_MIN * 60000;
+  const runAt = s(st.run_time) || "05:30";
+  if (r && r.status === "running") {
+    const quiet = !info.lastSeen || nowMs - Date.parse(info.lastSeen) > 7 * 60000;
+    if (info.pendingExt && quiet) return { state: "stalled", run_time: runAt };
+    const startedLate = s(r.kind) !== "daily" || (dayOf(r.started) === today && (() => { const d = new Date(r.started); const m = (+d.toLocaleString("en-US", { timeZone: tz, hour: "numeric", hour12: false }) % 24) * 60 + +d.toLocaleString("en-US", { timeZone: tz, minute: "numeric" }); return m - runMin >= LATE_MIN; })());
+    const gotGoingLate = info.firstPickup ? late(Date.parse(info.firstPickup)) : late(nowMs);
+    if (startedLate || gotGoingLate) return { state: "delayed", run_time: runAt };
+    return { state: "ok" };
+  }
+  if (!days.includes(day) || nowMin < runMin + LATE_MIN) return { state: "ok" };
+  if (!info.dailyToday) return { state: "missed", run_time: runAt };
+  return { state: "ok" };
+}
+async function runHealthFor(env, m) {
+  const { settings: st } = await getSettings(env, m.id);
+  const run = await env.DB.prepare("SELECT id, kind, status, started FROM sweep_runs WHERE member_id=? AND kind IN ('daily','rerun') ORDER BY started DESC LIMIT 1").bind(m.id).first().catch(() => null);
+  const dev = await env.DB.prepare("SELECT last_seen FROM devices WHERE member_id=? ORDER BY last_seen DESC LIMIT 1").bind(m.id).first().catch(() => null);
+  let pendingExt = 0, firstPickup = "";
+  if (run && run.status === "running") {
+    const rows = ((await env.DB.prepare("SELECT status, sent_at, job FROM ext_jobs WHERE member_id=? AND batch=?").bind(m.id, "sweep:" + run.id).all().catch(() => ({ results: [] }))).results) || [];
+    const ext = rows.filter((x) => !/"via":"(cloud|ss)"/.test(s(x.job)));
+    pendingExt = ext.filter((x) => x.status === "pending" || x.status === "sent").length;
+    firstPickup = ext.map((x) => s(x.sent_at)).filter(Boolean).sort()[0] || "";
+  }
+  return runHealth({ st, run, lastSeen: dev && dev.last_seen, pendingExt, firstPickup, dailyToday: await dailyRanToday(env, m, st.timezone) });
+}
+export function healthBanner(h) {
+  const st = (h && h.state) || "ok";
+  const hid = st === "ok" ? " hidden" : "";
+  const txt = st === "missed" ? `<b>Today's run hasn't happened.</b> It was due at ${esc(h.run_time || "")}: was your computer asleep or Chrome closed? Open Chrome on your computer, then start it now.`
+    : st === "stalled" ? `<b>Today's run is waiting for your computer.</b> Your Chime In extension hasn't checked in for a while (computer asleep, or Chrome closed?). Wake your computer and open Chrome: the run carries on by itself.`
+    : st === "delayed" ? `<b>Delayed, active now.</b> Today's run started late and is reading your channels now. Cards appear here as they're ready.` : "";
+  return `<div class="runwarn ${st === "delayed" ? "rw-yellow" : "rw-red"}" id="runwarn" data-state="${st}"${hid} role="status"><button type="button" class="rw-x" id="runwarn-x" aria-label="Hide this warning for today">×</button><span id="runwarn-t">${txt}</span>${st === "missed" ? `<div><button type="button" class="btn3 rerunb" id="runwarn-go">Initiate now</button></div>` : ""}</div>`;
+}
 // One plain line for what the extension is reading right now.
 const CH_NAME = { skool: "Skool", facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn", youtube: "YouTube", substack: "Substack" };
 export function describeJob(j) {
@@ -1318,7 +1377,7 @@ main{flex:1;max-width:1040px;margin:0 auto;padding:28px 32px}
 .ifilter{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}.ifilter button{font:inherit;font-size:14px;font-weight:700;padding:7px 14px;border-radius:999px;border:1px solid #E4DED4;background:#fff;color:#1C1A17;cursor:pointer}.ifilter button span{font-weight:600;color:#6B645B;margin-left:4px}.ifilter button.on{background:#1C1A17;color:#fff;border-color:#1C1A17}.ifilter button.on span{color:#d8d2c8}.ifilter button:disabled{opacity:.45;cursor:default}.lmain .item[hidden]{display:none}.ipsep{width:1px;background:#E4DED4;margin:4px 4px}.ifilter .ich{display:inline-flex;align-items:center;gap:6px;padding:6px 11px}.ifilter .ich img{border-radius:3px;display:block}.ifilter .ich.on{background:#FFF1E8;border-color:#C2410C;color:#1C1A17}.ifilter .ich.on span{color:#9A3412}
 .item .ago{font-size:12px;font-weight:700;color:#6B645B;background:#F3EFE9;border-radius:999px;padding:2px 9px}.item.past{background:#FCFBF9}
 .lead{position:relative}.rerun{position:absolute;top:0;right:0;display:flex;flex-direction:column;align-items:flex-end;gap:6px;max-width:320px;text-align:right}.rerun .m{color:#6B645B;font-size:13px}.runnotes{background:#fff;border:1px solid #E9E3DA;border-radius:14px;padding:16px 18px;margin:0 0 18px;font-size:14px;color:#45403A}.runnotes summary{cursor:pointer;font:700 15px Inter,sans-serif;color:#1C1A17;list-style:none}.runnotes summary::-webkit-details-marker{display:none}.runnotes summary::before{content:"▸";display:inline-block;margin-right:8px;color:#B54A22;transition:transform .15s}.runnotes[open] summary::before{transform:rotate(90deg)}
-.rn-banner{margin:14px 0 4px;padding:14px 16px;border-radius:12px;background:#FDF0E7;border:1px solid #F5D3BF;color:#7C2D12;line-height:1.55}.rn-banner div{margin-top:10px}.rn-banner a.rerunb{display:inline-block;text-decoration:none}
+.runwarn{position:relative;margin:14px 0 4px;padding:14px 44px 14px 16px;border-radius:12px;line-height:1.55}.runwarn div{margin-top:10px}.rw-red{background:#FDECEA;border:1px solid #F5C2BC;color:#7F1D1D}.rw-yellow{background:#FEF9C3;border:1px solid #FDE68A;color:#713F12}.rw-x{position:absolute;top:8px;right:10px;background:none;border:0;font-size:22px;line-height:1;cursor:pointer;color:inherit;opacity:.7}.rn-banner{margin:14px 0 4px;padding:14px 16px;border-radius:12px;background:#FDF0E7;border:1px solid #F5D3BF;color:#7C2D12;line-height:1.55}.rn-banner div{margin-top:10px}.rn-banner a.rerunb{display:inline-block;text-decoration:none}
 .rn-rows{margin-top:12px;display:flex;flex-direction:column}.rn-row{display:grid;grid-template-columns:150px 1fr auto;gap:6px 14px;align-items:center;padding:12px 0;border-top:1px solid #F1ECE4}.rn-row:first-child{border-top:0}
 .rn-ch{font-weight:700;color:#1C1A17;display:flex;align-items:center;gap:10px}.rn-logo{background:#fff!important;box-shadow:inset 0 0 0 1px #E9E3DA}.rn-logo img{display:block;border-radius:4px}.rn-tile{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:7px;color:#fff;font:800 12px Inter,sans-serif;letter-spacing:-.3px;flex:0 0 26px}.rn-inl{display:inline-flex;align-items:center;gap:6px;margin:2px 6px 2px 0;font-weight:700;vertical-align:middle}.rn-inl .rn-tile{width:20px;height:20px;flex-basis:20px;font-size:10px;border-radius:5px}.rn-dot{width:10px;height:10px;border-radius:50%;background:#bbb}.rn-dot.skool{background:#F59E0B}.rn-dot.facebook{background:#1877F2}.rn-dot.instagram{background:#E1306C}.rn-dot.linkedin{background:#0A66C2}.rn-dot.youtube{background:#FF0000}.rn-dot.substack{background:#FF6719}
 .rn-stats{display:flex;gap:16px;color:#6B645B;font-size:13px}.rn-stats b{color:#1C1A17;font-size:15px;margin-right:3px}
@@ -1419,11 +1478,19 @@ document.getElementById('rerun-no').addEventListener('click',function(){dlg.clos
 document.getElementById('rerun-yes').addEventListener('click',function(){var y=this;y.disabled=true;busy(y,'Clearing…');
 fetch('/account/rerun',{method:'POST',headers:{'content-type':'application/json','x-ci-csrf':root.dataset.csrf},body:JSON.stringify({confirm:true})}).then(function(r){return r.json()}).then(function(d){dlg.close();y.disabled=false;y.textContent='Yes, clear and re-run';
 msg.textContent=d.message||d.error||'';if(d.cleared){b.disabled=true;[].slice.call(document.querySelectorAll('.lmain .item')).forEach(function(c){c.remove()});try{window.dispatchEvent(new Event('chimein-work'));}catch(e){}watchRun();}}).catch(function(){dlg.close();y.disabled=false;y.textContent='Yes, clear and re-run';msg.textContent='Something went wrong. Try again.';});});})();
+// Today's run warning (22 Dec): × hides it for the day; Initiate now starts today's run; the poll keeps it current.
+var CI_HT={stalled:'<b>Today\u2019s run is waiting for your computer.</b> Your Chime In extension hasn\u2019t checked in for a while (computer asleep, or Chrome closed?). Wake your computer and open Chrome: the run carries on by itself.',delayed:'<b>Delayed, active now.</b> Today\u2019s run started late and is reading your channels now. Cards appear here as they\u2019re ready.'};
+function ciHKey(s){return 'ciRunWarn:'+new Date().toDateString()+':'+s;}
+function ciHealth(h){var w=document.getElementById('runwarn');if(!w||!h)return;var s=h.state||'ok';if(s===w.dataset.state)return;w.dataset.state=s;var off=false;try{off=!!localStorage.getItem(ciHKey(s));}catch(e){}w.hidden=(s==='ok'||off);w.className='runwarn '+(s==='delayed'?'rw-yellow':'rw-red');var t=document.getElementById('runwarn-t');if(t&&CI_HT[s])t.innerHTML=CI_HT[s];var g=document.getElementById('runwarn-go');if(g&&s!=='missed')g.parentNode.remove();}
+(function(){var w=document.getElementById('runwarn');if(!w)return;try{if(localStorage.getItem(ciHKey(w.dataset.state)))w.hidden=true;}catch(e){}
+document.getElementById('runwarn-x').addEventListener('click',function(){w.hidden=true;try{localStorage.setItem(ciHKey(w.dataset.state),'1');}catch(e){}});
+var g=document.getElementById('runwarn-go');if(g)g.addEventListener('click',function(){g.disabled=true;busy(g,'Starting…');fetch('/account/rerun',{method:'POST',headers:{'content-type':'application/json','x-ci-csrf':document.getElementById('acct').dataset.csrf},body:JSON.stringify({start:true})}).then(function(r){return r.json()}).then(function(d){if(d.started){ciHealth({state:'delayed'});try{window.dispatchEvent(new Event('chimein-work'));}catch(e){}watchRun();}else{g.disabled=false;g.textContent='Initiate now';var t=document.getElementById('runwarn-t');if(t)t.appendChild(document.createTextNode(' '+(d.message||d.error||'')));}}).catch(function(){g.disabled=false;g.textContent='Initiate now';});});
+if(w.dataset.state==='stalled'||w.dataset.state==='delayed'){try{watchRun();}catch(e){}}})();
 // Empty list: "Start today's run now".
 (function(){var b=document.getElementById('start-now'),msg=document.getElementById('start-msg');if(!b)return;
 b.addEventListener('click',function(){b.disabled=true;busy(b,'Starting…');fetch('/account/rerun',{method:'POST',headers:{'content-type':'application/json','x-ci-csrf':document.getElementById('acct').dataset.csrf},body:JSON.stringify({start:true})}).then(function(r){return r.json()}).then(function(d){msg.textContent=d.message||d.error||'';if(d.started){b.hidden=true;try{window.dispatchEvent(new Event('chimein-work'));}catch(e){}watchRun();}else{b.disabled=false;b.textContent='Start today\u2019s run now';}}).catch(function(){b.disabled=false;b.textContent='Start today\u2019s run now';msg.textContent='Something went wrong. Try again.';});});})();
 // While an app run is going, check every 20 seconds and reload when new cards are ready.
-function watchRun(){var last=null,k=0;(function tick(){fetch('/account/run',{headers:{'x-ci-csrf':document.getElementById('acct').dataset.csrf}}).then(function(r){return r.json()}).then(function(d){var m=document.getElementById('start-msg')||document.getElementById('run-live')||document.getElementById('expand-msg')||document.getElementById('rerun-msg');var sc=document.getElementById('scan');if(sc)sc.hidden=d.status!=='running';if(d.status==='running'&&m){m.hidden=false;var e=d.eta||0,el=e<60?'under a minute':e<90?'about a minute':'about '+Math.round(e/60)+' minutes';busy(m,d.doing||'Reading your channels…');m.appendChild(document.createElement('br'));m.appendChild(document.createTextNode('('+d.done+' of '+d.total+' places read, '+d.items+' new card'+(d.items===1?'':'s')+' so far. '+el+' left)'));var cn=document.getElementById('close-note');if(!cn){cn=document.createElement('p');cn.id='close-note';cn.className='m';cn.appendChild(document.createTextNode('1. You can close this tab and come back later: we’ll email you when your list is ready.'));cn.appendChild(document.createElement('br'));cn.appendChild(document.createTextNode('2. Keep Chrome open so the extension can keep reading.'));m.parentNode.insertBefore(cn,m.nextSibling);}}
+function watchRun(){var last=null,k=0;(function tick(){fetch('/account/run',{headers:{'x-ci-csrf':document.getElementById('acct').dataset.csrf}}).then(function(r){return r.json()}).then(function(d){try{ciHealth(d.health);}catch(e){}var m=document.getElementById('start-msg')||document.getElementById('run-live')||document.getElementById('expand-msg')||document.getElementById('rerun-msg');var sc=document.getElementById('scan');if(sc)sc.hidden=d.status!=='running';if(d.status==='running'&&m){m.hidden=false;var e=d.eta||0,el=e<60?'under a minute':e<90?'about a minute':'about '+Math.round(e/60)+' minutes';busy(m,d.doing||'Reading your channels…');m.appendChild(document.createElement('br'));m.appendChild(document.createTextNode('('+d.done+' of '+d.total+' places read, '+d.items+' new card'+(d.items===1?'':'s')+' so far. '+el+' left)'));var cn=document.getElementById('close-note');if(!cn){cn=document.createElement('p');cn.id='close-note';cn.className='m';cn.appendChild(document.createTextNode('1. You can close this tab and come back later: we’ll email you when your list is ready.'));cn.appendChild(document.createElement('br'));cn.appendChild(document.createTextNode('2. Keep Chrome open so the extension can keep reading.'));m.parentNode.insertBefore(cn,m.nextSibling);}}
 if((last!==null&&d.items>last)||d.status==='done'){if(!busyEditing()){try{sessionStorage.setItem('ci-y',String(window.scrollY));}catch(x){}location.reload();return;}}else last=d.items;if(++k<360)setTimeout(tick,5000);}).catch(function(){if(++k<360)setTimeout(tick,5000);});})();}
 // New cards show up as they're found (the page refreshes itself), but never while they're typing in a draft or a post is counting down.
 function busyEditing(){var a=document.activeElement;if(a&&(a.tagName==='TEXTAREA'||a.tagName==='INPUT'))return true;return [].some.call(document.querySelectorAll('.item [data-f=msg]'),function(o){return /Posting|Editing|Saving/.test(o.textContent);});}
