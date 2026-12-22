@@ -1171,7 +1171,7 @@ async function readyEmail(env, m, kept, onToday = 0, why = [], asleep = [], extV
   await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json" },
-    body: JSON.stringify({ from: env.MAIL_FROM || "Chime In <onboarding@resend.dev>", to: [email], subject: head, text: `${head}.\n\n${body}${whyTxt}\n\nOpen your list: ${url}\n\n${pc}\n\nChime In by Dreamtech`, html: `<p style="font-size:17px"><b>${head}.</b></p><p>${body}</p>${whyHtml}<p><a href="${url}" style="display:inline-block;background:#C2410C;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:700">Open today's list</a></p><p style="color:#555;font-size:14px">${escH(pc)}</p><p style="color:#888">Chime In by Dreamtech</p>` }),
+    body: JSON.stringify({ from: env.MAIL_FROM || "Chime In <onboarding@resend.dev>", to: [email], subject: head, text: `${head}.\n\n${body}${whyTxt}\n\n${kept ? "See " + kept + " result" + (kept === 1 ? "" : "s") : "Open your list"}: ${url}\n\n${pc}\n\nChime In by Dreamtech`, html: `<p style="font-size:17px"><b>${head}.</b></p><p>${body}</p>${whyHtml}<p><a href="${url}" style="display:inline-block;background:#16A34A;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:700">${kept ? "See " + kept + " result" + (kept === 1 ? "" : "s") : "Open today's list"}</a></p><p style="color:#555;font-size:14px">${escH(pc)}</p><p style="color:#888">Chime In by Dreamtech</p>` }),
   });
 }
 const HOW_MORE = {
@@ -1310,11 +1310,11 @@ export async function offlineAlerts(env, at = new Date()) {
     const m = await db.prepare("SELECT email FROM members WHERE id=? AND active=1").bind(r.id).first().catch(() => null);
     if (!m || !m.email || !env.RESEND_API_KEY) continue;
     const e = offlineEmail(r.what === "post" ? "post" : "run", !!st.skool_cloud);
-    const url = (env.PUBLIC_ORIGIN || "https://chime-in-beta.christopher-ee2.workers.dev") + "/account#channels";
+    const url = (env.PUBLIC_ORIGIN || "https://chime-in-beta.christopher-ee2.workers.dev") + "/account#list"; // 22 Dec: the list shows the red run warning with Initiate now
     await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json" },
-      body: JSON.stringify({ from: env.MAIL_FROM || "Chime In <onboarding@resend.dev>", to: [m.email], subject: e.subject, text: `${e.text}\n\nCheck your channels: ${url}\n\nChime In by Dreamtech`, html: `${e.html}<p><a href="${url}" style="display:inline-block;background:#C2410C;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:700">Check your channels</a></p><p style="color:#888">Chime In by Dreamtech</p>` }),
+      body: JSON.stringify({ from: env.MAIL_FROM || "Chime In <onboarding@resend.dev>", to: [m.email], subject: e.subject, text: `${e.text}\n\nOpen Chime In: ${url}\n\nChime In by Dreamtech`, html: `${e.html}<p><a href="${url}" style="display:inline-block;background:#DC2626;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:700">Open Chime In</a></p><p style="color:#888">Chime In by Dreamtech</p>` }),
     }).catch(() => {});
     sent.push(r.id);
   }

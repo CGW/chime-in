@@ -284,6 +284,7 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   ok("run notes count what's on the list, and say the list was full", note1 && note1.stats.kept === 2 && note1.dropped["today's list was already full"] === 2 && /4 fresh, 2 kept/.test(note1.original), note1 && note1.original);
   ok("the run email says plainly which channels need the computer on (S759)", mail && /Skool works anytime \(it runs in the cloud, even with your laptop closed\)/.test(mail.text) && /Chrome open/.test(mail.html) && !/couldn't be read this time/.test(mail.text), mail && mail.text.slice(-260));
   ok("the run email says when the extension is behind the store, with the Update now step (S759)", mail && /Your Chime In extension is 0\.7\.1; the newest is 0\.8\.4\. Open Chime In on your computer and click Update now/.test(mail.text), mail && mail.text.slice(-300));
+  ok("22 Dec: list-ready email has a green 'See 2 results' button", mail && /background:#16A34A[^>]*>See 2 results</.test(mail.html) && /See 2 results: https/.test(mail.text), mail && mail.html.slice(-500));
   ok("the email counts the cards on the list, not the drafts", mail && /: 2 new cards$/.test(mail.subject) && /there are 20 on today's list/.test(mail.text), mail && mail.subject + " / " + mail.text.slice(0, 220));
   ok("the group still gets credit for all four", (await DB.prepare("SELECT found FROM member_sweeps WHERE member_id='m3' AND group_id='club'").first()).found === 4);
   // The same threads the next run: already on the list, so nothing is drafted again.
@@ -833,6 +834,7 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
   const env2 = { ...env, RESEND_API_KEY: "x" };
   const a = await S.offlineAlerts(env2);
   const b = await S.offlineAlerts(env2);
+  { const om = sentMail.find((x) => x.to[0] === "off@example.com"); ok("22 Dec: 'couldn't run today' email has a red 'Open Chime In' button to Today's List (where Initiate now is)", om && /background:#DC2626[^>]*>Open Chime In</.test(om.html) && /\/account#list/.test(om.html), om && om.html.slice(-400)); }
   ok("offline alert: run work waiting 30+ min, no browser for 20+ min → one email, not two the same day", a.includes("off1") && !b.includes("off1") && sentMail.filter((x) => x.to[0] === "off@example.com").length === 1);
   await DB.prepare("INSERT INTO members (id,key,email,access,active,created) VALUES ('off2','ko2','on@example.com','member',1,?)").bind(t0).run();
   await DB.prepare("INSERT INTO ext_jobs (id,member_id,batch,job,status,created) VALUES ('joff2','off2','post:x','{\"kind\":\"comment\"}','pending',?)").bind(t0).run();
