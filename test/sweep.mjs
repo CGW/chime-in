@@ -935,3 +935,7 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
 { const S = await import(SRC + "/sweep.js");
   const j = S.sweepJobs({ channels: ["linkedin"], home: [{ platform: "linkedin", id: "in/cgward" }], check_today: [], feeds: ["linkedin"] }, {});
   ok("LinkedIn: notifications and messages read, the feed not", j.some((x) => /linkedin\.com\/notifications/.test(x.url)) && j.some((x) => /linkedin\.com\/messaging/.test(x.url)) && !j.some((x) => /linkedin\.com\/feed\/$/.test(x.url)), JSON.stringify(j.map((x) => x.url))); }
+
+// 23 Dec: the AI detector ignores [CHECK: …] blanks (they made Fix AI risk unable to get out of red).
+{ const fs = await import("node:fs"); const c = fs.readFileSync(process.cwd() + "/src/compare.js", "utf8"); const a = fs.readFileSync(process.cwd() + "/src/account.js", "utf8");
+  ok("detector told to ignore [CHECK: …] blanks; cards with one say to fill it in", /starts with CHECK \(like \[CHECK: how many hours\?\]\) is a blank the person fills in before posting: ignore it completely/.test(c) && /class="chkhint">Fill in the <b>\[CHECK/.test(a)); }

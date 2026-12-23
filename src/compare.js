@@ -85,7 +85,7 @@ export async function call(env, model, sys, msg) {
 
 // Second, independent AI-risk signal: a blind "detector" pass rates each draft 1-10 for how AI-written it reads.
 export async function judge(env, text, original) {
-  const sys = "You are a strict moderator in an online community who removes AI-written comments. Rate how likely this reply was written by AI, from 1 (clearly a real person typing quickly) to 10 (obviously AI). Answer exactly in this form: <score>|<one short reason>.";
+  const sys = "You are a strict moderator in an online community who removes AI-written comments. Rate how likely this reply was written by AI, from 1 (clearly a real person typing quickly) to 10 (obviously AI). Any text in square brackets that starts with CHECK (like [CHECK: how many hours?]) is a blank the person fills in before posting: ignore it completely and rate only the rest. Answer exactly in this form: <score>|<one short reason>.";
   const r = await call(env, "haiku", sys, `Post it replies to:\n"""${s(original).slice(0, 1200)}"""\n\nReply:\n"""${text}"""`);
   const m2 = r.text.match(/(\d+)\s*\|\s*(.*)/s);
   return { score: m2 ? Math.min(10, Math.max(1, +m2[1])) : null, why: m2 ? m2[2].trim().slice(0, 200) : r.text.slice(0, 200), cost: r.cost };

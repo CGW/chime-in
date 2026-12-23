@@ -208,6 +208,12 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
     const after = (await DB.prepare("SELECT content FROM member_notes WHERE member_id='m1' AND file='Drafts'").first()).content.split("\n").filter((l) => /"n":9/.test(l)).pop();
     ok("Skip then Undo: the card goes back to what it was (write-it-yourself), not just 'waiting'", s1.ok && s1.status === "skipped" && s2.ok && s2.unskipped && s2.status === "write-it-yourself" && /"status":"write-it-yourself"/.test(after) && !/prev_status/.test(after), JSON.stringify([s1.status, s2]));
     const s3 = await it({ n: 9, do: "unskip" }); ok("Undo on a card that isn't skipped changes nothing", s3.ok && !s3.unskipped); }
+  { const row = await DB.prepare("SELECT content FROM member_notes WHERE member_id='m1' AND file='Drafts'").first();
+    await DB.prepare("UPDATE member_notes SET content=? WHERE member_id='m1' AND file='Drafts'").bind(row.content + "\nITEM " + JSON.stringify({ n: 10, status: "waiting", platform: "facebook", kind: "comment", link: "https://www.facebook.com/groups/1/posts/2/", draft: "It saves me [CHECK: how many hours a month?] every week." })).run();
+    const c1 = await it({ n: 10, do: "approve", force: true });
+    const c2 = await it({ n: 10, do: "approve", force: true, edited: true, draft: "It saves me about 5 hours a month." });
+    const pgc = await (await worker.fetch(new Request(O + "/account", { headers: ck }), env)).text();
+    ok("23 Dec: a draft with a [CHECK: …] blank can't be approved until it's filled in; once filled, it can", c1.error === "check" && /Fill in the \[CHECK/.test(c1.message) && c2.ok && c2.status === "approved", JSON.stringify([c1, c2.status])); }
   d = await it({ n: 1, do: "status" }); ok("status while waiting for the extension", d.ok && !d.done && /Waiting for the Chime In extension/.test(d.message), JSON.stringify(d));
   const { handleWork } = await import(SRC + "/work.js");
   const got = await handleWork(env, new Request(O + "/ext/work"), { id: "m1" }, {});
