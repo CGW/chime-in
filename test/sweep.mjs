@@ -224,6 +224,14 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
     { kind: "fetch", url: "https://www.facebook.com/groups/123/" },
   ], "post:2030-01-02#1");
   const jobs = (await DB.prepare("SELECT id, job FROM ext_jobs WHERE member_id='m1'").all()).results.map((r) => ({ id: r.id, j: JSON.parse(r.job) }));
+  { const before = (await DB.prepare("SELECT COUNT(*) n FROM ext_jobs WHERE member_id='m1'").first()).n;
+    await work.queueJobs(env2, "m1", [
+      { kind: "comment", url: "https://www.facebook.com/groups/1/posts/2/", text: "It saves me [CHECK: hours?] a week." },
+      { kind: "fetch", url: "https://api2.skool.com/posts?follow=false", method: "POST", body: { metadata: { content: "about [ check how many ] hours" } } },
+      { kind: "comment", url: "https://www.facebook.com/groups/1/posts/3/", text: "It saves me about 5 hours a week." }], "post:2030-01-02#9");
+    const added = (await DB.prepare("SELECT job FROM ext_jobs WHERE member_id='m1'").all()).results.slice(before).map((r) => JSON.parse(r.job));
+    ok("23 Dec: a reply still holding a [CHECK …] blank is never queued to send (text or Skool body); a filled one is", added.length === 1 && /about 5 hours/.test(added[0].text), JSON.stringify(added.map((x) => x.text || x.url)));
+    await DB.prepare("DELETE FROM ext_jobs WHERE member_id='m1' AND job LIKE '%posts/3/%'").run(); }
   ok("Skool calls are marked for the cloud, Facebook isn't", jobs.find((x) => /skool/.test(x.j.url)).j.via === "cloud" && !jobs.find((x) => /facebook/.test(x.j.url)).j.via);
   const m = await DB.prepare("SELECT * FROM members WHERE id='m1'").first();
   const handed = await work.handleWork(env2, { method: "GET", headers: { get: () => "0.7.1" } }, m, {}, null);
@@ -939,3 +947,8 @@ ok("Haiku calls stay small", calls <= 12, String(calls));
 // 23 Dec: the AI detector ignores [CHECK: …] blanks (they made Fix AI risk unable to get out of red).
 { const fs = await import("node:fs"); const c = fs.readFileSync(process.cwd() + "/src/compare.js", "utf8"); const a = fs.readFileSync(process.cwd() + "/src/account.js", "utf8");
   ok("detector told to ignore [CHECK: …] blanks; cards with one say to fill it in", /starts with CHECK \(like \[CHECK: how many hours\?\]\) is a blank the person fills in before posting: ignore it completely/.test(c) && /class="chkhint">Fill in the <b>\[CHECK/.test(a)); }
+
+// 23 Dec: a send job holding a [CHECK …] blank is never queued (last guard in src/work.js), any case or spacing.
+{ const fs = await import("node:fs"); const w = fs.readFileSync(process.cwd() + "/src/work.js", "utf8");
+  const re = /\[\s*check\b/i;
+  ok("send jobs with a [CHECK …] blank are dropped before queueing; matches [CHECK:, [check -, [ Check ]", /last guard\. Nothing that still holds a \[CHECK/.test(w) && re.test("x [CHECK: y]") && re.test("[check - y]") && re.test("[ Check ]") && !re.test("checklist [x]")); }

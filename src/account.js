@@ -788,7 +788,7 @@ async function itemAction(env, m, b) {
       return { ok: true, fixed: true, draft: f.text, score: f.score, can_green: canGreen, message: b.keep && !say ? (f.score < 6 ? `Fixed (${f.score}/10), same meaning. Read it, then Approve.` : `Still reads as AI (${f.score}/10) with the same meaning.`) : f.score < WARN_AT ? `Rewritten. AI detector now ${f.score}/10. Read it, then Approve.` : `Rewritten, but it still scores ${f.score}/10. Make it sound more like you, then Approve.` };
     }
     // 23 Dec: a [CHECK: …] blank is something only they can answer; it must never be posted as it is.
-    if (b.do === "approve" && /\[CHECK:/i.test(draft || o.draft || it.draft || "")) return { error: "check", message: "Fill in the [CHECK: …] part with your own answer (or delete it), then Approve." };
+    if (b.do === "approve" && HAS_CHECK.test(draft || o.draft || it.draft || "")) return { error: "check", message: "Fill in the [CHECK: …] part with your own answer (or delete it), then Approve." };
     if (b.do === "approve" && !b.force && !b.edited && env.ANTHROPIC_API_KEY && (draft || it.draft)) {
       try { const d = storedScore(o, draft, it) || await judge(env, draft || it.draft, it.original); if (d.score >= 6) return { warn: true, score: d.score, why: d.why, message: `AI detector: ${d.score}/10 (${d.why}). Post it anyway, or edit it first?` }; } catch (e) { /* no warning if the detector is down */ }
     }
@@ -858,7 +858,7 @@ async function itemAction(env, m, b) {
   if (draft && draft !== it.draft) {
     raw = it.draft && raw.includes(it.draft) ? raw.replace(it.draft, draft.replace(/"/g, "'")) : raw + ` | DRAFT: "${draft.replace(/"/g, "'")}" | edited in the app`;
   }
-  if (b.do === "approve" && /\[CHECK:/i.test(draft || it.draft || "")) return { error: "check", message: "Fill in the [CHECK: …] part with your own answer (or delete it), then Approve." };
+  if (b.do === "approve" && HAS_CHECK.test(draft || it.draft || "")) return { error: "check", message: "Fill in the [CHECK: …] part with your own answer (or delete it), then Approve." };
   // Decision 7 Dec: an item approved without edits that the AI detector scores 4+ gets one warning first.
   if (b.do === "approve" && !b.force && !b.edited && env.ANTHROPIC_API_KEY && (draft || it.draft)) {
     try {
@@ -1214,6 +1214,8 @@ function runNotes(notes, open) {
 
 const SCAN = (show) => `<div class="scan"${show ? "" : " hidden"} id="scan" aria-hidden="true"><div class="track">${["sk", "fb", "ig", "li", "yt", "ss", "sk", "fb", "ig", "li", "yt", "ss"].map((c) => `<span class="pg ${c}"><i></i><i></i><i></i></span>`).join("")}</div><div class="glass"><span class="lens"></span><span class="handle"></span></div></div>`;
 // Two short pills (rules-based AI-risk, blind detector score) with the reasons under a small "Why?".
+// 23 Dec (Christopher: "never sends with a [CHECK"): any [CHECK …] blank, any case or spacing.
+export const HAS_CHECK = /\[\s*check\b/i;
 export function riskHtml(it) {
   const o = it.o || {};
   const split = (v) => { const m = s(v).match(/^\s*([^-–:|]+?)\s*(?:[-–:|]\s*([\s\S]*))?$/); return m ? [m[1].trim(), s(m[2]).trim()] : ["", ""]; };
@@ -1285,7 +1287,7 @@ function listPage(drafts, tz, keys = new Set(), rr = { today: false, left: RERUN
 ${isLikes(it) ? likesBody(it) : `${it.kind ? `<p class="kind">${esc(it.kind)}${whenText(it.o, tz) ? ` · <span class="when">${esc(whenText(it.o, tz))}</span>` : ""}</p>` : ""}
 ${it.original ? (() => { it.original = String(it.original).replace(/\[@([^\]]{1,80})\]\(obj:\/\/user\/[0-9a-f]{32}\)/g, "@$1"); const w = it.original.split(/\s+/); const short = w.length > 40 ? w.slice(0, 40).join(" ") + "…" : it.original; return w.length > 40 ? `<div class="lbl">They wrote</div><div class="orig"><span class="o-short">${esc(short)}</span><span class="o-full" hidden>${esc(it.original)}</span></div><button type="button" class="more">Show the full text</button>` : `<div class="lbl">They wrote</div><div class="orig">${esc(short)}</div>`; })() : ""}
 ${it.context ? `<p class="ctx"><b>Context:</b> ${esc(it.context)}</p>` : ""}
-${/like/i.test(it.kind + " " + it.where + " " + it.title) && !/likes? only/i.test(it.status) && !it.draft ? (it.original ? "" : `<p class="ctx">${esc(it.title || it.where)}</p>`) : `<div class="lbl">Draft</div>${/\[CHECK:/i.test(it.draft || "") ? `<p class="chkhint">Fill in the <b>[CHECK: …]</b> part with your own answer before you approve: only you know it.</p>` : ""}<textarea class="draft" aria-label="Draft ${i + 1}" placeholder="No draft yet: write yours here">${esc(it.draft)}</textarea>`}`}
+${/like/i.test(it.kind + " " + it.where + " " + it.title) && !/likes? only/i.test(it.status) && !it.draft ? (it.original ? "" : `<p class="ctx">${esc(it.title || it.where)}</p>`) : `<div class="lbl">Draft</div>${HAS_CHECK.test(it.draft || "") ? `<p class="chkhint">Fill in the <b>[CHECK: …]</b> part with your own answer before you approve: only you know it.</p>` : ""}<textarea class="draft" aria-label="Draft ${i + 1}" placeholder="No draft yet: write yours here">${esc(it.draft)}</textarea>`}`}
 <div class="ifoot">${isLikes(it) ? "<span></span>" : riskHtml(it)}<div class="acts"><button type="button" class="btn3 rm" data-do="skip">Skip</button><button type="button" class="btn3 addc" data-do="approve">${isLikes(it) && likeRows(it).length ? "Like all " + likeRows(it).length : "Approve"}</button></div></div>
 <p class="meta" data-f="msg" role="status"></p></div>`).join("");
   const rerunBtn = items.length && !rr.running ? `<div class="rerun"><button type="button" class="btn3 rerunb" id="rerun"${rr.today || rr.left <= 0 ? ` disabled title="${rr.today ? "Already re-run today. Next one tomorrow." : "No re-runs left this month."}"` : ""}>Clear and re-run</button><span class="m" id="rerun-msg" role="status"></span></div>` : `<span id="rerun-msg" role="status" hidden></span>`;
