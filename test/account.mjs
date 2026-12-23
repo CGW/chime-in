@@ -213,6 +213,16 @@ ok("phone status check still answers", r.headers.get("content-type").includes("j
     const c1 = await it({ n: 10, do: "approve", force: true });
     const c2 = await it({ n: 10, do: "approve", force: true, edited: true, draft: "It saves me about 5 hours a month." });
     const pgc = await (await worker.fetch(new Request(O + "/account", { headers: ck }), env)).text();
+    { const row2 = await DB.prepare("SELECT content FROM member_notes WHERE member_id='m1' AND file='Drafts'").first();
+      await DB.prepare("UPDATE member_notes SET content=? WHERE member_id='m1' AND file='Drafts'").bind(row2.content + "\nITEM " + JSON.stringify({ n: 11, status: "approved", platform: "linkedin", kind: "reply", link: "https://www.linkedin.com/feed/update/urn:li:activity:1/", draft: "Agree the first week matters." }) + "\nITEM " + JSON.stringify({ n: 12, status: "approved", platform: "facebook", kind: "comment", link: "https://www.facebook.com/groups/1/posts/9/", post_job: "j_x", draft: "Nice one." })).run();
+      const pg = await (await worker.fetch(new Request(O + "/account", { headers: ck }), env)).text();
+      const card = (n) => (pg.match(new RegExp('<div class="item[^"]*" data-mode="([a-z]*)"[^>]*data-n="' + n + '"')) || [])[1];
+      const scripts = [...pg.matchAll(/<script nonce="[^"]*">([\s\S]*?)<\/script>/g)].map((x) => x[1]);
+      let parsed = scripts.length ? true : "no script found"; try { scripts.forEach((js) => new Function(js)); } catch (e) { parsed = e.message; }
+      const ed = await it({ n: 12, do: "save", draft: "Changed." });
+      const mine = await it({ n: 11, do: "mine" });
+      const pg2 = await (await worker.fetch(new Request(O + "/account", { headers: ck }), env)).text();
+      ok("23 Dec: approved cards render locked after reload (LinkedIn = copy mode with I posted it; a sending one follows); a sending one can't be edited; I posted it marks it posted and it leaves the list; page script parses", card(11) === "copy" && card(12) === "send" && parsed === true && /Already approved/.test(ed.message) && mine.status === "posted" && !/data-n="11"/.test(pg2), JSON.stringify([card(11), card(12), parsed, ed.message, mine])); }
     ok("23 Dec: a draft with a [CHECK: …] blank can't be approved until it's filled in; once filled, it can", c1.error === "check" && /Fill in the \[CHECK/.test(c1.message) && c2.ok && c2.status === "approved", JSON.stringify([c1, c2.status])); }
   d = await it({ n: 1, do: "status" }); ok("status while waiting for the extension", d.ok && !d.done && /Waiting for the Chime In extension/.test(d.message), JSON.stringify(d));
   const { handleWork } = await import(SRC + "/work.js");
