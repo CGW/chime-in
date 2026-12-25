@@ -15,6 +15,7 @@ import { queueJobs, versionLess } from "./work.js";
 import { ssStart, ssPubOf } from "./sscloud.js";
 import { FRESH_DAYS, FRESH_MS, tooOld, OLD, NO_DATE } from "./fresh.js";
 import { call, judge, system, REWRITE_AT, WARN_AT, humanize } from "./compare.js";
+import { voiceFor, repeatOf } from "./memory.js";
 
 export const SWEEP_MIGRATIONS = [
   `CREATE TABLE IF NOT EXISTS sweep_runs (id TEXT PRIMARY KEY, member_id TEXT NOT NULL, started TEXT, finished TEXT, status TEXT DEFAULT 'running', total INTEGER DEFAULT 0, stats TEXT DEFAULT '{}')`,
@@ -416,13 +417,14 @@ ${themes || "(No themes written yet: use their business and offers above.)"} Dec
 
 Answer with JSON only: {"replies":[{"option":<number>,"why":"<one short line: why this needs them>","draft":"<the reply>"}],"skipped":"<one short line on what you skipped and why>"}`;
   const msg = `Community: ${meta.name}${meta.home ? " (THEIR OWN)" : ""}\nRules: ${cands[0].rule}\nToday: ${now().slice(0, 16)} UTC\n\n${threadText.slice(0, 16000)}\n\nOPTIONS:\n${opts}`;
+  const voice = await voiceFor(env, m.id, { platform: "skool", community: meta.name, text: threadText.slice(0, 4000) }); // reply memory (src/memory.js)
   let parsed = {};
-  try { parsed = parseJson((await call(env, "sonnet", sys, msg)).text); } catch (e) { add.dropped["error: " + s(e && e.message).slice(0, 60)] = 1; return []; }
+  try { parsed = parseJson((await call(env, "sonnet", sys + voice.text, msg)).text); } catch (e) { add.dropped["error: " + s(e && e.message).slice(0, 60)] = 1; return []; }
   const items = [];
   for (const x of (parsed.replies || []).slice(0, 3)) {
     const c = cands[(+x.option || 0) - 1];
     if (!c || !s(x.draft).trim() || items.some((i) => i === c)) continue;
-    items.push({ ...c, draft: s(x.draft).replace(/^["“]|["”]$/g, "").trim(), why: s(x.why).slice(0, 200), tag: c.kind === "reply" ? "[adds: an answer to someone waiting on you]" : "[adds: a comment on a post]", ai_risk: "low", context: `${meta.home ? "In your own community." : "Outside group."} ${P(meta).comments} comments on the post.${x.why ? " Why this one: " + s(x.why).slice(0, 200) : ""}` });
+    items.push({ ...c, draft: s(x.draft).replace(/^["“]|["”]$/g, "").trim(), why: s(x.why).slice(0, 200), tag: c.kind === "reply" ? "[adds: an answer to someone waiting on you]" : "[adds: a comment on a post]", ai_risk: "low", ...(voice.n ? { mem: voice.n } : {}), context: `${meta.home ? "In your own community." : "Outside group."} ${P(meta).comments} comments on the post.${x.why ? " Why this one: " + s(x.why).slice(0, 200) : ""}` });
   }
   const skipped = cands.length - items.length;
   if (skipped > 0) add.dropped["not for you (judged on the whole thread)"] = (add.dropped["not for you (judged on the whole thread)"] || 0) + skipped;
@@ -708,7 +710,8 @@ async function fromText(env, m, st, meta, job, r, add) {
   const sys = pickSystem(sot, st);
   const how = fp ? `\nHow this page was read: post by post while scrolling, newest first. Each post starts with a line "=== POST [Ln] · age: <age> ===": that L number is its "link", and that age is the post's age (use it for post_days).` : "";
   const msg = `Page: ${job.url}\nWhat this page is: ${meta.what || ""}${how}\nCommunity or account: ${meta.name}${meta.home ? " (THEIR OWN space)" : ""}\nCommunity rules: ${typeof meta.rules === "string" ? meta.rules : JSON.stringify(meta.rules || {})}\nToday: ${now().slice(0, 16)} UTC\n\nLINKS ON THE PAGE (use these for "link"):\n${links.join("\n") || "(none)"}\n\nPAGE TEXT:\n"""${text}"""`;
-  const out = await call(env, "haiku", sys, msg);
+  const voice = await voiceFor(env, m.id, { platform: meta.ch, community: meta.name, text: text.slice(0, 4000) }); // reply memory (src/memory.js)
+  const out = await call(env, "haiku", sys + voice.text, msg);
   const parsed = parseJson(out.text);
   add.found = (parsed.posts_read || 0);
   // A Facebook group with nothing from the last FRESH_DAYS days is dead for us (9 Dec, Christopher): it makes room for the next group.
@@ -734,7 +737,7 @@ async function fromText(env, m, st, meta, job, r, add) {
     // One click to the post (11 Dec, Christopher): a Facebook group card whose post link couldn't be read would open
     // the whole group feed instead, so it isn't made.
     if (meta.ch === "facebook" && !/\/(posts|permalink)\/|story_fbid=|\/photo/.test(s(link))) { add.dropped["couldn't get the post's own link"] = (add.dropped["couldn't get the post's own link"] || 0) + 1; continue; }
-    items.push({ platform: meta.ch, community: meta.name, post_title: s(x.post_title).slice(0, 140), post_author: s(x.post_author), kind: s(x.kind) || "comment", person: s(x.person), link: /^https:\/\//.test(link) ? link : job.url, post_date: dateOf(x.post_date, x.post_days), ...(isFinite(parseFloat(x.item_days)) ? { event_at: new Date(Date.now() - parseFloat(x.item_days) * 864e5).toISOString() } : {}), original: s(x.original).slice(0, 3000), context: s(x.context).slice(0, 400), draft: s(x.draft), tag: s(x.tag), bucket: meta.home ? "home" : "outreach", rule: meta.home ? "home" : "outside", ai_risk: s(x.ai_risk) || "low" });
+    items.push({ platform: meta.ch, community: meta.name, post_title: s(x.post_title).slice(0, 140), post_author: s(x.post_author), kind: s(x.kind) || "comment", person: s(x.person), link: /^https:\/\//.test(link) ? link : job.url, post_date: dateOf(x.post_date, x.post_days), ...(isFinite(parseFloat(x.item_days)) ? { event_at: new Date(Date.now() - parseFloat(x.item_days) * 864e5).toISOString() } : {}), original: s(x.original).slice(0, 3000), context: s(x.context).slice(0, 400), draft: s(x.draft), tag: s(x.tag), bucket: meta.home ? "home" : "outreach", rule: meta.home ? "home" : "outside", ai_risk: s(x.ai_risk) || "low", ...(voice.n ? { mem: voice.n } : {}) });
   }
   // The AI was told the rule; code checks it too. A card with no age at all is left out (src/fresh.js).
   const kept = items.filter((it) => { const bad = tooOld(it, Date.now(), true); if (bad) { const k = it.post_date || it.event_at ? OLD : NO_DATE; add.dropped[k] = (add.dropped[k] || 0) + 1; } return !bad; });
@@ -878,7 +881,9 @@ async function draftAll(env, m, st, cands, threadText, meta, add) {
   const items = [];
   for (const c of cands) {
     const who = meta.post && meta.post.author_id === meta.me ? "You wrote this post." : `The post is by ${P(meta).author || "someone else"}, NOT by you: never write as if you were its author or the person being welcomed or thanked.`;
-    const r = await call(env, "haiku", sys, `Platform: skool · Community: ${c.community} · Reply type: ${c.kind} · Writing to: ${c.person}\n${who}${meta.home ? " This is your own community: you run it with your team, so never ask how it works or where things go in it." : ""} In the thread, lines marked (THEM) are yours. Write TO the person named in "Writing to", never about them in the third person.\nRules: ${c.rule}\n\nWhat they wrote:\n"""${s(c.original).slice(0, 3000)}"""`);
+    const voice = await voiceFor(env, m.id, { platform: "skool", community: c.community, text: s(c.original).slice(0, 3000) }); // reply memory (src/memory.js)
+    if (voice.n) c.mem = voice.n;
+    const r = await call(env, "haiku", sys + voice.text, `Platform: skool · Community: ${c.community} · Reply type: ${c.kind} · Writing to: ${c.person}\n${who}${meta.home ? " This is your own community: you run it with your team, so never ask how it works or where things go in it." : ""} In the thread, lines marked (THEM) are yours. Write TO the person named in "Writing to", never about them in the third person.\nRules: ${c.rule}\n\nWhat they wrote:\n"""${s(c.original).slice(0, 3000)}"""`);
     items.push({ ...c, draft: r.text.replace(/^["“]|["”]$/g, "").trim(), tag: c.kind === "top comment" ? "[adds: a comment on a post in your space]" : "[adds: an answer to someone waiting on you]", ai_risk: "low", context: `${meta.home ? "In your own community." : "Outside group."} ${P(meta).comments} comments on the post.` });
   }
   return await checkDrafts(env, items);
@@ -887,8 +892,21 @@ const P = (meta) => meta.post || {};
 
 // The blind detector on every draft; 6+ gets one rewrite.
 async function checkDrafts(env, items) {
+  const memberId = env && env.__meter && env.__meter.memberId;
   for (const it of items) {
     if (!it.draft) continue;
+    // Reply memory (src/memory.js): a draft that reuses 5+ words in a row from one of their replies in the last 60
+    // days gets one rewrite before the AI-risk check. One try only (a loop would burn AI credits).
+    if (memberId) {
+      try {
+        const rep = await repeatOf(env, memberId, it.draft);
+        if (rep) {
+          const re = await call(env, "haiku", "Rewrite this reply so it doesn't reuse wording they already posted elsewhere. Keep the same meaning, facts, names, links and any [CHECK: ...]. Plain, short, their voice. Output only the reply.", `Wording they already used (don't repeat it): "${rep}"\n\nReply to rewrite:\n"""${it.draft}"""`);
+          const t = s(re.text).trim().replace(/^"+|"+$/g, "");
+          if (t) { it.draft = t; it.repeat_fixed = rep; }
+        }
+      } catch (e) {}
+    }
     try {
       const d = await humanize(env, it.draft, it.original);
       it.draft = d.text;

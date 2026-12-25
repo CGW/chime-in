@@ -7,6 +7,7 @@ import { EXT_MIGRATIONS, EXT_ADMIN_TOOLS, handleExt, callExtAdmin, makeInstallLi
 import { BETA_MIGRATIONS, BETA_TOOLS, BETA_INSTRUCTIONS, isBeta, betaAllowed, callBeta, getSettings } from "./beta.js";
 import { COMPARE_TOOLS, COMPARE_MIGRATIONS, runCompare, comparePage } from "./compare.js";
 import { WORK_TOOLS, WORK_MIGRATIONS, callWorkAdmin } from "./work.js";
+import { MEMORY_MIGRATIONS } from "./memory.js";
 import { dailySweeps } from "./sweep.js";
 
 // Set per request from env.BETA: the beta Worker (wrangler --env beta) serves the extension-based setup.
@@ -86,7 +87,7 @@ const MIGRATIONS = [
 // Now: one quick check of the stored schema stamp; the full run happens only when the code's migrations changed.
 async function ensureSchema(db) {
   if (schemaReady) return;
-  const all = SCHEMA.concat(MIGRATIONS, V4_MIGRATIONS, EXT_MIGRATIONS, BETA_MIGRATIONS, COMPARE_MIGRATIONS, WORK_MIGRATIONS);
+  const all = SCHEMA.concat(MIGRATIONS, V4_MIGRATIONS, EXT_MIGRATIONS, BETA_MIGRATIONS, COMPARE_MIGRATIONS, WORK_MIGRATIONS, MEMORY_MIGRATIONS);
   const stamp = all.length + ":" + all.join("").length;
   try {
     const r = await db.prepare("SELECT v FROM schema_meta WHERE k='schema'").first();
@@ -102,7 +103,7 @@ async function ensureSchema(db) {
     try { await db.batch(qs.map((q) => db.prepare(q))); }
     catch { for (const q of qs) { try { await db.prepare(q).run(); } catch {} } }
   };
-  for (const q of MIGRATIONS.concat(V4_MIGRATIONS, EXT_MIGRATIONS, BETA_MIGRATIONS, COMPARE_MIGRATIONS, WORK_MIGRATIONS)) {
+  for (const q of MIGRATIONS.concat(V4_MIGRATIONS, EXT_MIGRATIONS, BETA_MIGRATIONS, COMPARE_MIGRATIONS, WORK_MIGRATIONS, MEMORY_MIGRATIONS)) {
     if (/^\s*CREATE\s+(UNIQUE\s+)?(TABLE|INDEX)\s+IF\s+NOT\s+EXISTS/i.test(q)) run.push(q);
     else { await flush(); try { await db.prepare(q).run(); } catch {} }
   }

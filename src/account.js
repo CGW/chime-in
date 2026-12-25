@@ -149,6 +149,11 @@ async function handleAccount2(request, env, url, path, m) {
       const rows = (await env.DB.prepare("SELECT m.id, m.email, m.name, m.access, m.active, m.created, (SELECT MAX(last_seen) FROM devices d WHERE d.member_id=m.id) AS seen, (SELECT json FROM member_settings s WHERE s.member_id=m.id) AS st, (SELECT cost FROM member_credits c WHERE c.member_id=m.id AND c.month=strftime('%Y-%m','now')) AS cost FROM members m ORDER BY m.created DESC LIMIT 500").all()).results;
       return json({ members: rows.map((r) => { let st = {}; try { st = JSON.parse(r.st || "{}"); } catch {} return { id: r.id, email: r.email, name: r.name || "", access: r.access, active: !!r.active, created: s(r.created).slice(0, 10), extension: r.seen ? s(r.seen).slice(0, 10) : "", setup: st.setup === "complete" ? "done" : s(st.setup) || "not started", credits: Math.round((r.cost || 0) * 1000), ai_usd: Math.round((r.cost || 0) * 100) / 100 }; }) });
     }
+    // Reply memory test numbers (src/memory.js): ?id=<member>&days=14.
+    if (request.method === "GET" && path === "/account/admin/memory") {
+      const { memoryStats } = await import("./memory.js");
+      return json(await memoryStats(env, s(url.searchParams.get("id")) || m.id, Math.min(60, Math.max(1, +url.searchParams.get("days") || 14))));
+    }
     // AI cost per member per day, plus totals (owners; read by the daily cost-report scheduled task). Dollars.
     if (request.method === "GET" && path === "/account/admin/costs") {
       const days = Math.min(31, Math.max(1, +url.searchParams.get("days") || 7));
@@ -750,7 +755,7 @@ async function itemAction(env, m, b) {
     if (text.lastIndexOf(it.raw) < 0) return { error: "changed", message: "Your list changed meanwhile. Reload the page." };
     const o = { ...it.o };
     if (!o.found && it.day) o.found = it.day;
-    if (draft && draft !== it.draft) { o.draft = draft; o.edited = true; }
+    if (draft && draft !== it.draft) { if (!o.first_draft && it.draft) o.first_draft = it.draft; o.draft = draft; o.edited = true; }
     // "Fix this": rewrite until the AI detector scores 4/10 or lower, save it, and show it (nothing is posted).
     if (b.do === "fix") {
       if (!env.ANTHROPIC_API_KEY || !(o.draft || "")) return { error: "no_fix", message: "Couldn't rewrite this one. Edit it yourself, then Approve." };
@@ -825,6 +830,8 @@ async function itemAction(env, m, b) {
     const isNewPost = /promo|new post|own post|intro/i.test(s(o.kind)) && !/comment|reply/i.test(s(o.kind));
     let posting = false, limitHit = false;
     const isSkool = /^skool/i.test(s(o.platform));
+    // Reply memory (src/memory.js): an approved text reply is kept so later drafts sound like them (owners for now).
+    if (to2 === "approved" && reply && !isLike && !(Array.isArray(o.like_targets) && o.like_targets.length)) { try { await (await import("./memory.js")).rememberReply(env, m.id, o); } catch (e) {} }
     // Likes card: like every post and comment on it (Skool's own vote call, through the extension).
     if (to2 === "approved" && isSkool && Array.isArray(o.like_targets) && o.like_targets.length) {
       const picked = Array.isArray(b.pick) ? o.like_targets.filter((x) => b.pick.map(String).includes(String(x))) : o.like_targets; // the ones they left ticked
